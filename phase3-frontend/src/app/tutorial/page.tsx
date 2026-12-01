@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Badge, Button, Card, Disclosure, Eyebrow, SectionHeading } from "@/components/ui";
 import { PublicHeader } from "@/components/PublicHeader";
+import { ContextualBackNav } from "@/components/PageBreadcrumb";
 
 export const metadata = { title: "Documentation | Twelve C" };
 
@@ -138,7 +139,8 @@ export default function TutorialPage() {
     <main className="min-h-screen bg-paper">
       <PublicHeader />
 
-      <div className="mx-auto max-w-4xl px-4 pb-24 sm:px-6">
+      <div className="mx-auto max-w-4xl px-4 pb-24 pt-8 sm:px-6 sm:pt-10">
+        <ContextualBackNav currentLabel="How Twelve C works" />
         <Eyebrow>Documentation</Eyebrow>
         <h1 className="mt-2 font-display text-3xl text-ink sm:text-4xl">
           How Twelve C calculates your QPD
@@ -154,7 +156,7 @@ export default function TutorialPage() {
             <a
               key={s.id}
               href={`#${s.id}`}
-              className="rounded-full border border-line px-3 py-1 font-mono text-xs text-ink-soft transition duration-150 hover:border-seal hover:text-ink"
+              className="rounded-md border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink-soft transition duration-150 hover:border-seal hover:text-ink"
             >
               {s.label}
             </a>

@@ -1,4 +1,5 @@
 import { PublicHeader } from "@/components/PublicHeader";
+import { ContextualBackNav } from "@/components/PageBreadcrumb";
 
 export function LegalLayout({
   title,
@@ -13,7 +14,8 @@ export function LegalLayout({
     <main className="min-h-screen bg-paper">
       <PublicHeader />
 
-      <div className="mx-auto max-w-3xl px-6 pb-24">
+      <div className="mx-auto max-w-3xl px-4 pb-24 pt-8 sm:px-6 sm:pt-10">
+        <ContextualBackNav currentLabel={title} />
         <h1 className="font-display text-3xl text-ink">{title}</h1>
         <p className="mt-2 font-mono text-xs uppercase tracking-[0.15em] text-ink-faint">
           Last updated: {lastUpdated}

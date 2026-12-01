@@ -169,6 +169,11 @@ function LoginForm() {
             .
           </p>
         </Card>
+        <div className="mt-5 text-center">
+          <Link href="/" className="text-xs font-medium text-ink-faint transition hover:text-ink">
+            &larr; Back to Twelve C home
+          </Link>
+        </div>
       </div>
     </main>
   );

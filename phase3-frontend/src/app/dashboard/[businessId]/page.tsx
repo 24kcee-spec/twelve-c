@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AuthGuard } from "@/components/AuthGuard";
 import { TopBar } from "@/components/TopBar";
+import { PageBreadcrumb } from "@/components/PageBreadcrumb";
 import { ResultsPanel } from "@/components/ResultsPanel";
 import { PaymentTracker } from "@/components/PaymentTracker";
 import { NextPaymentDue } from "@/components/NextPaymentDue";
@@ -155,7 +156,15 @@ function BusinessContent({ businessId }: { businessId: string }) {
   return (
     <main className="min-h-screen bg-paper">
       <TopBar />
-      <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-12">
+      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
+        <PageBreadcrumb
+          backHref="/dashboard"
+          backLabel="All businesses"
+          trail={[
+            { label: "Dashboard", href: "/dashboard" },
+            { label: business.name },
+          ]}
+        />
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-base font-semibold text-ink">
@@ -187,7 +196,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
 
         {selected ? (
           <>
-            <div className="mt-8 flex gap-5 border-b border-line lg:hidden">
+            <div role="tablist" aria-label="Business views" className="mt-7 flex gap-6 border-b border-line">
               {(
                 [
                   { id: "overview", label: "Overview" },
@@ -201,15 +210,15 @@ function BusinessContent({ businessId }: { businessId: string }) {
                   role="tab"
                   aria-selected={tab === t.id}
                   onClick={() => setTab(t.id)}
-                  className={`-mb-px border-b-2 pb-2.5 text-sm font-medium transition duration-150 ${
+                  className={`-mb-px inline-flex items-center gap-2 whitespace-nowrap border-b-2 pb-2.5 text-sm font-medium transition duration-150 ${
                     tab === t.id
                       ? "border-seal text-ink"
                       : "border-transparent text-ink-faint hover:text-ink-soft"
                   }`}
                 >
-                  {t.label}
+                  <span>{t.label}</span>
                   {t.id === "history" && calculations.length > 0 && (
-                    <span className="ml-1.5 rounded-full bg-ink-faint/15 px-1.5 py-0.5 font-mono text-[10px] text-ink-faint">
+                    <span className="font-mono text-xs text-ink-faint">
                       {calculations.length}
                     </span>
                   )}

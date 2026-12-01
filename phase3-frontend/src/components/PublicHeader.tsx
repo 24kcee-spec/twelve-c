@@ -1,221 +1,170 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Logo } from "@/components/ui";
+import { ChevronDown, Dropdown, DropdownItem, DropdownLabel, Logo } from "@/components/ui";
+import { NavigationDrawer, NavigationMenuButton } from "@/components/NavigationDrawer";
 import { useAuth } from "@/lib/auth-context";
-
-const LINKS = [
-  { href: "/tutorial", label: "How it works" },
-  { href: "/learn", label: "Know your taxes" },
-];
+import { isRouteActive } from "@/lib/navigation";
 
 const LEGAL_LINKS = [
   { href: "/legal/disclaimer", label: "Disclaimer" },
-  { href: "/legal/privacy-policy", label: "Privacy" },
-  { href: "/legal/terms-of-service", label: "Terms" },
+  { href: "/legal/privacy-policy", label: "Privacy Policy" },
+  { href: "/legal/terms-of-service", label: "Terms of Service" },
 ];
 
-function linkClass(active: boolean) {
-  return `rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 ${
-    active ? "bg-seal-soft text-ink" : "text-ink-soft hover:bg-paper hover:text-ink"
+function desktopNavClass(active: boolean) {
+  return `inline-flex h-16 items-center whitespace-nowrap border-b-2 px-1 text-sm font-medium transition-colors duration-150 ${
+    active
+      ? "border-seal text-ink"
+      : "border-transparent text-ink-soft hover:border-line hover:text-ink"
   }`;
 }
 
-function MenuIcon({ open }: { open: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
-      {open ? (
-        <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      ) : (
-        <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      )}
-    </svg>
-  );
-}
-
 /**
- * Shared navigation for public pages. The desktop links and mobile menu
- * expose the same destinations so the documentation and legal pages never
- * become dead ends on smaller screens.
+ * Shared top navigation for public pages (landing, documentation, tax guide,
+ * and legal documents). Mirrors the three-zone bank header contract and keeps
+ * a dedicated Menu navigation button accessible on every viewport.
  */
 export function PublicHeader() {
   const pathname = usePathname();
-  const { user } = useAuth();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const headerRef = useRef<HTMLElement>(null);
+  const router = useRouter();
+  const { user, logout } = useAuth();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    setMenuOpen(false);
+    setDrawerOpen(false);
   }, [pathname]);
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    function onPointerDown(event: PointerEvent) {
-      if (!headerRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setMenuOpen(false);
-    }
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [menuOpen]);
+  async function onLogout() {
+    const wasStudyGuest = user?.is_study_guest === true;
+    await logout();
+    router.push(wasStudyGuest ? "/" : "/login");
+  }
 
-  const isActive = (href: string) =>
-    pathname === href || (href !== "/" && Boolean(pathname?.startsWith(`${href}/`)));
+  const legalActive = LEGAL_LINKS.some((item) => isRouteActive(pathname, item.href));
 
   return (
-    <header ref={headerRef} className="sticky top-0 z-40 border-b border-line bg-surface/95 backdrop-blur">
-      <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-        <Link href={user ? "/dashboard" : "/"} aria-label={user ? "Twelve C dashboard" : "Twelve C home"} className="shrink-0">
-          <Logo />
-        </Link>
+    <>
+      <header className="sticky top-0 z-40 border-b border-line bg-surface/95 backdrop-blur">
+        <div className="h-[3px] bg-gradient-to-r from-seal via-[#9EC494] to-seal" />
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:gap-8">
+          <Link
+            href={user ? "/dashboard" : "/"}
+            aria-label={user ? "Twelve C dashboard" : "Twelve C home"}
+            className="shrink-0 whitespace-nowrap"
+          >
+            <Logo />
+          </Link>
 
-        <nav aria-label="Main navigation" className="hidden items-center gap-1 lg:flex">
-          {LINKS.map((item) => (
-            <Link key={item.href} href={item.href} aria-current={isActive(item.href) ? "page" : undefined} className={linkClass(isActive(item.href))}>
-              {item.label}
-            </Link>
-          ))}
-          <div className="ml-2 h-5 w-px bg-line" />
-          {LEGAL_LINKS.map((item) => (
+          <nav aria-label="Main navigation" className="hidden items-center gap-6 lg:flex">
             <Link
-              key={item.href}
-              href={item.href}
-              aria-current={isActive(item.href) ? "page" : undefined}
-              className={linkClass(isActive(item.href))}
+              href="/tutorial"
+              aria-current={isRouteActive(pathname, "/tutorial") ? "page" : undefined}
+              className={desktopNavClass(isRouteActive(pathname, "/tutorial"))}
             >
-              {item.label}
+              How it works
             </Link>
-          ))}
-        </nav>
-
-        <div className="hidden shrink-0 items-center gap-2 lg:flex">
-          {user ? (
-            <>
-              {user.is_study_guest && (
-                <span className="px-2 text-xs font-medium text-usd">
-                  Research session
-                </span>
-              )}
-              <Link
-                href="/dashboard"
-                className="rounded-md bg-ink px-3.5 py-2 text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
-              >
-                Back to dashboard
-              </Link>
-            </>
-          ) : (
-            <>
-              <Link
-                href="/study"
-                className="rounded-md px-3 py-2 text-sm font-semibold text-usd transition hover:bg-usd-soft hover:text-ink"
-              >
-                Try without an account
-              </Link>
-              <Link
-                href="/login"
-                className="rounded-md px-3 py-2 text-sm font-medium text-ink-soft transition hover:bg-paper hover:text-ink"
-              >
-                Log in
-              </Link>
-              <Link
-                href="/register"
-                className="rounded-md bg-ink px-3.5 py-2 text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
-              >
-                Get started
-              </Link>
-            </>
-          )}
-        </div>
-
-        <button
-          type="button"
-          aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
-          aria-expanded={menuOpen}
-          aria-controls="public-mobile-navigation"
-          onClick={() => setMenuOpen((open) => !open)}
-          className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-line text-ink transition hover:bg-paper lg:hidden"
-        >
-          <MenuIcon open={menuOpen} />
-        </button>
-      </div>
-
-      {menuOpen && (
-        <nav
-          id="public-mobile-navigation"
-          aria-label="Mobile navigation"
-          className="border-t border-line bg-surface px-4 py-3 shadow-card lg:hidden"
-        >
-          <div className="mx-auto flex max-w-7xl flex-col gap-1">
-            {LINKS.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMenuOpen(false)}
-                aria-current={isActive(item.href) ? "page" : undefined}
-                className={linkClass(isActive(item.href))}
-              >
-                {item.label}
-              </Link>
-            ))}
-            <div className="my-2 border-t border-line" />
-            <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-faint">
-              Legal
-            </p>
-            {LEGAL_LINKS.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMenuOpen(false)}
-                aria-current={isActive(item.href) ? "page" : undefined}
-                className={linkClass(isActive(item.href))}
-              >
-                {item.label}
-              </Link>
-            ))}
-            <div className="my-2 border-t border-line" />
+            <Link
+              href="/learn"
+              aria-current={isRouteActive(pathname, "/learn") ? "page" : undefined}
+              className={desktopNavClass(isRouteActive(pathname, "/learn"))}
+            >
+              Know your taxes
+            </Link>
             {user ? (
               <Link
                 href="/dashboard"
-                onClick={() => setMenuOpen(false)}
-                className="rounded-md bg-ink px-3 py-2.5 text-center text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
+                aria-current={isRouteActive(pathname, "/dashboard") ? "page" : undefined}
+                className={desktopNavClass(isRouteActive(pathname, "/dashboard"))}
               >
-                Back to dashboard
+                Dashboard
+              </Link>
+            ) : (
+              <Link
+                href="/study"
+                aria-current={isRouteActive(pathname, "/study") ? "page" : undefined}
+                className="inline-flex h-16 items-center whitespace-nowrap border-b-2 border-transparent px-1 text-sm font-semibold text-usd transition-colors duration-150 hover:border-usd"
+              >
+                Try without an account
+              </Link>
+            )}
+            <Dropdown
+              align="left"
+              ariaLabel="Legal documents"
+              trigger={({ open }) => (
+                <span
+                  className={`inline-flex h-16 items-center gap-1.5 whitespace-nowrap border-b-2 px-1 text-sm font-medium transition-colors duration-150 ${
+                    legalActive || open
+                      ? "border-seal text-ink"
+                      : "border-transparent text-ink-soft hover:border-line hover:text-ink"
+                  }`}
+                >
+                  <span>Legal</span>
+                  <ChevronDown open={open} />
+                </span>
+              )}
+            >
+              <DropdownLabel>Governance &amp; compliance</DropdownLabel>
+              {LEGAL_LINKS.map((item) => (
+                <DropdownItem
+                  key={item.href}
+                  href={item.href}
+                  active={isRouteActive(pathname, item.href)}
+                >
+                  {item.label}
+                </DropdownItem>
+              ))}
+            </Dropdown>
+          </nav>
+
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            {user ? (
+              <Link
+                href="/dashboard"
+                className="inline-flex h-10 items-center whitespace-nowrap rounded-md bg-ink px-3.5 text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
+              >
+                <span className="hidden sm:inline">Back to dashboard</span>
+                <span className="sm:hidden">Dashboard</span>
               </Link>
             ) : (
               <>
                 <Link
-                  href="/study"
-                  onClick={() => setMenuOpen(false)}
-                  className="rounded-md px-3 py-2 text-sm font-semibold text-usd transition hover:bg-usd-soft"
-                >
-                  Try without an account
-                </Link>
-                <Link
                   href="/login"
-                  onClick={() => setMenuOpen(false)}
-                  className="rounded-md px-3 py-2 text-sm font-medium text-ink-soft transition hover:bg-paper hover:text-ink"
+                  className="hidden h-10 items-center whitespace-nowrap rounded-md px-3 text-sm font-medium text-ink-soft transition hover:bg-paper hover:text-ink sm:inline-flex"
                 >
                   Log in
                 </Link>
                 <Link
                   href="/register"
-                  onClick={() => setMenuOpen(false)}
-                  className="rounded-md bg-ink px-3 py-2.5 text-center text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
+                  className="inline-flex h-10 items-center whitespace-nowrap rounded-md bg-ink px-3.5 text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
                 >
                   Get started
                 </Link>
               </>
             )}
+
+            <NavigationMenuButton
+              buttonRef={menuButtonRef}
+              open={drawerOpen}
+              controlsId="public-navigation-drawer"
+              onClick={() => setDrawerOpen((o) => !o)}
+            />
           </div>
-        </nav>
-      )}
-    </header>
+        </div>
+      </header>
+
+      <NavigationDrawer
+        id="public-navigation-drawer"
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        returnFocusRef={menuButtonRef}
+        pathname={pathname}
+        user={user}
+        onLogout={user ? onLogout : undefined}
+      />
+    </>
   );
 }

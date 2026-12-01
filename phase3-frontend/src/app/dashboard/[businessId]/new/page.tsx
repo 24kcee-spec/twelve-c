@@ -6,6 +6,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AssetRegister } from "@/components/AssetRegister";
 import { AuthGuard } from "@/components/AuthGuard";
 import { TopBar } from "@/components/TopBar";
+import { PageBreadcrumb } from "@/components/PageBreadcrumb";
 import { CurrencyPairInput } from "@/components/CurrencyPairInput";
 import { MonthlyIncomeCalculator, MonthlyIncomeHandle } from "@/components/MonthlyIncomeCalculator";
 import { Button, Card, ErrorNote, Eyebrow, Field } from "@/components/ui";
@@ -248,13 +249,25 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   return (
     <main className="min-h-screen bg-paper">
       <TopBar />
-      <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6 sm:py-12">
+      <div className="mx-auto max-w-2xl px-4 py-8 sm:px-6 sm:py-10">
+        <PageBreadcrumb
+          backHref={`/dashboard/${businessId}`}
+          backLabel={business ? `Back to ${business.name}` : "Back to business"}
+          trail={[
+            { label: "Dashboard", href: "/dashboard" },
+            { label: business?.name ?? "Business", href: `/dashboard/${businessId}` },
+            { label: "New QPD calculation" },
+          ]}
+        />
         <div className="flex items-center justify-between gap-4">
           <div>
             <Eyebrow>{business ? business.name : "Loading\u2026"}</Eyebrow>
             <h1 className="mt-0.5 font-display text-2xl text-ink sm:text-3xl">New QPD calculation</h1>
           </div>
-          <Link href={`/dashboard/${businessId}`} className="shrink-0 text-sm text-ink-soft hover:text-ink">
+          <Link
+            href={`/dashboard/${businessId}`}
+            className="inline-flex h-9 shrink-0 items-center rounded-md border border-line px-3 text-sm font-medium text-ink-soft transition hover:bg-surface hover:text-ink"
+          >
             Cancel
           </Link>
         </div>

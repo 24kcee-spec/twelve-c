@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Button, Card, Eyebrow, SectionHeading } from "@/components/ui";
 import { PublicHeader } from "@/components/PublicHeader";
+import { ContextualBackNav } from "@/components/PageBreadcrumb";
 
 export const metadata = { title: "Know Your Taxes | Twelve C" };
 
@@ -94,7 +95,8 @@ export default function LearnPage() {
     <main className="min-h-screen bg-paper">
       <PublicHeader />
 
-      <div className="mx-auto max-w-3xl px-6 pb-24">
+      <div className="mx-auto max-w-3xl px-4 pb-24 pt-8 sm:px-6 sm:pt-10">
+        <ContextualBackNav currentLabel="Know your taxes" />
         <Eyebrow>Know your taxes</Eyebrow>
         <h1 className="mt-2 font-display text-3xl text-ink">
           Zimbabwean business tax, in plain language
@@ -111,7 +113,7 @@ export default function LearnPage() {
             <a
               key={s.id}
               href={`#${s.id}`}
-              className="rounded-full border border-line px-3 py-1 font-mono text-xs text-ink-soft transition duration-150 hover:border-seal hover:text-ink"
+              className="rounded-md border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink-soft transition duration-150 hover:border-seal hover:text-ink"
             >
               {s.label}
             </a>

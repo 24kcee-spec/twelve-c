@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AuthGuard } from "@/components/AuthGuard";
 import { TopBar } from "@/components/TopBar";
+import { PageBreadcrumb } from "@/components/PageBreadcrumb";
 import { Button, Card, ErrorNote, Eyebrow, Field } from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
@@ -114,7 +115,15 @@ function AccountContent() {
   return (
     <main className="min-h-screen bg-paper">
       <TopBar />
-      <div className="mx-auto max-w-2xl px-6 py-12">
+      <div className="mx-auto max-w-2xl px-4 py-8 sm:px-6 sm:py-10">
+        <PageBreadcrumb
+          backHref="/dashboard"
+          backLabel="Back to dashboard"
+          trail={[
+            { label: "Dashboard", href: "/dashboard" },
+            { label: "Account & security" },
+          ]}
+        />
         <Eyebrow>Account</Eyebrow>
         <h1 className="mt-1 font-display text-3xl text-ink">{user?.email}</h1>
 
