@@ -11,6 +11,7 @@ import {
 } from "react";
 import { api } from "@/lib/api";
 import { money } from "@/lib/format";
+import { parseMonthlySalesCsv } from "@/lib/qpdPreview";
 import { MONTHS_ELAPSED_BY_QUARTER, RollingInputs, computeAnnual, roundToCents } from "@/lib/rollingEstimate";
 import { MonthlyIncomeEntry } from "@/lib/types";
 
@@ -18,6 +19,13 @@ const MONTH_NAMES = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
+
+const SAMPLE_CSV = [
+  "Month, USD, ZiG",
+  "Jan, 12000, 0",
+  "Feb, 12000, 0",
+  "Mar, 12000, 0",
+].join("\n");
 
 type LoadState = "loading" | "ready" | "error";
 type CurrencyRow = RollingInputs;
@@ -155,13 +163,28 @@ export const MonthlyIncomeCalculator = forwardRef<
      *  months still loading, or failed to load). The page uses this to hold
      *  the submit button so a blank grid can never be calculated as R0. */
     onBlockedChange?: (blocked: boolean) => void;
+    /** Used when revising an existing calculation: if the saved annual sales
+     *  differ from the monthly calculator's annualized total once loaded,
+     *  switch cleanly to manual mode so the revised figures aren't clobbered. */
+    preferManualWhenMismatch?: { key: string; usd: number; zig: number } | null;
   }
 >(function MonthlyIncomeCalculator(
-  { businessId, taxYear, quarter, onUsdChange, onZigChange, onBlockedChange },
+  {
+    businessId,
+    taxYear,
+    quarter,
+    onUsdChange,
+    onZigChange,
+    onBlockedChange,
+    preferManualWhenMismatch = null,
+  },
   ref
 ) {
   const monthsElapsed = MONTHS_ELAPSED_BY_QUARTER[quarter] ?? 3;
   const [manual, setManual] = useState(false);
+  const [showCsvImport, setShowCsvImport] = useState(false);
+  const [csvText, setCsvText] = useState("");
+  const [csvAppliedNote, setCsvAppliedNote] = useState("");
   const [usdRow, setUsdRow] = useState<CurrencyRow>(() => emptyRow(monthsElapsed));
   const [zigRow, setZigRow] = useState<CurrencyRow>(() => emptyRow(monthsElapsed));
   const [loadState, setLoadState] = useState<LoadState>("loading");
@@ -184,6 +207,7 @@ export const MonthlyIncomeCalculator = forwardRef<
   // because the component mounted, or a slow load lets an empty grid
   // overwrite months saved at an earlier QPD.
   const touched = useRef<Set<number>>(new Set());
+  const mismatchCheckedKey = useRef<string | null>(null);
 
   const pending = useRef<PendingSave | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -307,13 +331,33 @@ export const MonthlyIncomeCalculator = forwardRef<
   const usdAnnual = useMemo(() => computeAnnual(usdRow, monthsElapsed).buffered, [usdRow, monthsElapsed]);
   const zigAnnual = useMemo(() => computeAnnual(zigRow, monthsElapsed).buffered, [zigRow, monthsElapsed]);
 
+  // When entering Revise mode for a calculation whose saved annual figures
+  // differ from the monthly grid (for example manual entry or buffered run),
+  // switch straight to manual mode once saved months finish loading so the
+  // existing sales figures stay intact.
+  const shouldKeepManual = useMemo(() => {
+    if (!preferManualWhenMismatch || loadState !== "ready") return false;
+    if (mismatchCheckedKey.current === preferManualWhenMismatch.key) return false;
+    const diffUsd = Math.abs(roundToCents(usdAnnual) - roundToCents(preferManualWhenMismatch.usd));
+    const diffZig = Math.abs(roundToCents(zigAnnual) - roundToCents(preferManualWhenMismatch.zig));
+    return diffUsd > 0.02 || diffZig > 0.02;
+  }, [preferManualWhenMismatch, loadState, usdAnnual, zigAnnual]);
+
   useEffect(() => {
+    if (loadState !== "ready") return;
+    if (preferManualWhenMismatch && mismatchCheckedKey.current !== preferManualWhenMismatch.key) {
+      mismatchCheckedKey.current = preferManualWhenMismatch.key;
+      if (shouldKeepManual) {
+        setManual(true);
+        return;
+      }
+    }
     if (!manual) {
       onUsdChange(roundToCents(usdAnnual));
       onZigChange(roundToCents(zigAnnual));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [usdAnnual, zigAnnual, manual]);
+  }, [usdAnnual, zigAnnual, manual, loadState, preferManualWhenMismatch?.key]);
 
   const blocked = !manual && loadState !== "ready";
   useEffect(() => {
@@ -367,21 +411,79 @@ export const MonthlyIncomeCalculator = forwardRef<
     }
   }
 
+  const csvPreview = useMemo(() => {
+    if (!csvText.trim()) return null;
+    return parseMonthlySalesCsv(csvText);
+  }, [csvText]);
+
+  const inWindowRows = useMemo(() => {
+    if (!csvPreview || !csvPreview.ok) return [];
+    return csvPreview.rows.filter((r) => r.month <= monthsElapsed);
+  }, [csvPreview, monthsElapsed]);
+
+  const outOfWindowRows = useMemo(() => {
+    if (!csvPreview || !csvPreview.ok) return [];
+    return csvPreview.rows.filter((r) => r.month > monthsElapsed);
+  }, [csvPreview, monthsElapsed]);
+
+  function applyCsvImport() {
+    if (!csvPreview || !csvPreview.ok || inWindowRows.length === 0) return;
+    const nextUsd = [...usdRow.months];
+    const nextZig = [...zigRow.months];
+    for (const row of inWindowRows) {
+      const idx = row.month - 1;
+      if (idx >= 0 && idx < monthsElapsed) {
+        nextUsd[idx] = row.usdAmount;
+        nextZig[idx] = row.zigAmount;
+        touched.current.add(idx);
+      }
+    }
+    setUsdRow((prev) => ({ ...prev, months: nextUsd }));
+    setZigRow((prev) => ({ ...prev, months: nextZig }));
+    const appliedNames = inWindowRows.map((r) => MONTH_NAMES[r.month - 1]).join(", ");
+    setCsvAppliedNote(`Imported ${inWindowRows.length} month(s): ${appliedNames}.`);
+    setShowCsvImport(false);
+    bump();
+  }
+
+  async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setCsvText(text);
+    setCsvAppliedNote("");
+  }
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-ink-faint">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="max-w-md text-xs text-ink-faint">
           Actual sales for closed months, your best guess for the month still in progress.
           Annualized on a pro-rata basis. Saved automatically and carried forward to your next
           QPD this tax year.
         </p>
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
           {saveStatus === "saving" && <span className="text-xs text-ink-faint">Saving...</span>}
           {saveStatus === "saved" && <span className="text-xs text-usd">Saved</span>}
           {saveStatus === "error" && <span className="text-xs text-danger">Not saved - will retry</span>}
+          {!manual && loadState === "ready" && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowCsvImport((s) => !s);
+                setCsvAppliedNote("");
+              }}
+              className="text-xs font-medium text-ink-soft underline decoration-line underline-offset-4 transition hover:text-ink"
+            >
+              {showCsvImport ? "Close CSV import" : "Import CSV / paste"}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setManual((m) => !m)}
+            onClick={() => {
+              setManual((m) => !m);
+              setShowCsvImport(false);
+            }}
             className="text-xs font-medium text-seal"
           >
             {manual ? "Use monthly calculator" : "Enter annual figure manually"}
@@ -391,7 +493,7 @@ export const MonthlyIncomeCalculator = forwardRef<
 
       {manual ? (
         <p className="rounded-md border border-dashed border-line px-3 py-2 text-xs text-ink-faint">
-          Manual mode - use the USD sales / ZiG sales fields above directly. Switch back any time;
+          Manual mode - use the USD sales / ZiG sales fields below directly. Switch back any time;
           your monthly entries here aren&apos;t lost.
         </p>
       ) : loadState === "loading" ? (
@@ -413,6 +515,98 @@ export const MonthlyIncomeCalculator = forwardRef<
         </div>
       ) : (
         <>
+          {showCsvImport && (
+            <div className="space-y-3 rounded-md border border-line bg-surface-2/60 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ink">
+                  Import monthly sales (CSV or spreadsheet paste)
+                </span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setCsvText(SAMPLE_CSV)}
+                    className="text-xs font-medium text-seal hover:underline"
+                  >
+                    Insert example
+                  </button>
+                  <label className="cursor-pointer text-xs font-medium text-ink-soft hover:text-ink">
+                    <span>Choose .csv file</span>
+                    <input
+                      type="file"
+                      accept=".csv,.tsv,.txt"
+                      onChange={handleCsvFile}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+              </div>
+              <textarea
+                rows={4}
+                value={csvText}
+                onChange={(e) => setCsvText(e.target.value)}
+                placeholder={"Month, USD, ZiG\nJan, 12000, 0\nFeb, 12500, 35000\nMar, 13000, 40000"}
+                aria-label="Monthly sales CSV or spreadsheet paste"
+                className="w-full rounded border border-line bg-surface px-3 py-2 font-mono text-xs text-ink outline-none transition focus:border-seal placeholder:text-ink-faint/50"
+              />
+              {csvPreview && !csvPreview.ok && (
+                <p className="text-xs text-danger">{csvPreview.error}</p>
+              )}
+              {csvPreview && csvPreview.ok && (
+                <div className="space-y-1 text-xs">
+                  <p className="text-ink-soft">
+                    {inWindowRows.length > 0 ? (
+                      <>
+                        Ready to fill <span className="font-semibold text-ink">{inWindowRows.length} month(s)</span> in this{" "}
+                        {monthsElapsed}-month QPD window (
+                        <span className="font-mono tabular-nums">
+                          {money(
+                            inWindowRows.reduce((s, r) => s + r.usdAmount, 0),
+                            "USD"
+                          )}{" "}
+                          /{" "}
+                          {money(
+                            inWindowRows.reduce((s, r) => s + r.zigAmount, 0),
+                            "ZIG"
+                          )}
+                        </span>
+                        ).
+                      </>
+                    ) : (
+                      <span className="text-danger">
+                        Matched {csvPreview.rows.length} month(s), but none fall inside Jan–{MONTH_NAMES[monthsElapsed - 1]}.
+                      </span>
+                    )}
+                  </p>
+                  {outOfWindowRows.length > 0 && (
+                    <p className="text-ink-faint">
+                      Skipped {outOfWindowRows.map((r) => MONTH_NAMES[r.month - 1]).join(", ")} (outside{" "}
+                      Jan–{MONTH_NAMES[monthsElapsed - 1]}).
+                    </p>
+                  )}
+                </div>
+              )}
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCsvImport(false)}
+                  className="rounded border border-line px-3 py-1.5 text-xs font-medium text-ink-soft hover:text-ink"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!csvPreview || !csvPreview.ok || inWindowRows.length === 0}
+                  onClick={applyCsvImport}
+                  className="rounded bg-ink px-3 py-1.5 text-xs font-semibold text-paper transition hover:bg-seal hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Apply to monthly fields
+                </button>
+              </div>
+            </div>
+          )}
+          {csvAppliedNote && (
+            <p className="text-xs font-medium text-usd">{csvAppliedNote}</p>
+          )}
           {carried.length > 0 && (
             <p className="text-xs text-usd">Carried forward from earlier this year: {carried.join(", ")}.</p>
           )}

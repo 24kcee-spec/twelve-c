@@ -11,6 +11,7 @@ import { PaymentTracker } from "@/components/PaymentTracker";
 import { NextPaymentDue } from "@/components/NextPaymentDue";
 import { QuarterStrip } from "@/components/QuarterStrip";
 import { ReconciliationPanel } from "@/components/ReconciliationPanel";
+import { EditBusinessModal } from "@/components/EditBusinessModal";
 import { downloadTaxSummaryPdf } from "@/lib/generatePdf";
 import { Badge, Button, Card, ChevronDown, ErrorNote, Eyebrow, TrashIcon } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -46,6 +47,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
   const yearsInitialized = useRef(false);
   const [confirmingDeleteCalcId, setConfirmingDeleteCalcId] = useState<string | null>(null);
   const [deletingCalcId, setDeletingCalcId] = useState<string | null>(null);
+  const [editBusinessOpen, setEditBusinessOpen] = useState(false);
 
   async function loadAll() {
     try {
@@ -186,11 +188,26 @@ function BusinessContent({ businessId }: { businessId: string }) {
               it, and a calculated one shows its result with an explicit
               delete-to-recalculate action, rather than always offering a
               button that could silently duplicate an already-run quarter. */}
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => setEditBusinessOpen(true)}
+            className="h-9 shrink-0 whitespace-nowrap px-3 text-xs sm:text-sm"
+          >
+            Edit defaults
+          </Button>
         </div>
         <p className="mt-2 font-mono text-xs text-ink-faint sm:text-sm">
           ZiG {business.default_exchange_rate} / USD · {(business.default_tax_rate * 100).toFixed(0)}% tax
           + {(business.default_aids_levy_rate * 100).toFixed(0)}% AIDS levy
         </p>
+
+        <EditBusinessModal
+          business={business}
+          open={editBusinessOpen}
+          onClose={() => setEditBusinessOpen(false)}
+          onSaved={(updated) => setBusiness(updated)}
+        />
 
         <ErrorNote>{error}</ErrorNote>
 
@@ -236,9 +253,15 @@ function BusinessContent({ businessId }: { businessId: string }) {
                   onSelectQuarter={setSelected}
                 />
 
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <Eyebrow>Results · {selected.quarter_label}</Eyebrow>
-                  <div className="flex shrink-0 gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <Link
+                      href={`/dashboard/${businessId}/new?taxYear=${selected.tax_year}&quarter=${selected.quarter}&revise=1`}
+                      className="inline-flex h-9 items-center justify-center rounded border border-line bg-surface px-3.5 text-sm font-semibold text-ink transition duration-150 hover:border-seal hover:bg-seal-soft"
+                    >
+                      Revise QPD
+                    </Link>
                     <Button variant="secondary" type="button" onClick={() => downloadTaxSummaryPdf(business, selected)}>
                       Download PDF
                     </Button>

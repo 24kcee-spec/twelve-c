@@ -413,7 +413,7 @@ export function Modal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`fade-in-up letterhead w-full max-w-lg rounded-lg border border-line bg-surface p-6 shadow-card-raised ${className}`}
+        className={`letterhead w-full max-w-lg rounded-lg border border-line bg-surface p-6 shadow-card-raised ${className}`}
       >
         {title && (
           <div className="mb-4 flex items-center justify-between gap-4">

@@ -1,0 +1,436 @@
+import { calculateQpd, roundHalfUpCents } from "./zimraMath";
+import {
+  Business,
+  CurrencyExpensesIn,
+  QpdCalculationOut,
+  QpdResultJson,
+} from "./types";
+
+export interface PriorConfirmedSummary {
+  previousPaidUsd: number;
+  previousPaidZig: number;
+  unconfirmedPriorQuarters: number[];
+}
+
+/**
+ * Mirrors backend _sum_actual_paid_before_quarter: sums actual confirmed
+ * payments for earlier quarters (< quarter) in the same tax_year, ignoring
+ * unconfirmed calculations and reporting which earlier quarters still need
+ * payment confirmation.
+ */
+export function computePriorConfirmedPaid(
+  calculations: Pick<
+    QpdCalculationOut,
+    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at"
+  >[],
+  taxYear: number,
+  quarter: number
+): PriorConfirmedSummary {
+  let previousPaidUsd = 0;
+  let previousPaidZig = 0;
+  const unconfirmedSet = new Set<number>();
+
+  for (const c of calculations) {
+    if (c.tax_year !== taxYear || c.quarter >= quarter) continue;
+    if (c.payment_confirmed_at !== null) {
+      previousPaidUsd += c.actual_usd_paid ?? 0;
+      previousPaidZig += c.actual_zig_paid ?? 0;
+    } else {
+      unconfirmedSet.add(c.quarter);
+    }
+  }
+
+  return {
+    previousPaidUsd: roundHalfUpCents(previousPaidUsd),
+    previousPaidZig: roundHalfUpCents(previousPaidZig),
+    unconfirmedPriorQuarters: Array.from(unconfirmedSet).sort((a, b) => a - b),
+  };
+}
+
+export interface LivePreviewInput {
+  taxYear: number;
+  quarter: number;
+  usdSales: number;
+  zigSales: number;
+  usdExpenses: CurrencyExpensesIn;
+  zigExpenses: CurrencyExpensesIn;
+  exchangeRate: number | null;
+  taxRatePct: number | null;
+  aidsLevyPct: number | null;
+  assessedLossUsd: number;
+  assessedLossZig: number;
+  withholdingCreditsUsd: number;
+  withholdingCreditsZig: number;
+  calculations: QpdCalculationOut[];
+}
+
+export type LiveQpdPreviewResult =
+  | {
+      ok: true;
+      result: QpdResultJson;
+      capApplied: boolean;
+      effectiveTaxRatePct: number;
+      previousPaidUsd: number;
+      previousPaidZig: number;
+      unconfirmedPriorQuarters: number[];
+      totalSalesUsdEq: number;
+      totalDeductionsUsdEq: number;
+    }
+  | {
+      ok: false;
+      reason: string;
+    };
+
+export function computeEffectiveTaxRatePct(taxRatePct: number, aidsLevyPct: number): number {
+  return taxRatePct * (1 + aidsLevyPct / 100);
+}
+
+export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewResult {
+  if (!Number.isInteger(input.taxYear) || input.taxYear < 2000 || input.taxYear > 2100) {
+    return { ok: false, reason: "Enter a tax year between 2000 and 2100 to preview." };
+  }
+  if (!(input.quarter >= 1 && input.quarter <= 4)) {
+    return { ok: false, reason: "Select a valid QPD quarter (1-4)." };
+  }
+  if (input.exchangeRate === null || !(input.exchangeRate > 0)) {
+    return { ok: false, reason: "Exchange rate must be greater than zero to preview." };
+  }
+  if (input.taxRatePct === null || input.taxRatePct < 0 || input.taxRatePct > 100) {
+    return { ok: false, reason: "Tax rate must be between 0% and 100%." };
+  }
+  if (input.aidsLevyPct === null || input.aidsLevyPct < 0 || input.aidsLevyPct > 100) {
+    return { ok: false, reason: "AIDS levy must be between 0% and 100%." };
+  }
+  if (input.usdSales < 0 || input.zigSales < 0) {
+    return { ok: false, reason: "Sales figures cannot be negative." };
+  }
+
+  const prior = computePriorConfirmedPaid(input.calculations, input.taxYear, input.quarter);
+
+  try {
+    const result = calculateQpd({
+      usd_sales: Math.max(0, input.usdSales || 0),
+      zig_sales: Math.max(0, input.zigSales || 0),
+      tax_year: input.taxYear,
+      usd_expenses: input.usdExpenses,
+      zig_expenses: input.zigExpenses,
+      exchange_rate: input.exchangeRate,
+      tax_rate: input.taxRatePct / 100,
+      aids_levy_rate: input.aidsLevyPct / 100,
+      quarter: input.quarter,
+      previous_qpds_paid_usd: prior.previousPaidUsd,
+      previous_qpds_paid_zig: prior.previousPaidZig,
+      assessed_loss_usd: Math.max(0, input.assessedLossUsd || 0),
+      assessed_loss_zig: Math.max(0, input.assessedLossZig || 0),
+      withholding_credits_usd: Math.max(0, input.withholdingCreditsUsd || 0),
+      withholding_credits_zig: Math.max(0, input.withholdingCreditsZig || 0),
+    });
+
+    const totalSalesUsdEq = Math.max(0, input.usdSales) + Math.max(0, input.zigSales) / input.exchangeRate;
+    const sumExp = (e: CurrencyExpensesIn) =>
+      Math.max(0, e.cost_of_sales) +
+      Math.max(0, e.salaries) +
+      Math.max(0, e.other_expenses) +
+      Math.max(0, e.capital_allowances);
+    const totalDeductionsUsdEq = sumExp(input.usdExpenses) + sumExp(input.zigExpenses) / input.exchangeRate;
+
+    const capApplied = totalSalesUsdEq > 0 && result.usd_ratio > result.zig_ratio;
+
+    return {
+      ok: true,
+      result,
+      capApplied,
+      effectiveTaxRatePct: computeEffectiveTaxRatePct(input.taxRatePct, input.aidsLevyPct),
+      previousPaidUsd: prior.previousPaidUsd,
+      previousPaidZig: prior.previousPaidZig,
+      unconfirmedPriorQuarters: prior.unconfirmedPriorQuarters,
+      totalSalesUsdEq,
+      totalDeductionsUsdEq,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : "Enter valid figures to preview.",
+    };
+  }
+}
+
+export interface ParsedMonthlyRow {
+  month: number; // 1..12
+  usdAmount: number;
+  zigAmount: number;
+}
+
+export type ParseCsvResult =
+  | {
+      ok: true;
+      rows: ParsedMonthlyRow[];
+      totalUsd: number;
+      totalZig: number;
+      warnings: string[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+const MONTH_ALIASES: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+function splitDelimitedLine(line: string, delimiter: string): string[] {
+  const cells: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cells.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function detectDelimiter(lines: string[]): string {
+  const sample = lines[0] ?? "";
+  const tabCount = (sample.match(/\t/g) ?? []).length;
+  const semiCount = (sample.match(/;/g) ?? []).length;
+  const commaCount = (sample.match(/,/g) ?? []).length;
+  if (tabCount > 0 && tabCount >= semiCount && tabCount >= commaCount) return "\t";
+  if (semiCount > commaCount) return ";";
+  return ",";
+}
+
+function parseMonthToken(raw: string): number | null {
+  const cleaned = raw.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!cleaned) return null;
+  if (cleaned in MONTH_ALIASES) return MONTH_ALIASES[cleaned];
+  const mMatch = cleaned.match(/^m?(\d{1,2})$/);
+  if (mMatch) {
+    const num = parseInt(mMatch[1], 10);
+    if (num >= 1 && num <= 12) return num;
+  }
+  return null;
+}
+
+function parseAmountCell(raw: string | undefined): number | null {
+  if (raw === undefined) return 0;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "-" || trimmed === "—") return 0;
+  const cleaned = trimmed
+    .replace(/^(us\$|usd|zig|zwg|\$)\s*/i, "")
+    .replace(/\s*(usd|zig|zwg)$/i, "")
+    .replace(/,/g, "")
+    .replace(/\s+/g, "");
+  if (!cleaned) return 0;
+  const n = Number(cleaned);
+  if (!Number.isFinite(n)) return null;
+  return n;
+}
+
+function isHeaderRow(cells: string[]): boolean {
+  const joined = cells.join(" ").toLowerCase();
+  return (
+    joined.includes("month") ||
+    joined.includes("usd") ||
+    joined.includes("zig") ||
+    joined.includes("zwg") ||
+    joined.includes("period") ||
+    joined.includes("sales")
+  );
+}
+
+/**
+ * Parses pasted CSV/TSV spreadsheet monthly sales into normalized month rows.
+ * Supports:
+ * - Optional header row (`Month, USD, ZiG` or `Month, USD, ZWG`)
+ * - Delimiters: comma, semicolon, or tab (for Excel / Google Sheets copy-paste)
+ * - Month column (`Jan`..`Dec`, `1`..`12`, `M1`..`M12`) OR 2-column `USD, ZiG`
+ */
+export function parseMonthlySalesCsv(text: string): ParseCsvResult {
+  const rawLines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  if (rawLines.length === 0) {
+    return { ok: false, error: "Paste CSV rows or choose a .csv file first." };
+  }
+
+  const delimiter = detectDelimiter(rawLines);
+  let startIndex = 0;
+  let monthCol = 0;
+  let usdCol = 1;
+  let zigCol = 2;
+  let hasExplicitMonthCol = true;
+
+  const firstCells = splitDelimitedLine(rawLines[0], delimiter);
+  if (isHeaderRow(firstCells)) {
+    startIndex = 1;
+    const lower = firstCells.map((c) => c.toLowerCase());
+    const foundMonth = lower.findIndex((c) => c.includes("month") || c.includes("period"));
+    const foundUsd = lower.findIndex((c) => c.includes("usd") || c.includes("us$"));
+    const foundZig = lower.findIndex((c) => c.includes("zig") || c.includes("zwg"));
+
+    if (foundMonth >= 0) {
+      monthCol = foundMonth;
+      hasExplicitMonthCol = true;
+    } else if (foundUsd === 0) {
+      hasExplicitMonthCol = false;
+    }
+
+    if (foundUsd >= 0) usdCol = foundUsd;
+    else usdCol = hasExplicitMonthCol ? 1 : 0;
+
+    if (foundZig >= 0) zigCol = foundZig;
+    else zigCol = usdCol + 1;
+  } else if (parseMonthToken(firstCells[0] ?? "") === null) {
+    hasExplicitMonthCol = false;
+    usdCol = 0;
+    zigCol = 1;
+  }
+
+  const dataLines = rawLines.slice(startIndex);
+  if (dataLines.length === 0) {
+    return { ok: false, error: "Only a header row was found. Include at least one month of figures." };
+  }
+
+  const rowsByMonth = new Map<number, ParsedMonthlyRow>();
+  const warnings: string[] = [];
+
+  for (let i = 0; i < dataLines.length; i++) {
+    const lineNum = startIndex + i + 1;
+    const cells = splitDelimitedLine(dataLines[i], delimiter);
+
+    let month: number;
+    if (hasExplicitMonthCol) {
+      const parsedMonth = parseMonthToken(cells[monthCol] ?? "");
+      if (parsedMonth === null) {
+        return {
+          ok: false,
+          error: `Row ${lineNum}: unrecognized month "${cells[monthCol] ?? ""}". Use Jan–Dec or 1–12.`,
+        };
+      }
+      month = parsedMonth;
+    } else {
+      month = i + 1;
+      if (month > 12) {
+        warnings.push("Ignored rows past month 12 (December).");
+        break;
+      }
+    }
+
+    const usd = parseAmountCell(cells[usdCol]);
+    const zig = parseAmountCell(cells[zigCol]);
+    if (usd === null) {
+      return { ok: false, error: `Row ${lineNum}: invalid USD amount "${cells[usdCol] ?? ""}".` };
+    }
+    if (zig === null) {
+      return { ok: false, error: `Row ${lineNum}: invalid ZiG amount "${cells[zigCol] ?? ""}".` };
+    }
+    if (usd < 0 || zig < 0) {
+      return { ok: false, error: `Row ${lineNum}: sales amounts cannot be negative.` };
+    }
+
+    if (rowsByMonth.has(month)) {
+      warnings.push(`Duplicate entry for month ${month}; used the later row.`);
+    }
+    rowsByMonth.set(month, {
+      month,
+      usdAmount: roundHalfUpCents(usd),
+      zigAmount: roundHalfUpCents(zig),
+    });
+  }
+
+  const rows = Array.from(rowsByMonth.values()).sort((a, b) => a.month - b.month);
+  if (rows.length === 0) {
+    return { ok: false, error: "No monthly rows could be parsed." };
+  }
+
+  const totalUsd = roundHalfUpCents(rows.reduce((s, r) => s + r.usdAmount, 0));
+  const totalZig = roundHalfUpCents(rows.reduce((s, r) => s + r.zigAmount, 0));
+
+  return { ok: true, rows, totalUsd, totalZig, warnings };
+}
+
+export interface RevisePrefill {
+  taxYear: number;
+  quarter: number;
+  quarterLabel: string;
+  usdSales: number;
+  zigSales: number;
+  usdExpenses: CurrencyExpensesIn;
+  zigExpenses: CurrencyExpensesIn;
+  exchangeRate: number;
+  taxRatePct: number;
+  aidsLevyPct: number;
+  assessedLossUsd: number;
+  assessedLossZig: number;
+  withholdingCreditsUsd: number;
+  withholdingCreditsZig: number;
+  confirmedPayment: { actualUsdPaid: number; actualZigPaid: number } | null;
+}
+
+export function buildRevisePrefill(
+  calc: QpdCalculationOut,
+  business?: Pick<Business, "default_exchange_rate" | "default_tax_rate" | "default_aids_levy_rate"> | null
+): RevisePrefill {
+  const inp = calc.input_json;
+  return {
+    taxYear: calc.tax_year,
+    quarter: calc.quarter,
+    quarterLabel: calc.quarter_label,
+    usdSales: inp.usd_sales,
+    zigSales: inp.zig_sales,
+    usdExpenses: { ...inp.usd_expenses },
+    zigExpenses: { ...inp.zig_expenses },
+    exchangeRate: inp.exchange_rate ?? business?.default_exchange_rate ?? 26.8,
+    taxRatePct: (inp.tax_rate ?? business?.default_tax_rate ?? 0.25) * 100,
+    aidsLevyPct: (inp.aids_levy_rate ?? business?.default_aids_levy_rate ?? 0.03) * 100,
+    assessedLossUsd: inp.assessed_loss_usd ?? 0,
+    assessedLossZig: inp.assessed_loss_zig ?? 0,
+    withholdingCreditsUsd: inp.withholding_credits_usd ?? 0,
+    withholdingCreditsZig: inp.withholding_credits_zig ?? 0,
+    confirmedPayment:
+      calc.payment_confirmed_at !== null
+        ? {
+            actualUsdPaid: calc.actual_usd_paid ?? 0,
+            actualZigPaid: calc.actual_zig_paid ?? 0,
+          }
+        : null,
+  };
+}

@@ -1,0 +1,159 @@
+"use client";
+
+import { money, percent } from "@/lib/format";
+import { LiveQpdPreviewResult } from "@/lib/qpdPreview";
+import { Card, Eyebrow } from "@/components/ui";
+
+export function LiveQpdPreview({
+  preview,
+  usdSales,
+  zigSales,
+  totalDeductionsUsd,
+  totalDeductionsZig,
+  taxYear,
+  quarter,
+  compact = false,
+}: {
+  preview: LiveQpdPreviewResult;
+  usdSales: number;
+  zigSales: number;
+  totalDeductionsUsd: number;
+  totalDeductionsZig: number;
+  taxYear: number;
+  quarter: number;
+  compact?: boolean;
+}) {
+  if (!preview.ok) {
+    return (
+      <Card letterhead className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <Eyebrow>Live estimate</Eyebrow>
+          <span className="font-mono text-xs text-ink-faint">
+            QPD{quarter} &middot; {taxYear}
+          </span>
+        </div>
+        <p className="text-sm text-ink-soft">{preview.reason}</p>
+      </Card>
+    );
+  }
+
+  const { result, capApplied, effectiveTaxRatePct, previousPaidUsd, previousPaidZig, unconfirmedPriorQuarters } =
+    preview;
+
+  if (compact) {
+    return (
+      <Card className="border-seal/40">
+        <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+          <div>
+            <Eyebrow>Estimated QPD{result.quarter} due</Eyebrow>
+            <p className="mt-0.5 text-xs text-ink-faint">
+              Due {result.due_date} &middot; {percent(result.cumulative_percentage)} cumulative
+            </p>
+          </div>
+          <div className="text-right font-mono tabular-nums">
+            <div className="text-base font-semibold text-usd">{money(result.net_payable_usd, "USD")}</div>
+            <div className="text-sm font-medium text-zig">{money(result.net_payable_zig, "ZIG")}</div>
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-faint">
+          <span>
+            Taxable profit: {money(result.taxable_profit_usd, "USD")} / {money(result.taxable_profit_zig, "ZIG")}
+          </span>
+          <span>Effective tax {effectiveTaxRatePct.toFixed(2)}%</span>
+        </div>
+      </Card>
+    );
+  }
+
+  return (
+    <Card letterhead className="space-y-4">
+      <div className="flex items-baseline justify-between gap-2">
+        <Eyebrow>Live estimate</Eyebrow>
+        <span className="font-mono text-xs text-ink-faint tabular-nums">
+          QPD{result.quarter} &middot; Due {result.due_date}
+        </span>
+      </div>
+
+      <div className="rounded-md border border-line bg-surface-2/70 p-4">
+        <span className="block text-xs font-medium text-ink-faint">
+          Estimated net payable ({percent(result.cumulative_percentage)} cumulative)
+        </span>
+        <div className="mt-2 space-y-1 font-mono tabular-nums">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs text-ink-faint">USD</span>
+            <span className="text-2xl font-semibold text-usd">{money(result.net_payable_usd, "USD")}</span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs text-ink-faint">ZiG</span>
+            <span className="text-lg font-semibold text-zig">{money(result.net_payable_zig, "ZIG")}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="divide-y divide-line text-xs">
+        <div className="flex items-start justify-between gap-3 py-2">
+          <span className="text-ink-faint">Sales entered</span>
+          <span className="flex flex-col items-end font-mono tabular-nums text-ink">
+            <span className="whitespace-nowrap">{money(usdSales, "USD")}</span>
+            <span className="whitespace-nowrap text-ink-soft">{money(zigSales, "ZIG")}</span>
+          </span>
+        </div>
+        <div className="flex items-start justify-between gap-3 py-2">
+          <span className="text-ink-faint">Deductions entered</span>
+          <span className="flex flex-col items-end font-mono tabular-nums text-ink">
+            <span className="whitespace-nowrap">{money(totalDeductionsUsd, "USD")}</span>
+            <span className="whitespace-nowrap text-ink-soft">{money(totalDeductionsZig, "ZIG")}</span>
+          </span>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 py-2">
+          <span className="text-ink-faint">Payment split</span>
+          <span className="whitespace-nowrap text-right font-mono tabular-nums text-ink">
+            {Math.round(result.payment_ratio_usd * 100)}% USD / {Math.round(result.payment_ratio_zig * 100)}% ZiG
+          </span>
+        </div>
+        <div className="flex items-start justify-between gap-3 py-2">
+          <span className="text-ink-faint">Taxable profit</span>
+          <span className="flex flex-col items-end font-mono tabular-nums text-ink">
+            <span className="whitespace-nowrap">{money(result.taxable_profit_usd, "USD")}</span>
+            <span className="whitespace-nowrap text-ink-soft">{money(result.taxable_profit_zig, "ZIG")}</span>
+          </span>
+        </div>
+        <div className="flex items-start justify-between gap-3 py-2">
+          <span className="text-ink-faint">Annual tax ({effectiveTaxRatePct.toFixed(2)}%)</span>
+          <span className="flex flex-col items-end font-mono tabular-nums text-ink">
+            <span className="whitespace-nowrap">{money(result.total_tax_usd, "USD")}</span>
+            <span className="whitespace-nowrap text-ink-soft">{money(result.total_tax_zig, "ZIG")}</span>
+          </span>
+        </div>
+        <div className="flex items-start justify-between gap-3 py-2">
+          <span className="text-ink-faint">{percent(result.cumulative_percentage)} cumulative target</span>
+          <span className="flex flex-col items-end font-mono tabular-nums text-ink">
+            <span className="whitespace-nowrap">{money(result.cumulative_due_usd, "USD")}</span>
+            <span className="whitespace-nowrap text-ink-soft">{money(result.cumulative_due_zig, "ZIG")}</span>
+          </span>
+        </div>
+        {(quarter > 1 || previousPaidUsd > 0 || previousPaidZig > 0) && (
+          <div className="flex items-start justify-between gap-3 py-2">
+            <span className="text-ink-faint">Confirmed prior paid</span>
+            <span className="flex flex-col items-end font-mono tabular-nums text-usd">
+              <span className="whitespace-nowrap">-{money(previousPaidUsd, "USD")}</span>
+              <span className="whitespace-nowrap">-{money(previousPaidZig, "ZIG")}</span>
+            </span>
+          </div>
+        )}
+      </div>
+
+      <p className="text-xs leading-relaxed text-ink-faint">
+        {capApplied
+          ? "Public Notice 71 cap active: USD share capped at 50% because USD sales exceed 50% of turnover."
+          : "Using actual currency trade split (ZiG share is 50% or higher)."}
+      </p>
+
+      {unconfirmedPriorQuarters.length > 0 && (
+        <div className="rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger">
+          QPD{unconfirmedPriorQuarters.join(", QPD")} not yet confirmed as paid — prior paid total excludes unconfirmed quarters.
+        </div>
+      )}
+    </Card>
+  );
+}

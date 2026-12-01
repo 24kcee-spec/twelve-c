@@ -8,17 +8,19 @@ import { AuthGuard } from "@/components/AuthGuard";
 import { TopBar } from "@/components/TopBar";
 import { PageBreadcrumb } from "@/components/PageBreadcrumb";
 import { CurrencyPairInput } from "@/components/CurrencyPairInput";
+import { LiveQpdPreview } from "@/components/LiveQpdPreview";
 import { MonthlyIncomeCalculator, MonthlyIncomeHandle } from "@/components/MonthlyIncomeCalculator";
 import { Button, Card, ErrorNote, Eyebrow, Field } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useBusinessData } from "@/lib/useBusinessData";
 import { formatDateTime, money } from "@/lib/format";
+import {
+  buildRevisePrefill,
+  computeEffectiveTaxRatePct,
+  computeLiveQpdPreview,
+} from "@/lib/qpdPreview";
 import { emptyExpenses, ApiError, CurrencyExpensesIn, QpdCalculationOut } from "@/lib/types";
 
-// This used to be a 4-step wizard gated behind "Next" buttons. It's now one
-// continuous page, sectioned like an income statement (Period, Income,
-// Deductions, Rate settings, Adjustments, then a running total and the
-// submit button) so nothing is hidden behind a click - just scroll.
 const QUARTER_OPTIONS = [
   { value: 1, label: "QPD1 - due 25 March (10% cumulative)" },
   { value: 2, label: "QPD2 - due 25 June (35% cumulative)" },
@@ -45,10 +47,6 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const router = useRouter();
   const { business, error: loadError } = useBusinessData(businessId);
 
-  // A quarter card on the Overview tab can deep-link straight into a
-  // specific tax year/quarter ("+ Calculate" on an uncalculated quarter)
-  // via ?taxYear=&quarter= - when present, that explicit choice wins over
-  // the "first uncalculated quarter" smart default below.
   const searchParams = useSearchParams();
   const paramTaxYear = useMemo(() => {
     const n = parseInt(searchParams.get("taxYear") ?? "", 10);
@@ -58,12 +56,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     const n = parseInt(searchParams.get("quarter") ?? "", 10);
     return n >= 1 && n <= 4 ? n : null;
   }, [searchParams]);
+  const wantRevise = searchParams.get("revise") === "1";
 
   const [taxYear, setTaxYear] = useState(paramTaxYear ?? new Date().getFullYear());
-  // Free-text note only - NOT a calculation-type selector. Previously
-  // defaulted to the words "Annual estimate" while the hint below it said
-  // "e.g. Q3 re-estimate", which read as two conflicting instructions.
-  // It's just an optional label for this run, nothing more.
   const [quarterLabel, setQuarterLabel] = useState("");
   const [quarter, setQuarter] = useState(paramQuarter ?? 1);
   const [usdSales, setUsdSales] = useState(0);
@@ -71,9 +66,6 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [usdExpenses, setUsdExpenses] = useState<CurrencyExpensesIn>(emptyExpenses());
   const [zigExpenses, setZigExpenses] = useState<CurrencyExpensesIn>(emptyExpenses());
   const [calculating, setCalculating] = useState(false);
-  // The monthly calculator holds the sales figures. While it is still loading the
-  // months saved at an earlier QPD (or failed to), submitting would calculate on
-  // blank sales, so the button is held until it reports ready.
   const [incomeBlocked, setIncomeBlocked] = useState(true);
   const incomeRef = useRef<MonthlyIncomeHandle>(null);
   const [error, setError] = useState("");
@@ -90,16 +82,46 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [showRateSettings, setShowRateSettings] = useState(false);
   const [ratesInitialized, setRatesInitialized] = useState(false);
 
-  // Existing calculations for this business - used to (a) prefill
-  // deductions/adjustments from the most recent run, since those have no
-  // other persistence (unlike sales, which the monthly calculator above
-  // already carries forward on its own), and (b) block resubmitting a
-  // quarter that's already been calculated until it's deleted.
   const [calculations, setCalculations] = useState<QpdCalculationOut[] | null>(null);
   const [calcsError, setCalcsError] = useState("");
   const [inputsInitialized, setInputsInitialized] = useState(false);
   const [quarterInitialized, setQuarterInitialized] = useState(paramQuarter !== null);
+  const [reviseInitialized, setReviseInitialized] = useState(!wantRevise);
+  const [revisingCalc, setRevisingCalc] = useState<QpdCalculationOut | null>(null);
+  const [carryConfirmedPayment, setCarryConfirmedPayment] = useState(true);
   const [deletingDuplicate, setDeletingDuplicate] = useState(false);
+
+  function enterReviseMode(calc: QpdCalculationOut) {
+    const prefill = buildRevisePrefill(calc, business);
+    setRevisingCalc(calc);
+    setTaxYear(prefill.taxYear);
+    setQuarter(prefill.quarter);
+    setQuarterLabel(prefill.quarterLabel);
+    setUsdSales(prefill.usdSales);
+    setZigSales(prefill.zigSales);
+    setUsdExpenses(prefill.usdExpenses);
+    setZigExpenses(prefill.zigExpenses);
+    setExchangeRate(prefill.exchangeRate);
+    setTaxRatePct(prefill.taxRatePct);
+    setAidsLevyPct(prefill.aidsLevyPct);
+    setAssessedLossUsd(prefill.assessedLossUsd);
+    setAssessedLossZig(prefill.assessedLossZig);
+    setWithholdingCreditsUsd(prefill.withholdingCreditsUsd);
+    setWithholdingCreditsZig(prefill.withholdingCreditsZig);
+    if (
+      prefill.assessedLossUsd ||
+      prefill.assessedLossZig ||
+      prefill.withholdingCreditsUsd ||
+      prefill.withholdingCreditsZig
+    ) {
+      setShowAdjustments(true);
+    }
+    setCarryConfirmedPayment(prefill.confirmedPayment !== null);
+    setRatesInitialized(true);
+    setInputsInitialized(true);
+    setQuarterInitialized(true);
+    setError("");
+  }
 
   useEffect(() => {
     if (business && !ratesInitialized) {
@@ -128,11 +150,23 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     };
   }, [businessId]);
 
-  // Prefill deductions and adjustments from the most recent calculation
-  // (any quarter) once the list has loaded - runs once, so it doesn't
-  // fight with the person's own edits afterward.
+  // Enter revise mode automatically when launched with ?revise=1
   useEffect(() => {
-    if (calculations && calculations.length > 0 && !inputsInitialized) {
+    if (!wantRevise || reviseInitialized || !calculations) return;
+    const targetYear = paramTaxYear ?? taxYear;
+    const targetQuarter = paramQuarter ?? quarter;
+    const match = calculations.find((c) => c.tax_year === targetYear && c.quarter === targetQuarter);
+    if (match) {
+      enterReviseMode(match);
+    }
+    setReviseInitialized(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantRevise, reviseInitialized, calculations]);
+
+  // Prefill deductions and adjustments from the most recent calculation
+  // once the list has loaded (skipped if already initialized by Revise mode).
+  useEffect(() => {
+    if (calculations && calculations.length > 0 && !inputsInitialized && reviseInitialized) {
       const latest = calculations[0].input_json;
       setUsdExpenses(latest.usd_expenses);
       setZigExpenses(latest.zig_expenses);
@@ -150,10 +184,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       }
       setInputsInitialized(true);
     }
-  }, [calculations, inputsInitialized]);
+  }, [calculations, inputsInitialized, reviseInitialized]);
 
-  // Default to the first quarter this tax year that hasn't been
-  // calculated yet, instead of always starting on QPD1.
+  // Default to the first quarter this tax year that hasn't been calculated yet.
   useEffect(() => {
     if (calculations && !quarterInitialized) {
       const usedQuarters = new Set(
@@ -166,21 +199,21 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calculations, quarterInitialized]);
 
-  // A calculation already exists for the currently-selected tax year +
-  // quarter - block resubmitting until it's deleted, rather than silently
-  // adding a second entry for the same quarter.
   const duplicateCalc = useMemo(() => {
     if (!calculations) return null;
     return calculations.find((c) => c.tax_year === taxYear && c.quarter === quarter) ?? null;
   }, [calculations, taxYear, quarter]);
 
+  const blockingDuplicate =
+    duplicateCalc && duplicateCalc.id !== revisingCalc?.id ? duplicateCalc : null;
+
   async function deleteDuplicate() {
-    if (!duplicateCalc) return;
+    if (!blockingDuplicate) return;
     setDeletingDuplicate(true);
     setError("");
     try {
-      await api.deleteCalculation(businessId, duplicateCalc.id);
-      setCalculations((prev) => prev?.filter((c) => c.id !== duplicateCalc.id) ?? null);
+      await api.deleteCalculation(businessId, blockingDuplicate.id);
+      setCalculations((prev) => prev?.filter((c) => c.id !== blockingDuplicate.id) ?? null);
     } catch (err) {
       setError(
         err instanceof ApiError && typeof err.detail === "string"
@@ -197,31 +230,96 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     else setZigExpenses((prev) => ({ ...prev, [field]: value }));
   }
 
+  function resetRatesToBusinessDefault() {
+    if (!business) return;
+    setExchangeRate(business.default_exchange_rate);
+    setTaxRatePct(business.default_tax_rate * 100);
+    setAidsLevyPct(business.default_aids_levy_rate * 100);
+  }
+
+  const ratesDifferFromDefault = Boolean(
+    business &&
+      exchangeRate !== null &&
+      taxRatePct !== null &&
+      aidsLevyPct !== null &&
+      (Math.abs(exchangeRate - business.default_exchange_rate) > 1e-4 ||
+        Math.abs(taxRatePct - business.default_tax_rate * 100) > 1e-4 ||
+        Math.abs(aidsLevyPct - business.default_aids_levy_rate * 100) > 1e-4)
+  );
+
+  const effectiveRatePct =
+    taxRatePct !== null && aidsLevyPct !== null
+      ? computeEffectiveTaxRatePct(taxRatePct, aidsLevyPct)
+      : null;
+
   const totalDeductionsUsd =
     usdExpenses.cost_of_sales + usdExpenses.salaries + usdExpenses.other_expenses + usdExpenses.capital_allowances;
   const totalDeductionsZig =
     zigExpenses.cost_of_sales + zigExpenses.salaries + zigExpenses.other_expenses + zigExpenses.capital_allowances;
 
+  const livePreview = useMemo(
+    () =>
+      computeLiveQpdPreview({
+        taxYear,
+        quarter,
+        usdSales,
+        zigSales,
+        usdExpenses,
+        zigExpenses,
+        exchangeRate,
+        taxRatePct,
+        aidsLevyPct,
+        assessedLossUsd,
+        assessedLossZig,
+        withholdingCreditsUsd,
+        withholdingCreditsZig,
+        calculations: calculations ?? [],
+      }),
+    [
+      taxYear,
+      quarter,
+      usdSales,
+      zigSales,
+      usdExpenses,
+      zigExpenses,
+      exchangeRate,
+      taxRatePct,
+      aidsLevyPct,
+      assessedLossUsd,
+      assessedLossZig,
+      withholdingCreditsUsd,
+      withholdingCreditsZig,
+      calculations,
+    ]
+  );
+
   const canSubmit =
-    Number.isFinite(taxYear) && taxYear >= 2000 && taxYear <= 2100 && !duplicateCalc && !incomeBlocked;
+    Number.isFinite(taxYear) &&
+    taxYear >= 2000 &&
+    taxYear <= 2100 &&
+    !blockingDuplicate &&
+    !incomeBlocked &&
+    (exchangeRate === null || exchangeRate > 0);
 
   async function runCalculation(e: React.FormEvent) {
     e.preventDefault();
-    if (duplicateCalc) {
-      setError("Delete the existing calculation for this quarter before recalculating.");
+    if (blockingDuplicate) {
+      setError("Load the existing calculation to revise, or delete it before recalculating.");
       return;
     }
     if (!canSubmit) {
-      setError(incomeBlocked ? "Wait for your saved months to finish loading, or switch to manual entry." : "Enter a valid tax year.");
+      setError(
+        incomeBlocked
+          ? "Wait for your saved months to finish loading, or switch to manual entry."
+          : "Check tax year and exchange rate before submitting."
+      );
       return;
     }
     setError("");
     setCalculating(true);
     try {
-      // Push any monthly figure still inside the autosave debounce to the server
-      // before leaving this page, so the next QPD carries it forward.
       await incomeRef.current?.flush();
-      await api.createCalculation(businessId, {
+      const created = await api.createCalculation(businessId, {
         tax_year: taxYear,
         quarter_label: quarterLabel.trim() || QUARTER_OPTIONS[quarter - 1].label.split(" - ")[0],
         quarter,
@@ -237,8 +335,23 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         withholding_credits_usd: withholdingCreditsUsd,
         withholding_credits_zig: withholdingCreditsZig,
       });
-      // Overview re-fetches on mount, so the new calculation (most recent
-      // by created_at) is already there and selected by the time it lands.
+
+      if (revisingCalc) {
+        if (revisingCalc.payment_confirmed_at !== null && carryConfirmedPayment) {
+          await api.confirmActualPayment(businessId, created.id, {
+            actual_usd_paid: revisingCalc.actual_usd_paid ?? 0,
+            actual_zig_paid: revisingCalc.actual_zig_paid ?? 0,
+          });
+        }
+        if (revisingCalc.id !== created.id) {
+          try {
+            await api.deleteCalculation(businessId, revisingCalc.id);
+          } catch {
+            // The revised calculation is already persisted cleanly.
+          }
+        }
+      }
+
       router.push(`/dashboard/${businessId}`);
     } catch {
       setError("Couldn't run that calculation. Check the figures and try again.");
@@ -246,23 +359,34 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     }
   }
 
+  const preferManualWhenMismatch = useMemo(() => {
+    if (!revisingCalc) return null;
+    return {
+      key: revisingCalc.id,
+      usd: revisingCalc.input_json.usd_sales,
+      zig: revisingCalc.input_json.zig_sales,
+    };
+  }, [revisingCalc]);
+
+  const pageTitle = revisingCalc ? `Revise ${revisingCalc.quarter_label}` : "New QPD calculation";
+
   return (
     <main className="min-h-screen bg-paper">
       <TopBar />
-      <div className="mx-auto max-w-2xl px-4 py-8 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
         <PageBreadcrumb
           backHref={`/dashboard/${businessId}`}
           backLabel={business ? `Back to ${business.name}` : "Back to business"}
           trail={[
             { label: "Dashboard", href: "/dashboard" },
             { label: business?.name ?? "Business", href: `/dashboard/${businessId}` },
-            { label: "New QPD calculation" },
+            { label: pageTitle },
           ]}
         />
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <Eyebrow>{business ? business.name : "Loading\u2026"}</Eyebrow>
-            <h1 className="mt-0.5 font-display text-2xl text-ink sm:text-3xl">New QPD calculation</h1>
+            <h1 className="mt-0.5 font-display text-2xl text-ink sm:text-3xl">{pageTitle}</h1>
           </div>
           <Link
             href={`/dashboard/${businessId}`}
@@ -274,253 +398,353 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
 
         <ErrorNote>{loadError}</ErrorNote>
 
-        <form onSubmit={runCalculation} className="mt-8 space-y-5">
-          <SectionCard eyebrow="Period">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field
-                label="Tax year"
-                type="number"
-                required
-                value={taxYear}
-                onChange={(e) => setTaxYear(parseInt(e.target.value, 10) || taxYear)}
+        {revisingCalc && (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-seal/50 bg-seal-soft px-4 py-3 text-sm">
+            <p className="text-ink-soft">
+              Revising <span className="font-semibold text-ink">{revisingCalc.quarter_label}</span> for{" "}
+              <span className="font-mono">{revisingCalc.tax_year}</span>. Saving replaces the previous run
+              cleanly.
+            </p>
+            <button
+              type="button"
+              onClick={() => setRevisingCalc(null)}
+              className="text-xs font-semibold text-ink underline decoration-line underline-offset-4 hover:text-seal"
+            >
+              Switch to new run
+            </button>
+          </div>
+        )}
+
+        <div className="mt-8 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <form onSubmit={runCalculation} className="space-y-5">
+            <SectionCard eyebrow="Period">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field
+                  label="Tax year"
+                  type="number"
+                  required
+                  value={taxYear}
+                  onChange={(e) => {
+                    const nextYear = parseInt(e.target.value, 10) || taxYear;
+                    setTaxYear(nextYear);
+                    if (revisingCalc && nextYear !== revisingCalc.tax_year) {
+                      setRevisingCalc(null);
+                    }
+                  }}
+                />
+                <Field
+                  label="Note (optional)"
+                  value={quarterLabel}
+                  onChange={(e) => setQuarterLabel(e.target.value)}
+                  placeholder="e.g. 'Revised after August sales'"
+                />
+              </div>
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium text-ink-soft">QPD quarter</span>
+                <select
+                  value={quarter}
+                  onChange={(e) => {
+                    const nextQ = parseInt(e.target.value, 10);
+                    setQuarter(nextQ);
+                    if (revisingCalc && nextQ !== revisingCalc.quarter) {
+                      setRevisingCalc(null);
+                    }
+                  }}
+                  className="w-full rounded border border-line bg-surface px-3 py-2.5 font-mono text-sm text-ink outline-none transition duration-150 ease-snap focus:border-seal"
+                >
+                  {QUARTER_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="mt-1 block text-xs text-ink-faint">
+                  Which QPD you&apos;re filing for - the amount actually due nets this quarter&apos;s
+                  cumulative target against what you&apos;ve confirmed paying in earlier quarters.
+                </span>
+              </label>
+
+              {blockingDuplicate && (
+                <div className="rounded-md border border-danger/40 bg-danger-soft px-3 py-3 text-sm">
+                  <p className="text-danger">
+                    {blockingDuplicate.quarter_label} for {taxYear} was already calculated on{" "}
+                    {formatDateTime(blockingDuplicate.created_at)} -{" "}
+                    {money(blockingDuplicate.result_json.total_tax_usd, "USD")} /{" "}
+                    {money(blockingDuplicate.result_json.total_tax_zig, "ZIG")}. Revise that run
+                    in place or delete it first.
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => enterReviseMode(blockingDuplicate)}
+                      className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-paper transition hover:bg-seal hover:text-ink"
+                    >
+                      Load values to revise
+                    </button>
+                    <button
+                      type="button"
+                      onClick={deleteDuplicate}
+                      disabled={deletingDuplicate}
+                      className="rounded-md bg-danger px-3 py-1.5 text-xs font-semibold text-paper transition disabled:opacity-50"
+                    >
+                      {deletingDuplicate ? "Deleting\u2026" : "Delete existing calculation"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {calcsError && <p className="text-xs text-danger">{calcsError}</p>}
+            </SectionCard>
+
+            <SectionCard eyebrow="Income">
+              <MonthlyIncomeCalculator
+                ref={incomeRef}
+                onBlockedChange={setIncomeBlocked}
+                businessId={businessId}
+                taxYear={taxYear}
+                quarter={quarter}
+                onUsdChange={setUsdSales}
+                onZigChange={setZigSales}
+                preferManualWhenMismatch={preferManualWhenMismatch}
               />
-              <Field
-                label="Note (optional)"
-                value={quarterLabel}
-                onChange={(e) => setQuarterLabel(e.target.value)}
-                placeholder="e.g. 'Revised after August sales'"
+              <div className="grid grid-cols-1 gap-4 border-t border-line pt-4 sm:grid-cols-2">
+                <Field
+                  label="USD sales (annualized)"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  emptyIfZero
+                  value={usdSales}
+                  onChange={(e) => setUsdSales(parseFloat(e.target.value) || 0)}
+                />
+                <Field
+                  label="ZiG sales (annualized)"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  emptyIfZero
+                  value={zigSales}
+                  onChange={(e) => setZigSales(parseFloat(e.target.value) || 0)}
+                />
+              </div>
+              <p className="text-xs text-ink-faint">
+                These two fields are what actually gets sent to the calculation - filled in
+                automatically from the monthly breakdown above, or type directly in manual mode.
+              </p>
+            </SectionCard>
+
+            <SectionCard eyebrow="Deductions">
+              <div className="rounded-md border border-line bg-paper/30 px-3">
+                <CurrencyPairInput
+                  label="Cost of sales"
+                  usdValue={usdExpenses.cost_of_sales}
+                  zigValue={zigExpenses.cost_of_sales}
+                  onUsdChange={(v) => updateExpense("usd", "cost_of_sales", v)}
+                  onZigChange={(v) => updateExpense("zig", "cost_of_sales", v)}
+                />
+                <CurrencyPairInput
+                  label="Salaries"
+                  usdValue={usdExpenses.salaries}
+                  zigValue={zigExpenses.salaries}
+                  onUsdChange={(v) => updateExpense("usd", "salaries", v)}
+                  onZigChange={(v) => updateExpense("zig", "salaries", v)}
+                />
+                <CurrencyPairInput
+                  label="Other expenses"
+                  usdValue={usdExpenses.other_expenses}
+                  zigValue={zigExpenses.other_expenses}
+                  onUsdChange={(v) => updateExpense("usd", "other_expenses", v)}
+                  onZigChange={(v) => updateExpense("zig", "other_expenses", v)}
+                />
+                <CurrencyPairInput
+                  label="Capital allowances"
+                  usdValue={usdExpenses.capital_allowances}
+                  zigValue={zigExpenses.capital_allowances}
+                  onUsdChange={(v) => updateExpense("usd", "capital_allowances", v)}
+                  onZigChange={(v) => updateExpense("zig", "capital_allowances", v)}
+                />
+              </div>
+              <AssetRegister
+                businessId={businessId}
+                taxYear={taxYear}
+                onApply={(usd, zig) => {
+                  updateExpense("usd", "capital_allowances", usd);
+                  updateExpense("zig", "capital_allowances", zig);
+                }}
+              />
+            </SectionCard>
+
+            <SectionCard eyebrow="Rate settings">
+              <button
+                type="button"
+                onClick={() => setShowRateSettings((s) => !s)}
+                className="flex w-full items-center justify-between gap-3 text-left text-sm"
+              >
+                <span className="text-ink-faint">
+                  ZiG {exchangeRate ?? "\u2026"}/USD &middot;{" "}
+                  {taxRatePct !== null ? Number(taxRatePct.toFixed(2)) : "\u2026"}% tax +{" "}
+                  {aidsLevyPct !== null ? Number(aidsLevyPct.toFixed(2)) : "\u2026"}% AIDS levy
+                  {effectiveRatePct !== null ? ` (${effectiveRatePct.toFixed(2)}% effective)` : ""}
+                </span>
+                <span className="shrink-0 text-usd">{showRateSettings ? "Hide" : "Edit"}</span>
+              </button>
+              {showRateSettings && (
+                <div className="space-y-3 border-t border-line pt-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <Field
+                      label="Exchange rate"
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      hint="ZiG per USD"
+                      value={exchangeRate ?? ""}
+                      onChange={(e) => setExchangeRate(parseFloat(e.target.value) || 0)}
+                    />
+                    <Field
+                      label="Tax rate"
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={100}
+                      hint="% of taxable profit"
+                      value={taxRatePct ?? ""}
+                      onChange={(e) => setTaxRatePct(parseFloat(e.target.value) || 0)}
+                    />
+                    <Field
+                      label="AIDS levy"
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={100}
+                      hint="% of tax payable"
+                      value={aidsLevyPct ?? ""}
+                      onChange={(e) => setAidsLevyPct(parseFloat(e.target.value) || 0)}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-faint">
+                    <span>
+                      {effectiveRatePct !== null
+                        ? `Combined effective rate: ${effectiveRatePct.toFixed(2)}% of taxable profit.`
+                        : "Enter valid tax and levy percentages."}
+                    </span>
+                    {ratesDifferFromDefault && business && (
+                      <button
+                        type="button"
+                        onClick={resetRatesToBusinessDefault}
+                        className="font-semibold text-seal hover:underline"
+                      >
+                        Reset to business default (ZiG {business.default_exchange_rate}/USD)
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-ink-faint">
+                    These carry over from this business&apos;s saved defaults. Change them here for a
+                    one-off recalculation without editing the business itself.
+                  </p>
+                </div>
+              )}
+            </SectionCard>
+
+            <SectionCard eyebrow="Adjustments">
+              <button
+                type="button"
+                onClick={() => setShowAdjustments((v) => !v)}
+                className="flex w-full items-center justify-between text-left text-sm"
+              >
+                <span className="text-ink-faint">Assessed loss b/f &middot; withholding credits</span>
+                <span className="text-usd">{showAdjustments ? "Hide" : "Edit"}</span>
+              </button>
+              {showAdjustments && (
+                <div className="space-y-3 border-t border-line pt-4">
+                  <p className="text-xs text-ink-faint">Optional. Leave at 0 if these don&apos;t apply.</p>
+                  <CurrencyPairInput
+                    label="Assessed loss b/f"
+                    usdValue={assessedLossUsd}
+                    zigValue={assessedLossZig}
+                    onUsdChange={setAssessedLossUsd}
+                    onZigChange={setAssessedLossZig}
+                  />
+                  <CurrencyPairInput
+                    label="Withholding credits"
+                    usdValue={withholdingCreditsUsd}
+                    zigValue={withholdingCreditsZig}
+                    onUsdChange={setWithholdingCreditsUsd}
+                    onZigChange={setWithholdingCreditsZig}
+                  />
+                  <p className="pt-2 text-xs text-ink-faint">
+                    Assessed loss reduces the taxable base before tax is computed. Withholding
+                    credits (e.g. 30% withheld by a client for lack of an ITF263 clearance) are
+                    netted off the amount still due this quarter, same as a confirmed payment.
+                  </p>
+                </div>
+              )}
+            </SectionCard>
+
+            <div className="lg:hidden">
+              <LiveQpdPreview
+                compact
+                preview={livePreview}
+                usdSales={usdSales}
+                zigSales={zigSales}
+                totalDeductionsUsd={totalDeductionsUsd}
+                totalDeductionsZig={totalDeductionsZig}
+                taxYear={taxYear}
+                quarter={quarter}
               />
             </div>
-            <label className="block">
-              <span className="mb-1 block text-sm font-medium text-ink-soft">QPD quarter</span>
-              <select
-                value={quarter}
-                onChange={(e) => setQuarter(parseInt(e.target.value, 10))}
-                className="w-full rounded border border-line bg-surface px-3 py-2.5 font-mono text-sm text-ink outline-none transition duration-150 ease-snap focus:border-seal"
-              >
-                {QUARTER_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-              <span className="mt-1 block text-xs text-ink-faint">
-                Which QPD you&apos;re filing for - the amount actually due nets this quarter&apos;s
-                cumulative target against what you&apos;ve confirmed paying in earlier quarters.
-              </span>
-            </label>
 
-            {duplicateCalc && (
-              <div className="rounded-md border border-danger/40 bg-danger-soft px-3 py-3 text-sm">
-                <p className="text-danger">
-                  {duplicateCalc.quarter_label} for {taxYear} was already calculated on{" "}
-                  {formatDateTime(duplicateCalc.created_at)} -{" "}
-                  {money(duplicateCalc.result_json.total_tax_usd, "USD")} /{" "}
-                  {money(duplicateCalc.result_json.total_tax_zig, "ZIG")}. Delete it to
-                  recalculate this quarter.
-                </p>
-                <button
-                  type="button"
-                  onClick={deleteDuplicate}
-                  disabled={deletingDuplicate}
-                  className="mt-2 rounded-md bg-danger px-3 py-1.5 text-xs font-semibold text-paper transition disabled:opacity-50"
-                >
-                  {deletingDuplicate ? "Deleting\u2026" : "Delete existing calculation"}
-                </button>
-              </div>
+            {revisingCalc && revisingCalc.payment_confirmed_at !== null && (
+              <Card className="border-line bg-surface-2/50 py-4">
+                <label className="flex cursor-pointer items-start gap-3 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={carryConfirmedPayment}
+                    onChange={(e) => setCarryConfirmedPayment(e.target.checked)}
+                    className="mt-1 h-4 w-4 accent-seal"
+                  />
+                  <span>
+                    <span className="font-medium text-ink">
+                      Keep confirmed payment on revised QPD (
+                      <span className="font-mono tabular-nums">
+                        {money(revisingCalc.actual_usd_paid ?? 0, "USD")} /{" "}
+                        {money(revisingCalc.actual_zig_paid ?? 0, "ZIG")}
+                      </span>
+                      )
+                    </span>
+                    <span className="mt-0.5 block text-xs text-ink-faint">
+                      Uncheck if you want to clear the previous payment confirmation and re-enter what
+                      you actually remitted.
+                    </span>
+                  </span>
+                </label>
+              </Card>
             )}
 
-            {calcsError && <p className="text-xs text-danger">{calcsError}</p>}
-          </SectionCard>
+            <ErrorNote>{error}</ErrorNote>
 
-          <SectionCard eyebrow="Income">
-            <MonthlyIncomeCalculator
-              ref={incomeRef}
-              onBlockedChange={setIncomeBlocked}
-              businessId={businessId}
+            <div className="flex items-center justify-end gap-3 pt-1">
+              <Button type="submit" variant="primary" disabled={calculating || !canSubmit}>
+                {calculating
+                  ? "Saving\u2026"
+                  : revisingCalc
+                  ? "Save revised QPD"
+                  : "Calculate QPD"}
+              </Button>
+            </div>
+          </form>
+
+          <aside className="hidden lg:sticky lg:top-20 lg:block">
+            <LiveQpdPreview
+              preview={livePreview}
+              usdSales={usdSales}
+              zigSales={zigSales}
+              totalDeductionsUsd={totalDeductionsUsd}
+              totalDeductionsZig={totalDeductionsZig}
               taxYear={taxYear}
               quarter={quarter}
-              onUsdChange={setUsdSales}
-              onZigChange={setZigSales}
             />
-            <div className="grid grid-cols-1 gap-4 border-t border-line pt-4 sm:grid-cols-2">
-              <Field
-                label="USD sales (annualized)"
-                type="number"
-                step="0.01"
-                min={0}
-                emptyIfZero
-                value={usdSales}
-                onChange={(e) => setUsdSales(parseFloat(e.target.value) || 0)}
-              />
-              <Field
-                label="ZiG sales (annualized)"
-                type="number"
-                step="0.01"
-                min={0}
-                emptyIfZero
-                value={zigSales}
-                onChange={(e) => setZigSales(parseFloat(e.target.value) || 0)}
-              />
-            </div>
-            <p className="text-xs text-ink-faint">
-              These two fields are what actually gets sent to the calculation - filled in
-              automatically from the monthly breakdown above, or type directly in manual mode.
-            </p>
-          </SectionCard>
-
-          <SectionCard eyebrow="Deductions">
-            <div className="rounded-md border border-line bg-paper/30 px-3">
-              <CurrencyPairInput
-                label="Cost of sales"
-                usdValue={usdExpenses.cost_of_sales}
-                zigValue={zigExpenses.cost_of_sales}
-                onUsdChange={(v) => updateExpense("usd", "cost_of_sales", v)}
-                onZigChange={(v) => updateExpense("zig", "cost_of_sales", v)}
-              />
-              <CurrencyPairInput
-                label="Salaries"
-                usdValue={usdExpenses.salaries}
-                zigValue={zigExpenses.salaries}
-                onUsdChange={(v) => updateExpense("usd", "salaries", v)}
-                onZigChange={(v) => updateExpense("zig", "salaries", v)}
-              />
-              <CurrencyPairInput
-                label="Other expenses"
-                usdValue={usdExpenses.other_expenses}
-                zigValue={zigExpenses.other_expenses}
-                onUsdChange={(v) => updateExpense("usd", "other_expenses", v)}
-                onZigChange={(v) => updateExpense("zig", "other_expenses", v)}
-              />
-              <CurrencyPairInput
-                label="Capital allowances"
-                usdValue={usdExpenses.capital_allowances}
-                zigValue={zigExpenses.capital_allowances}
-                onUsdChange={(v) => updateExpense("usd", "capital_allowances", v)}
-                onZigChange={(v) => updateExpense("zig", "capital_allowances", v)}
-              />
-            </div>
-            <AssetRegister
-              businessId={businessId}
-              taxYear={taxYear}
-              onApply={(usd, zig) => {
-                updateExpense("usd", "capital_allowances", usd);
-                updateExpense("zig", "capital_allowances", zig);
-              }}
-            />
-          </SectionCard>
-
-          <SectionCard eyebrow="Rate settings">
-            <button
-              type="button"
-              onClick={() => setShowRateSettings((s) => !s)}
-              className="flex w-full items-center justify-between text-left text-sm"
-            >
-              <span className="text-ink-faint">
-                ZiG {exchangeRate ?? "\u2026"}/USD &middot;{" "}
-                {taxRatePct !== null ? taxRatePct.toFixed(0) : "\u2026"}% tax +{" "}
-                {aidsLevyPct !== null ? aidsLevyPct.toFixed(0) : "\u2026"}% AIDS levy
-              </span>
-              <span className="text-usd">{showRateSettings ? "Hide" : "Edit"}</span>
-            </button>
-            {showRateSettings && (
-              <div className="grid grid-cols-1 gap-3 border-t border-line pt-4 sm:grid-cols-3">
-                <Field
-                  label="Exchange rate"
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  hint="ZiG per USD"
-                  value={exchangeRate ?? ""}
-                  onChange={(e) => setExchangeRate(parseFloat(e.target.value) || 0)}
-                />
-                <Field
-                  label="Tax rate"
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  max={100}
-                  hint="% of taxable profit"
-                  value={taxRatePct ?? ""}
-                  onChange={(e) => setTaxRatePct(parseFloat(e.target.value) || 0)}
-                />
-                <Field
-                  label="AIDS levy"
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  max={100}
-                  hint="% of tax payable"
-                  value={aidsLevyPct ?? ""}
-                  onChange={(e) => setAidsLevyPct(parseFloat(e.target.value) || 0)}
-                />
-                <p className="col-span-1 text-xs text-ink-faint sm:col-span-3">
-                  These carry over from this business&apos;s saved defaults. Change them here for a
-                  one-off recalculation (e.g. a new ZIMRA budget rate) without editing the business
-                  itself.
-                </p>
-              </div>
-            )}
-          </SectionCard>
-
-          <SectionCard eyebrow="Adjustments">
-            <button
-              type="button"
-              onClick={() => setShowAdjustments((v) => !v)}
-              className="flex w-full items-center justify-between text-left text-sm"
-            >
-              <span className="text-ink-faint">Assessed loss b/f &middot; withholding credits</span>
-              <span className="text-usd">{showAdjustments ? "Hide" : "Edit"}</span>
-            </button>
-            {showAdjustments && (
-              <div className="space-y-3 border-t border-line pt-4">
-                <p className="text-xs text-ink-faint">Optional. Leave at 0 if these don&apos;t apply.</p>
-                <CurrencyPairInput
-                  label="Assessed loss b/f"
-                  usdValue={assessedLossUsd}
-                  zigValue={assessedLossZig}
-                  onUsdChange={setAssessedLossUsd}
-                  onZigChange={setAssessedLossZig}
-                />
-                <CurrencyPairInput
-                  label="Withholding credits"
-                  usdValue={withholdingCreditsUsd}
-                  zigValue={withholdingCreditsZig}
-                  onUsdChange={setWithholdingCreditsUsd}
-                  onZigChange={setWithholdingCreditsZig}
-                />
-                <p className="pt-2 text-xs text-ink-faint">
-                  Assessed loss reduces the taxable base before tax is computed. Withholding
-                  credits (e.g. 30% withheld by a client for lack of an ITF263 clearance) are
-                  netted off the amount still due this quarter, same as a confirmed payment.
-                </p>
-              </div>
-            )}
-          </SectionCard>
-
-          <Card className="border-seal/40">
-            <div className="flex items-center justify-between border-b border-line pb-3 text-sm">
-              <span className="text-ink-soft">Sales entered</span>
-              <span className="font-mono tabular-nums text-ink">
-                {money(usdSales, "USD")} / {money(zigSales, "ZIG")}
-              </span>
-            </div>
-            <div className="flex items-center justify-between pt-3 text-sm">
-              <span className="text-ink-soft">Deductions entered</span>
-              <span className="font-mono tabular-nums text-ink">
-                {money(totalDeductionsUsd, "USD")} / {money(totalDeductionsZig, "ZIG")}
-              </span>
-            </div>
-          </Card>
-
-          <ErrorNote>{error}</ErrorNote>
-
-          <div className="flex items-center justify-end gap-3 pt-1">
-            <Button type="submit" variant="primary" disabled={calculating || !canSubmit}>
-              {calculating ? "Calculating\u2026" : "Calculate QPD"}
-            </Button>
-          </div>
-        </form>
+          </aside>
+        </div>
       </div>
     </main>
   );

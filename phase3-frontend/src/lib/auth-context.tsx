@@ -51,6 +51,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // superseded by /study or login). Monotonically bumped epoch ensures stale
   // background refresh checks can never overwrite a newer login/study session.
   const bootstrappedRef = useRef(false);
+  const bootstrapInFlightRef = useRef(false);
   const authEpochRef = useRef(0);
   const studyStartInFlightRef = useRef<Promise<void> | null>(null);
 
@@ -76,6 +77,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const run = (async () => {
       bootstrappedRef.current = true;
+      bootstrapInFlightRef.current = false;
       const epoch = ++authEpochRef.current;
       setIsLoggingOut(false);
       setLoading(true);
@@ -134,14 +136,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (action === "keep_active_session" || action === "stay_logged_out") {
-      setLoading(false);
+      if (!bootstrapInFlightRef.current) {
+        setLoading(false);
+      }
       return;
     }
 
     // action === "bootstrap_from_cookies": runs once on initial mount when not on /study.
     bootstrappedRef.current = true;
+    bootstrapInFlightRef.current = true;
     const epoch = authEpochRef.current;
-    let cancelled = false;
 
     (async () => {
       setLoading(true);
@@ -156,28 +160,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           tokens = await api.refresh();
         }
 
-        if (cancelled || authEpochRef.current !== epoch) return;
+        if (authEpochRef.current !== epoch) return;
         setStudySessionMode(isStudyGuest);
         setAccessToken(tokens.access_token);
         const me = await api.me();
-        if (!cancelled && authEpochRef.current === epoch) {
+        if (authEpochRef.current === epoch) {
           setUser(me);
         }
       } catch {
-        if (cancelled || authEpochRef.current !== epoch) return;
+        if (authEpochRef.current !== epoch) return;
         setAccessToken(null);
         setStudySessionMode(false);
         setUser(null);
       } finally {
-        if (!cancelled && authEpochRef.current === epoch) {
+        if (authEpochRef.current === epoch) {
+          bootstrapInFlightRef.current = false;
           setLoading(false);
         }
       }
     })();
-
-    return () => {
-      cancelled = true;
-    };
   }, [pathname, startStudySession]);
 
   const register = async (email: string, password: string) => {
