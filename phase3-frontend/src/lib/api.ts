@@ -17,6 +17,19 @@ import {
   UserOut,
   ApiError,
 } from "./types";
+import {
+  cacheKeys,
+  cachedFetch,
+  clearWorkspaceCache,
+  invalidateCache,
+  invalidateCachePrefix,
+  patchCalculationInList,
+  patchCompliancePayment,
+  readCache,
+  removeCalculationFromList,
+  seedBusinessesCache,
+  writeCache,
+} from "./workspaceCache";
 
 const BASE_URL = "/api";
 
@@ -219,6 +232,7 @@ export const api = {
     } catch {
       // Best-effort - clear the in-memory guest token even if the API is offline.
     }
+    clearWorkspaceCache();
     setAccessToken(null);
   },
 
@@ -228,6 +242,7 @@ export const api = {
     } catch {
       // Best-effort - clear the in-memory token regardless of server outcome.
     }
+    clearWorkspaceCache();
     setAccessToken(null);
   },
 
@@ -271,14 +286,72 @@ export const api = {
   mfaDisable: (code: string) =>
     request<{ mfa_enabled: boolean }>("/auth/mfa/disable", { method: "POST", body: JSON.stringify({ totp_code: code }) }),
 
-  // --- Businesses ---
-  listBusinesses: () => request<Business[]>("/businesses"),
-  createBusiness: (payload: Partial<Business> & { name: string }) =>
-    request<Business>("/businesses", { method: "POST", body: JSON.stringify(payload) }),
-  getBusiness: (id: string) => request<Business>(`/businesses/${id}`),
-  deleteBusiness: (id: string) => request<void>(`/businesses/${id}`, { method: "DELETE" }),
+  // --- Synchronous cache readers & background prefetcher ---
+  peekBusinesses: () => readCache<Business[]>(cacheKeys.businesses()),
+  peekBusiness: (id: string) => readCache<Business>(cacheKeys.business(id)),
+  peekCalculations: (businessId: string) =>
+    readCache<QpdCalculationOut[]>(cacheKeys.calculations(businessId)),
+  peekCompliance: (businessId: string, taxYear: number) =>
+    readCache<BusinessCompliance>(cacheKeys.compliance(businessId, taxYear)),
+  peekMonthlyIncome: (businessId: string, taxYear: number) =>
+    readCache<MonthlyIncomeEntryOut[]>(cacheKeys.monthlyIncome(businessId, taxYear)),
+  peekAssets: (businessId: string) => readCache<CapitalAssetOut[]>(cacheKeys.assets(businessId)),
+  peekAllowanceTotals: (businessId: string, taxYear: number) =>
+    readCache<CapitalAllowanceTotals>(cacheKeys.allowance(businessId, taxYear)),
 
-  updateBusiness: (
+  prefetchBusinessWorkspace: (businessId: string, taxYear?: number) => {
+    void api.getBusiness(businessId).catch(() => {});
+    void api
+      .listCalculations(businessId)
+      .then((calcs) => {
+        const year = taxYear ?? calcs[0]?.tax_year ?? new Date().getFullYear();
+        void api.getCompliance(businessId, year).catch(() => {});
+        void api.getMonthlyIncome(businessId, year).catch(() => {});
+      })
+      .catch(() => {});
+  },
+
+  // --- Businesses ---
+  listBusinesses: async (opts?: { force?: boolean }) => {
+    const data = await cachedFetch(
+      cacheKeys.businesses(),
+      () => request<Business[]>("/businesses"),
+      { force: opts?.force }
+    );
+    seedBusinessesCache(data);
+    return data;
+  },
+  createBusiness: async (payload: Partial<Business> & { name: string }) => {
+    const created = await request<Business>("/businesses", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    const prev = readCache<Business[]>(cacheKeys.businesses());
+    writeCache(cacheKeys.business(created.id), created);
+    if (prev) {
+      writeCache(cacheKeys.businesses(), [created, ...prev.filter((b) => b.id !== created.id)]);
+    } else {
+      invalidateCache(cacheKeys.businesses());
+    }
+    return created;
+  },
+  getBusiness: (id: string, opts?: { force?: boolean }) =>
+    cachedFetch(cacheKeys.business(id), () => request<Business>(`/businesses/${id}`), {
+      force: opts?.force,
+    }),
+  deleteBusiness: async (id: string) => {
+    await request<void>(`/businesses/${id}`, { method: "DELETE" });
+    invalidateCachePrefix(`business:${id}`);
+    const prev = readCache<Business[]>(cacheKeys.businesses());
+    if (prev) {
+      writeCache(
+        cacheKeys.businesses(),
+        prev.filter((b) => b.id !== id)
+      );
+    }
+  },
+
+  updateBusiness: async (
     id: string,
     payload: Partial<{
       name: string;
@@ -286,51 +359,143 @@ export const api = {
       default_tax_rate: number;
       default_aids_levy_rate: number;
     }>
-  ) => request<Business>(`/businesses/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  ) => {
+    const updated = await request<Business>(`/businesses/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    writeCache(cacheKeys.business(id), updated);
+    const prev = readCache<Business[]>(cacheKeys.businesses());
+    if (prev) {
+      writeCache(
+        cacheKeys.businesses(),
+        prev.map((b) => (b.id === updated.id ? updated : b))
+      );
+    }
+    return updated;
+  },
 
   // --- QPD calculations ---
-  listCalculations: (businessId: string) =>
-    request<QpdCalculationOut[]>(`/businesses/${businessId}/qpd-calculations`),
-  createCalculation: (businessId: string, payload: QpdCalculationCreate) =>
-    request<QpdCalculationOut>(`/businesses/${businessId}/qpd-calculations`, {
+  listCalculations: (businessId: string, opts?: { force?: boolean }) =>
+    cachedFetch(
+      cacheKeys.calculations(businessId),
+      () => request<QpdCalculationOut[]>(`/businesses/${businessId}/qpd-calculations`),
+      { force: opts?.force }
+    ),
+  createCalculation: async (businessId: string, payload: QpdCalculationCreate) => {
+    const created = await request<QpdCalculationOut>(`/businesses/${businessId}/qpd-calculations`, {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+    });
+    const prev = readCache<QpdCalculationOut[]>(cacheKeys.calculations(businessId));
+    const next = patchCalculationInList(prev, created);
+    if (next) writeCache(cacheKeys.calculations(businessId), next);
+    invalidateCache(cacheKeys.compliance(businessId, created.tax_year));
+    return created;
+  },
   // Records what was genuinely paid to ZIMRA for a quarter - the next
   // quarter's calculation auto-sums this (not the seeded estimate) to
   // work out what's actually still owed.
-  confirmActualPayment: (businessId: string, calculationId: string, payload: ConfirmActualPaymentRequest) =>
-    request<QpdCalculationOut>(`/businesses/${businessId}/qpd-calculations/${calculationId}/confirm-payment`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  deleteCalculation: (businessId: string, calculationId: string) =>
-    request<void>(`/businesses/${businessId}/qpd-calculations/${calculationId}`, { method: "DELETE" }),
+  confirmActualPayment: async (
+    businessId: string,
+    calculationId: string,
+    payload: ConfirmActualPaymentRequest
+  ) => {
+    const updated = await request<QpdCalculationOut>(
+      `/businesses/${businessId}/qpd-calculations/${calculationId}/confirm-payment`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+    const prevCalcs = readCache<QpdCalculationOut[]>(cacheKeys.calculations(businessId));
+    const nextCalcs = patchCalculationInList(prevCalcs, updated);
+    if (nextCalcs) writeCache(cacheKeys.calculations(businessId), nextCalcs);
+
+    const prevCompliance = readCache<BusinessCompliance>(
+      cacheKeys.compliance(businessId, updated.tax_year)
+    );
+    const nextCompliance = patchCompliancePayment(
+      prevCompliance,
+      updated.id,
+      updated.actual_usd_paid ?? payload.actual_usd_paid,
+      updated.actual_zig_paid ?? payload.actual_zig_paid,
+      updated.payment_confirmed_at ?? undefined
+    );
+    if (nextCompliance) {
+      writeCache(cacheKeys.compliance(businessId, updated.tax_year), nextCompliance);
+    }
+    return updated;
+  },
+  deleteCalculation: async (businessId: string, calculationId: string) => {
+    await request<void>(`/businesses/${businessId}/qpd-calculations/${calculationId}`, {
+      method: "DELETE",
+    });
+    const prevCalcs = readCache<QpdCalculationOut[]>(cacheKeys.calculations(businessId));
+    const nextCalcs = removeCalculationFromList(prevCalcs, calculationId);
+    if (nextCalcs) writeCache(cacheKeys.calculations(businessId), nextCalcs);
+    invalidateCachePrefix(`business:${businessId}:compliance:`);
+  },
 
   // --- Capital asset register ---
-  listAssets: (businessId: string) => request<CapitalAssetOut[]>(`/businesses/${businessId}/assets`),
-  createAsset: (businessId: string, payload: CapitalAssetCreate) =>
-    request<CapitalAssetOut>(`/businesses/${businessId}/assets`, {
+  listAssets: (businessId: string, opts?: { force?: boolean }) =>
+    cachedFetch(cacheKeys.assets(businessId), () => request<CapitalAssetOut[]>(`/businesses/${businessId}/assets`), {
+      force: opts?.force,
+    }),
+  createAsset: async (businessId: string, payload: CapitalAssetCreate) => {
+    const created = await request<CapitalAssetOut>(`/businesses/${businessId}/assets`, {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
-  deleteAsset: (businessId: string, assetId: string) =>
-    request<void>(`/businesses/${businessId}/assets/${assetId}`, { method: "DELETE" }),
-  getAllowanceTotals: (businessId: string, taxYear: number) =>
-    request<CapitalAllowanceTotals>(`/businesses/${businessId}/assets/allowance?tax_year=${taxYear}`),
+    });
+    const prev = readCache<CapitalAssetOut[]>(cacheKeys.assets(businessId));
+    if (prev) writeCache(cacheKeys.assets(businessId), [...prev, created]);
+    invalidateCachePrefix(`business:${businessId}:allowance:`);
+    return created;
+  },
+  deleteAsset: async (businessId: string, assetId: string) => {
+    await request<void>(`/businesses/${businessId}/assets/${assetId}`, { method: "DELETE" });
+    const prev = readCache<CapitalAssetOut[]>(cacheKeys.assets(businessId));
+    if (prev) {
+      writeCache(
+        cacheKeys.assets(businessId),
+        prev.filter((a) => a.id !== assetId)
+      );
+    }
+    invalidateCachePrefix(`business:${businessId}:allowance:`);
+  },
+  getAllowanceTotals: (businessId: string, taxYear: number, opts?: { force?: boolean }) =>
+    cachedFetch(
+      cacheKeys.allowance(businessId, taxYear),
+      () => request<CapitalAllowanceTotals>(`/businesses/${businessId}/assets/allowance?tax_year=${taxYear}`),
+      { force: opts?.force }
+    ),
 
   // --- Monthly rolling income ---
-  getMonthlyIncome: (businessId: string, taxYear: number) =>
-    request<MonthlyIncomeEntryOut[]>(`/businesses/${businessId}/monthly-income/${taxYear}`),
-  saveMonthlyIncome: (businessId: string, taxYear: number, entries: MonthlyIncomeEntry[]) =>
-    request<MonthlyIncomeEntryOut[]>(`/businesses/${businessId}/monthly-income/${taxYear}`, {
-      method: "PUT",
-      body: JSON.stringify({ tax_year: taxYear, entries }),
-    }),
+  getMonthlyIncome: (businessId: string, taxYear: number, opts?: { force?: boolean }) =>
+    cachedFetch(
+      cacheKeys.monthlyIncome(businessId, taxYear),
+      () => request<MonthlyIncomeEntryOut[]>(`/businesses/${businessId}/monthly-income/${taxYear}`),
+      { force: opts?.force }
+    ),
+  saveMonthlyIncome: async (businessId: string, taxYear: number, entries: MonthlyIncomeEntry[]) => {
+    const saved = await request<MonthlyIncomeEntryOut[]>(
+      `/businesses/${businessId}/monthly-income/${taxYear}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ tax_year: taxYear, entries }),
+      }
+    );
+    writeCache(cacheKeys.monthlyIncome(businessId, taxYear), saved);
+    return saved;
+  },
 
   // --- Year-end reconciliation (Section 72(11) accuracy check) ---
-  getCompliance: (businessId: string, taxYear: number) =>
-    request<BusinessCompliance>(`/businesses/${businessId}/compliance?tax_year=${taxYear}`),
+  getCompliance: (businessId: string, taxYear: number, opts?: { force?: boolean }) =>
+    cachedFetch(
+      cacheKeys.compliance(businessId, taxYear),
+      () => request<BusinessCompliance>(`/businesses/${businessId}/compliance?tax_year=${taxYear}`),
+      { force: opts?.force }
+    ),
 
   // --- Working Papers exports (live-formula Excel + professional PDF) ---
   downloadWorkingPapersExcel: async (businessId: string, taxYear: number) => {

@@ -10,10 +10,37 @@ import React, {
 } from "react";
 import { usePathname } from "next/navigation";
 import { api, hasAccessToken, setAccessToken, setStudySessionMode } from "./api";
-import { getStudyErrorMessage, resolveAuthEffectAction } from "./authSession";
+import {
+  getStudyErrorMessage,
+  resolveAuthEffectAction,
+  resolveRefreshOrder,
+  SessionKindHint,
+} from "./authSession";
+import { clearWorkspaceCache } from "./workspaceCache";
 import { AccessTokenResponse, MfaRequiredResponse, TokenPair, UserOut } from "./types";
 
 const MFA_PENDING_KEY = "twelvec_mfa_pending";
+const SESSION_KIND_KEY = "twelvec_session_kind";
+
+function readSessionHint(): SessionKindHint {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_KIND_KEY);
+    if (raw === "user" || raw === "study" || raw === "none") return raw;
+  } catch {
+    // Ignore storage access errors in restricted frames
+  }
+  return null;
+}
+
+function writeSessionHint(kind: Exclude<SessionKindHint, null>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(SESSION_KIND_KEY, kind);
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 function isMfaRequired(
   res: TokenPair | AccessTokenResponse | MfaRequiredResponse
@@ -79,6 +106,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       bootstrappedRef.current = true;
       bootstrapInFlightRef.current = false;
       const epoch = ++authEpochRef.current;
+      clearWorkspaceCache();
+      writeSessionHint("study");
       setIsLoggingOut(false);
       setLoading(true);
       setStudyError(null);
@@ -148,19 +177,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const epoch = authEpochRef.current;
 
     (async () => {
+      const order = resolveRefreshOrder({ hint: readSessionHint(), pathname });
+      if (order.length === 0) {
+        if (authEpochRef.current === epoch) {
+          bootstrapInFlightRef.current = false;
+          setLoading(false);
+        }
+        return;
+      }
+
       setLoading(true);
       setStudyError(null);
       try {
-        let tokens: AccessTokenResponse;
+        let tokens: AccessTokenResponse | null = null;
         let isStudyGuest = false;
-        try {
-          tokens = await api.refreshStudySession();
-          isStudyGuest = true;
-        } catch {
-          tokens = await api.refresh();
+        for (const kind of order) {
+          try {
+            tokens =
+              kind === "study" ? await api.refreshStudySession() : await api.refresh();
+            isStudyGuest = kind === "study";
+            break;
+          } catch {
+            // Try the next cookie type if available
+          }
+        }
+        if (!tokens) {
+          throw new Error("No active session");
         }
 
         if (authEpochRef.current !== epoch) return;
+        writeSessionHint(isStudyGuest ? "study" : "user");
         setStudySessionMode(isStudyGuest);
         setAccessToken(tokens.access_token);
         const me = await api.me();
@@ -169,6 +215,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } catch {
         if (authEpochRef.current !== epoch) return;
+        writeSessionHint("none");
         setAccessToken(null);
         setStudySessionMode(false);
         setUser(null);
@@ -196,6 +243,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     bootstrappedRef.current = true;
     authEpochRef.current += 1;
+    clearWorkspaceCache();
+    writeSessionHint("user");
     setIsLoggingOut(false);
     setStudySessionMode(false);
     setAccessToken(result.access_token);
@@ -218,6 +267,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const tokens = await api.mfaLogin(pendingToken, code);
     bootstrappedRef.current = true;
     authEpochRef.current += 1;
+    clearWorkspaceCache();
+    writeSessionHint("user");
     setIsLoggingOut(false);
     setStudySessionMode(false);
     setAccessToken(tokens.access_token);
@@ -228,12 +279,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = async () => {
     bootstrappedRef.current = true;
     authEpochRef.current += 1;
+    writeSessionHint("none");
     setIsLoggingOut(true);
     if (userRef.current?.is_study_guest) {
       await api.logoutStudySession();
     } else {
       await api.logout();
     }
+    clearWorkspaceCache();
     setAccessToken(null);
     setStudySessionMode(false);
     setUser(null);

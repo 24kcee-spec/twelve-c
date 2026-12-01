@@ -26,8 +26,13 @@ export function AssetRegister({
   onApply: (usd: number, zig: number) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [assets, setAssets] = useState<CapitalAssetOut[]>([]);
-  const [totals, setTotals] = useState<{ usd: number; zig: number } | null>(null);
+  const [assets, setAssets] = useState<CapitalAssetOut[]>(
+    () => api.peekAssets(businessId) ?? []
+  );
+  const [totals, setTotals] = useState<{ usd: number; zig: number } | null>(() => {
+    const cached = api.peekAllowanceTotals(businessId, taxYear);
+    return cached ? { usd: cached.total_allowance_usd, zig: cached.total_allowance_zig } : null;
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,25 +45,37 @@ export function AssetRegister({
   const [electSia, setElectSia] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  async function refresh() {
-    setLoading(true);
+  async function refresh(forceAfterMutation = false) {
+    const cachedAssets = api.peekAssets(businessId);
+    const cachedAllowance = api.peekAllowanceTotals(businessId, taxYear);
+    const hasWarm = Boolean(cachedAssets && cachedAllowance);
+
+    if (cachedAssets) setAssets(cachedAssets);
+    if (cachedAllowance) {
+      setTotals({
+        usd: cachedAllowance.total_allowance_usd,
+        zig: cachedAllowance.total_allowance_zig,
+      });
+    }
+
+    setLoading(!hasWarm && !forceAfterMutation);
     setError(null);
     try {
       const [assetList, allowance] = await Promise.all([
-        api.listAssets(businessId),
-        api.getAllowanceTotals(businessId, taxYear),
+        api.listAssets(businessId, { force: hasWarm || forceAfterMutation }),
+        api.getAllowanceTotals(businessId, taxYear, { force: hasWarm || forceAfterMutation }),
       ]);
       setAssets(assetList);
       setTotals({ usd: allowance.total_allowance_usd, zig: allowance.total_allowance_zig });
     } catch {
-      setError("Couldn't load the asset register.");
+      if (!hasWarm) setError("Couldn't load the asset register.");
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    if (open) refresh();
+    if (open) void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, businessId, taxYear]);
 
@@ -80,7 +97,7 @@ export function AssetRegister({
       setCostZig(0);
       setElectSia(false);
       setShowForm(false);
-      await refresh();
+      await refresh(true);
     } catch {
       setError("Couldn't save that asset.");
     } finally {
@@ -91,7 +108,7 @@ export function AssetRegister({
   async function handleDelete(assetId: string) {
     try {
       await api.deleteAsset(businessId, assetId);
-      await refresh();
+      await refresh(true);
     } catch {
       setError("Couldn't remove that asset.");
     }

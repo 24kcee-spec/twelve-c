@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AuthGuard } from "@/components/AuthGuard";
 import { TopBar } from "@/components/TopBar";
 import { OverdueDigest, DigestItem } from "@/components/OverdueDigest";
@@ -94,9 +95,21 @@ function ChevronRight() {
   );
 }
 
+function buildInitialDigestItems(): DigestItem[] {
+  const cachedBusinesses = api.peekBusinesses();
+  if (!cachedBusinesses) return [];
+  return cachedBusinesses.map((business) => ({
+    business,
+    calculations: api.peekCalculations(business.id) ?? [],
+  }));
+}
+
 function DashboardContent() {
-  const [businesses, setBusinesses] = useState<Business[] | null>(null);
-  const [digestItems, setDigestItems] = useState<DigestItem[]>([]);
+  const router = useRouter();
+  const [businesses, setBusinesses] = useState<Business[] | null>(
+    () => api.peekBusinesses() ?? null
+  );
+  const [digestItems, setDigestItems] = useState<DigestItem[]>(buildInitialDigestItems);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
@@ -111,30 +124,46 @@ function DashboardContent() {
   const [aidsLevy, setAidsLevy] = useState("0.03");
   const [submitting, setSubmitting] = useState(false);
 
-  async function load() {
+  async function load(force = false) {
     try {
-      const data = await api.listBusinesses();
-      setBusinesses(data);
-
+      const data = await api.listBusinesses({ force });
       const items = await Promise.all(
         data.map(async (business) => {
           try {
-            const calcs = await api.listCalculations(business.id);
+            const calcs = await api.listCalculations(business.id, { force });
             return { business, calculations: calcs };
           } catch {
             return { business, calculations: [] as QpdCalculationOut[] };
           }
         })
       );
+      // Set both together so OverdueDigest, KPI strip, and ledger rows appear
+      // in one commit without late vertical layout shift.
       setDigestItems(items);
+      setBusinesses(data);
     } catch {
-      setError("Couldn't load your businesses. Is the API running?");
+      if (!api.peekBusinesses()) {
+        setError("Couldn't load your businesses. Is the API running?");
+      }
     }
   }
 
   useEffect(() => {
-    load();
+    const hasWarmCache = Boolean(api.peekBusinesses());
+    void load(hasWarmCache);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function warmBusiness(businessId: string, view?: "reconciliation" | "new") {
+    api.prefetchBusinessWorkspace(businessId);
+    const href =
+      view === "new"
+        ? `/dashboard/${businessId}/new`
+        : view === "reconciliation"
+        ? getBusinessViewHref(businessId, "reconciliation")
+        : `/dashboard/${businessId}`;
+    router.prefetch(href);
+  }
 
   async function onDelete(id: string) {
     setDeletingId(id);
@@ -194,7 +223,7 @@ function DashboardContent() {
       });
       setName("");
       setShowForm(false);
-      await load();
+      await load(true);
     } catch {
       setError("Couldn't create that business. Check the values and try again.");
     } finally {
@@ -479,12 +508,20 @@ function DashboardContent() {
                 }
 
                 return (
-                  <div key={b.id} className={`fade-in-up group transition duration-150 hover:bg-seal-soft ${idx > 0 ? "border-t border-line" : ""}`}>
+                  <div
+                    key={b.id}
+                    onMouseEnter={() => warmBusiness(b.id)}
+                    className={`group transition-colors duration-150 hover:bg-seal-soft ${idx > 0 ? "border-t border-line" : ""}`}
+                  >
                     {/* Mobile / tablet stacked ledger card */}
                     <div className="flex flex-col gap-2.5 px-5 py-4 md:hidden">
                       <div className="flex items-center justify-between gap-3">
-                        <Link href={`/dashboard/${b.id}`} className="flex min-w-0 items-center gap-3">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-ink">
+                        <Link
+                          href={`/dashboard/${b.id}`}
+                          onFocus={() => warmBusiness(b.id)}
+                          className="flex min-w-0 items-center gap-3"
+                        >
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-paper">
                             {initials || "?"}
                           </span>
                           <span className="truncate font-display text-base text-ink">{b.name}</span>
@@ -515,12 +552,14 @@ function DashboardContent() {
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <Link
                           href={`/dashboard/${b.id}/new`}
+                          onFocus={() => warmBusiness(b.id, "new")}
                           className="inline-flex min-h-[38px] items-center rounded border border-line bg-paper px-3 text-xs font-medium text-ink transition hover:border-seal hover:bg-seal-soft"
                         >
                           New QPD
                         </Link>
                         <Link
                           href={getBusinessViewHref(b.id, "reconciliation")}
+                          onFocus={() => warmBusiness(b.id, "reconciliation")}
                           className="inline-flex min-h-[38px] items-center rounded border border-line bg-paper px-3 text-xs font-medium text-ink-soft transition hover:border-seal hover:bg-seal-soft hover:text-ink"
                         >
                           Reconcile
@@ -530,8 +569,12 @@ function DashboardContent() {
 
                     {/* Desktop ledger row */}
                     <div className="hidden grid-cols-[2.1fr_1.3fr_1.3fr_auto_28px] items-center gap-4 px-6 py-4 md:grid">
-                      <Link href={`/dashboard/${b.id}`} className="flex min-w-0 items-center gap-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-ink">
+                      <Link
+                        href={`/dashboard/${b.id}`}
+                        onFocus={() => warmBusiness(b.id)}
+                        className="flex min-w-0 items-center gap-3"
+                      >
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-paper">
                           {initials || "?"}
                         </span>
                         <span className="truncate font-display text-base text-ink transition group-hover:text-usd">
@@ -558,12 +601,16 @@ function DashboardContent() {
                       <div className="flex items-center justify-end gap-1.5">
                         <Link
                           href={`/dashboard/${b.id}/new`}
+                          onMouseEnter={() => warmBusiness(b.id, "new")}
+                          onFocus={() => warmBusiness(b.id, "new")}
                           className="inline-flex h-8 items-center whitespace-nowrap rounded border border-line bg-surface px-2.5 text-xs font-medium text-ink-soft transition hover:border-seal hover:bg-paper hover:text-ink"
                         >
                           New QPD
                         </Link>
                         <Link
                           href={getBusinessViewHref(b.id, "reconciliation")}
+                          onMouseEnter={() => warmBusiness(b.id, "reconciliation")}
+                          onFocus={() => warmBusiness(b.id, "reconciliation")}
                           className="inline-flex h-8 items-center whitespace-nowrap rounded border border-line bg-surface px-2.5 text-xs font-medium text-ink-soft transition hover:border-seal hover:bg-paper hover:text-ink"
                         >
                           Reconcile

@@ -5,6 +5,7 @@ import {
   getStudyErrorMessage,
   isStudyEntryPath,
   resolveAuthEffectAction,
+  resolveRefreshOrder,
 } from "./authSession";
 
 test("isStudyEntryPath detects /study and subpaths", () => {
@@ -98,6 +99,14 @@ test("resolveAuthEffectAction only bootstraps from cookies before initial bootst
     }),
     "stay_logged_out"
   );
+});
+
+test("resolveRefreshOrder prioritizes hinted session kind and skips cookie ping on logged-out public pages", () => {
+  assert.deepEqual(resolveRefreshOrder({ hint: "user", pathname: "/dashboard" }), ["user", "study"]);
+  assert.deepEqual(resolveRefreshOrder({ hint: "study", pathname: "/dashboard" }), ["study", "user"]);
+  assert.deepEqual(resolveRefreshOrder({ hint: "none", pathname: "/login" }), []);
+  assert.deepEqual(resolveRefreshOrder({ hint: "none", pathname: "/" }), []);
+  assert.deepEqual(resolveRefreshOrder({ hint: "none", pathname: "/dashboard" }), ["user", "study"]);
 });
 
 test("getStudyErrorMessage explains rate limits and API details clearly", () => {

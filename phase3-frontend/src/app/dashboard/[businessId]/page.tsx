@@ -25,9 +25,15 @@ import { Business, QpdCalculationOut } from "@/lib/types";
 // current status at a glance, full-width results, and history. Nothing
 // here scrolls past a single screen on a normal laptop viewport.
 function BusinessContent({ businessId }: { businessId: string }) {
-  const [business, setBusiness] = useState<Business | null>(null);
-  const [calculations, setCalculations] = useState<QpdCalculationOut[]>([]);
-  const [selected, setSelected] = useState<QpdCalculationOut | null>(null);
+  const [business, setBusiness] = useState<Business | null>(
+    () => api.peekBusiness(businessId) ?? null
+  );
+  const [calculations, setCalculations] = useState<QpdCalculationOut[]>(
+    () => api.peekCalculations(businessId) ?? []
+  );
+  const [selected, setSelected] = useState<QpdCalculationOut | null>(
+    () => (api.peekCalculations(businessId) ?? [])[0] ?? null
+  );
   const [error, setError] = useState("");
   const pathname = usePathname();
   const router = useRouter();
@@ -44,39 +50,84 @@ function BusinessContent({ businessId }: { businessId: string }) {
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }
 
-  const [expandedYears, setExpandedYears] = useState<Set<number>>(new Set());
-  const yearsInitialized = useRef(false);
+  const [expandedYears, setExpandedYears] = useState<Set<number>>(() => {
+    const cachedCalcs = api.peekCalculations(businessId) ?? [];
+    return cachedCalcs.length > 0 ? new Set([cachedCalcs[0].tax_year]) : new Set();
+  });
+  const yearsInitialized = useRef((api.peekCalculations(businessId) ?? []).length > 0);
   const [confirmingDeleteCalcId, setConfirmingDeleteCalcId] = useState<string | null>(null);
   const [deletingCalcId, setDeletingCalcId] = useState<string | null>(null);
   const [editBusinessOpen, setEditBusinessOpen] = useState(false);
 
-  async function loadAll() {
-    try {
-      const [b, calcs] = await Promise.all([
-        api.getBusiness(businessId),
-        api.listCalculations(businessId),
-      ]);
-      setBusiness(b);
-      setCalculations(calcs);
-      if (calcs.length > 0) setSelected(calcs[0]);
-      if (!yearsInitialized.current && calcs.length > 0) {
-        setExpandedYears(new Set([calcs[0].tax_year]));
-        yearsInitialized.current = true;
-      }
-    } catch {
-      setError("Couldn't load this business.");
-    }
-  }
-
   useEffect(() => {
-    yearsInitialized.current = false;
-    setExpandedYears(new Set());
+    let cancelled = false;
+    const cachedBiz = api.peekBusiness(businessId);
+    const cachedCalcs = api.peekCalculations(businessId);
+
     setConfirmingDeleteCalcId(null);
     setDeletingCalcId(null);
-    setSelected(null);
     setError("");
-    loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
+    if (cachedBiz) {
+      setBusiness(cachedBiz);
+    } else {
+      setBusiness(null);
+    }
+
+    if (cachedCalcs) {
+      setCalculations(cachedCalcs);
+      setSelected((curr) =>
+        curr && cachedCalcs.some((c) => c.id === curr.id) ? curr : (cachedCalcs[0] ?? null)
+      );
+      if (cachedCalcs.length > 0) {
+        setExpandedYears(new Set([cachedCalcs[0].tax_year]));
+        yearsInitialized.current = true;
+        void api.getCompliance(businessId, cachedCalcs[0].tax_year).catch(() => {});
+      } else {
+        setExpandedYears(new Set());
+        yearsInitialized.current = false;
+      }
+    } else {
+      setCalculations([]);
+      setSelected(null);
+      setExpandedYears(new Set());
+      yearsInitialized.current = false;
+    }
+
+    Promise.all([
+      api.getBusiness(businessId, { force: Boolean(cachedBiz) }),
+      api.listCalculations(businessId, { force: Boolean(cachedCalcs) }),
+    ])
+      .then(([b, calcs]) => {
+        if (cancelled) return;
+        setBusiness(b);
+        setCalculations(calcs);
+        setSelected((curr) => {
+          if (curr) {
+            const match = calcs.find((c) => c.id === curr.id);
+            if (match) return match;
+          }
+          return calcs[0] ?? null;
+        });
+        if (!yearsInitialized.current && calcs.length > 0) {
+          setExpandedYears(new Set([calcs[0].tax_year]));
+          yearsInitialized.current = true;
+        }
+        if (calcs.length > 0) {
+          for (const yr of extractTaxYears(calcs).slice(0, 3)) {
+            void api.getCompliance(businessId, yr).catch(() => {});
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled && !cachedBiz) {
+          setError("Couldn't load this business.");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [businessId]);
 
   const groupedCalculations = useMemo(() => {
@@ -97,6 +148,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
     if (!match) return;
     setSelected(match);
     setExpandedYears((prev) => new Set(prev).add(year));
+    void api.getCompliance(businessId, year).catch(() => {});
   }
 
   function toggleYear(year: number) {
@@ -151,11 +203,31 @@ function BusinessContent({ businessId }: { businessId: string }) {
     return (
       <main className="min-h-screen bg-paper">
         <TopBar />
-        <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6">
+        <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
           <ErrorNote>{error}</ErrorNote>
           {!error && (
-            <div className="space-y-4">
-              <div className="h-32 animate-pulse rounded-lg border border-line bg-surface" />
+            <div className="space-y-6">
+              <div className="h-4 w-44 animate-pulse rounded bg-surface-2" />
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="h-11 w-11 animate-pulse rounded-full bg-surface-2" />
+                  <div className="space-y-2">
+                    <div className="h-3 w-16 animate-pulse rounded bg-surface-2" />
+                    <div className="h-7 w-52 animate-pulse rounded bg-surface-2" />
+                  </div>
+                </div>
+                <div className="h-9 w-28 animate-pulse rounded border border-line bg-surface" />
+              </div>
+              <div className="flex gap-6 border-b border-line pb-2.5">
+                <div className="h-4 w-16 animate-pulse rounded bg-surface-2" />
+                <div className="h-4 w-24 animate-pulse rounded bg-surface-2" />
+                <div className="h-4 w-14 animate-pulse rounded bg-surface-2" />
+              </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div key={idx} className="h-24 animate-pulse rounded-md border border-line bg-surface" />
+                ))}
+              </div>
               <div className="h-64 animate-pulse rounded-lg border border-line bg-surface" />
             </div>
           )}
@@ -178,7 +250,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
         />
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-base font-semibold text-ink">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-base font-semibold text-paper">
               {business.name
                 .split(/\s+/)
                 .filter(Boolean)
@@ -268,6 +340,9 @@ function BusinessContent({ businessId }: { businessId: string }) {
                           key={year}
                           type="button"
                           aria-pressed={active}
+                          onMouseEnter={() => {
+                            void api.getCompliance(businessId, year).catch(() => {});
+                          }}
                           onClick={() => selectTaxYear(year)}
                           className={`rounded px-2.5 py-1 font-mono text-xs tabular-nums transition duration-150 ${
                             active
@@ -299,6 +374,9 @@ function BusinessContent({ businessId }: { businessId: string }) {
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <Link
                       href={`/dashboard/${businessId}/new?taxYear=${selected.tax_year}&quarter=${selected.quarter}&revise=1`}
+                      onMouseEnter={() => {
+                        void api.getMonthlyIncome(businessId, selected.tax_year).catch(() => {});
+                      }}
                       className="inline-flex h-9 items-center justify-center rounded border border-line bg-surface px-3.5 text-sm font-semibold text-ink transition duration-150 hover:border-seal hover:bg-seal-soft"
                     >
                       Revise QPD

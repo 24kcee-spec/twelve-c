@@ -47,6 +47,34 @@ export function resolveAuthEffectAction(params: {
   return "stay_logged_out";
 }
 
+export type SessionKindHint = "user" | "study" | "none" | null;
+
+/**
+ * Picks which cookie-refresh endpoint(s) to try during initial mount based on
+ * the last known non-sensitive session kind hint. Avoids triggering a wasted
+ * 401 on /auth/study-refresh for ordinary accounts and skips cookie refresh
+ * on public pages when the user explicitly logged out ("none").
+ */
+export function resolveRefreshOrder(params: {
+  hint: SessionKindHint;
+  pathname: string | null | undefined;
+}): ("user" | "study")[] {
+  const { hint, pathname } = params;
+  const isProtected =
+    Boolean(pathname?.startsWith("/dashboard")) || Boolean(pathname?.startsWith("/account"));
+
+  if (hint === "none" && !isProtected) {
+    return [];
+  }
+  if (hint === "user") {
+    return ["user", "study"];
+  }
+  if (hint === "study") {
+    return ["study", "user"];
+  }
+  return ["user", "study"];
+}
+
 export function getStudyErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 429) {

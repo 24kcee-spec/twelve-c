@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { money, percent } from "@/lib/format";
 import { ApiError, BusinessCompliance, QpdCalculationOut, QuarterBreakdown } from "@/lib/types";
@@ -41,17 +41,22 @@ export function ReconciliationPanel({
   calculations?: QpdCalculationOut[];
   onConfirmPayment?: (calcId: string, actualUsdPaid: number, actualZigPaid: number) => Promise<void>;
 }) {
-  const [data, setData] = useState<BusinessCompliance | null>(null);
+  const initialCompliance = api.peekCompliance(businessId, taxYear) ?? null;
+  const [data, setData] = useState<BusinessCompliance | null>(initialCompliance);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCompliance);
   const [downloading, setDownloading] = useState<"excel" | "pdf" | null>(null);
   const [downloadError, setDownloadError] = useState("");
 
-  const [drafts, setDrafts] = useState<DraftMap>({});
+  const [drafts, setDrafts] = useState<DraftMap>(() =>
+    initialCompliance ? draftsFromQuarters(initialCompliance.quarters) : {}
+  );
   const [savingCalcId, setSavingCalcId] = useState<string | null>(null);
   const [savedCalcId, setSavedCalcId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [localSyncCounter, setLocalSyncCounter] = useState(0);
+  const dirtyDraftsRef = useRef<Set<string>>(new Set());
+  const scopeKeyRef = useRef(`${businessId}:${taxYear}`);
 
   const syncSignature = useMemo(() => {
     if (!calculations) return "standalone";
@@ -67,21 +72,45 @@ export function ReconciliationPanel({
 
   useEffect(() => {
     let cancelled = false;
-    if (!data || data.tax_year !== taxYear || data.business_id !== businessId) {
+    const scopeKey = `${businessId}:${taxYear}`;
+    if (scopeKeyRef.current !== scopeKey) {
+      scopeKeyRef.current = scopeKey;
+      dirtyDraftsRef.current = new Set();
+    }
+
+    const cached = api.peekCompliance(businessId, taxYear);
+    if (cached) {
+      setData(cached);
+      setDrafts((prev) => {
+        const next = draftsFromQuarters(cached.quarters);
+        for (const id of dirtyDraftsRef.current) {
+          if (prev[id]) next[id] = prev[id];
+        }
+        return next;
+      });
+      setLoading(false);
+    } else if (!data || data.tax_year !== taxYear || data.business_id !== businessId) {
       setLoading(true);
     }
     setError("");
 
     api
-      .getCompliance(businessId, taxYear)
+      .getCompliance(businessId, taxYear, {
+        force: Boolean(cached) || syncSignature !== "standalone",
+      })
       .then((d) => {
-        if (!cancelled) {
-          setData(d);
-          setDrafts(draftsFromQuarters(d.quarters));
-        }
+        if (cancelled) return;
+        setData(d);
+        setDrafts((prev) => {
+          const next = draftsFromQuarters(d.quarters);
+          for (const id of dirtyDraftsRef.current) {
+            if (prev[id]) next[id] = prev[id];
+          }
+          return next;
+        });
       })
       .catch(() => {
-        if (!cancelled) setError("Couldn't load the reconciliation view.");
+        if (!cancelled && !cached) setError("Couldn't load the reconciliation view.");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -111,6 +140,7 @@ export function ReconciliationPanel({
   }
 
   function updateDraft(calcId: string, field: "usd" | "zig", value: string) {
+    dirtyDraftsRef.current.add(calcId);
     setDrafts((prev) => ({
       ...prev,
       [calcId]: {
@@ -129,6 +159,7 @@ export function ReconciliationPanel({
 
   function fillQuarterDue(q: QuarterBreakdown) {
     if (!q.calculation_id) return;
+    dirtyDraftsRef.current.add(q.calculation_id);
     setDrafts((prev) => ({
       ...prev,
       [q.calculation_id!]: {
@@ -164,6 +195,7 @@ export function ReconciliationPanel({
         });
         setLocalSyncCounter((n) => n + 1);
       }
+      dirtyDraftsRef.current.delete(calcId);
       setSavedCalcId(calcId);
     } catch {
       setRowError((prev) => ({
@@ -453,7 +485,7 @@ export function ReconciliationPanel({
                           disabled={isSaving}
                           className={`rounded px-2 py-1 text-[11px] font-semibold transition ${
                             isDirty || !confirmed
-                              ? "bg-ink text-paper hover:bg-seal hover:text-ink"
+                              ? "bg-ink text-paper hover:bg-seal hover:text-paper"
                               : "border border-line bg-surface-2 text-ink-soft hover:border-ink hover:text-ink"
                           } disabled:opacity-50`}
                         >

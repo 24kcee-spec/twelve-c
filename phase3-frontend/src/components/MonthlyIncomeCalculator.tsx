@@ -13,7 +13,7 @@ import { api } from "@/lib/api";
 import { money } from "@/lib/format";
 import { parseMonthlySalesCsv } from "@/lib/qpdPreview";
 import { MONTHS_ELAPSED_BY_QUARTER, RollingInputs, computeAnnual, roundToCents } from "@/lib/rollingEstimate";
-import { MonthlyIncomeEntry } from "@/lib/types";
+import { MonthlyIncomeEntry, MonthlyIncomeEntryOut } from "@/lib/types";
 
 const MONTH_NAMES = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -45,6 +45,21 @@ interface PendingSave {
 
 function emptyRow(monthsElapsed: number): CurrencyRow {
   return { months: Array(monthsElapsed).fill(0), oneOff: 0, bufferPct: 0 };
+}
+
+function parseMonthlyEntries(saved: MonthlyIncomeEntryOut[]) {
+  const usdMonths: number[] = Array(12).fill(0);
+  const zigMonths: number[] = Array(12).fill(0);
+  const onServer = new Set<number>();
+  const est: boolean[] = Array(12).fill(false);
+  for (const e of saved) {
+    if (e.month < 1 || e.month > 12) continue;
+    usdMonths[e.month - 1] = e.usd_amount;
+    zigMonths[e.month - 1] = e.zig_amount;
+    onServer.add(e.month);
+    est[e.month - 1] = e.is_estimate;
+  }
+  return { usdMonths, zigMonths, onServer, est };
 }
 
 function resizeMonths(months: number[], targetLength: number, canonical: number[]): number[] {
@@ -181,26 +196,41 @@ export const MonthlyIncomeCalculator = forwardRef<
   ref
 ) {
   const monthsElapsed = MONTHS_ELAPSED_BY_QUARTER[quarter] ?? 3;
+  const cachedInitial = api.peekMonthlyIncome(businessId, taxYear);
+  const parsedInitial = useMemo(
+    () => (cachedInitial ? parseMonthlyEntries(cachedInitial) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
   const [manual, setManual] = useState(false);
   const [showCsvImport, setShowCsvImport] = useState(false);
   const [csvText, setCsvText] = useState("");
   const [csvAppliedNote, setCsvAppliedNote] = useState("");
-  const [usdRow, setUsdRow] = useState<CurrencyRow>(() => emptyRow(monthsElapsed));
-  const [zigRow, setZigRow] = useState<CurrencyRow>(() => emptyRow(monthsElapsed));
-  const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [usdRow, setUsdRow] = useState<CurrencyRow>(() =>
+    parsedInitial
+      ? { months: parsedInitial.usdMonths.slice(0, monthsElapsed), oneOff: 0, bufferPct: 0 }
+      : emptyRow(monthsElapsed)
+  );
+  const [zigRow, setZigRow] = useState<CurrencyRow>(() =>
+    parsedInitial
+      ? { months: parsedInitial.zigMonths.slice(0, monthsElapsed), oneOff: 0, bufferPct: 0 }
+      : emptyRow(monthsElapsed)
+  );
+  const [loadState, setLoadState] = useState<LoadState>(parsedInitial ? "ready" : "loading");
   const [loadNonce, setLoadNonce] = useState(0);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [, bump] = useReducer((n: number) => n + 1, 0);
 
   // The full 12-month year, independent of how many months the current
   // quarter's window shows.
-  const savedUsdMonths = useRef<number[]>(Array(12).fill(0));
-  const savedZigMonths = useRef<number[]>(Array(12).fill(0));
+  const savedUsdMonths = useRef<number[]>(parsedInitial ? parsedInitial.usdMonths : Array(12).fill(0));
+  const savedZigMonths = useRef<number[]>(parsedInitial ? parsedInitial.zigMonths : Array(12).fill(0));
 
   // What the server already holds for this year (1-based month numbers) and
   // which of those were saved as estimates.
-  const serverMonths = useRef<Set<number>>(new Set());
-  const serverEstimate = useRef<boolean[]>(Array(12).fill(false));
+  const serverMonths = useRef<Set<number>>(parsedInitial ? parsedInitial.onServer : new Set());
+  const serverEstimate = useRef<boolean[]>(parsedInitial ? parsedInitial.est : Array(12).fill(false));
 
   // Months (0-based) the person has actually typed into this session. The
   // autosave only ever runs after a real edit - it must NEVER fire just
@@ -254,48 +284,54 @@ export const MonthlyIncomeCalculator = forwardRef<
     };
   }, []);
 
-  // Load whatever is already saved for this business/tax year, so months
-  // entered while filing an earlier QPD carry forward. Deliberately has no
-  // "already loaded" guard: the cancelled flag handles stale responses, and a
-  // guard here would swallow the result under React StrictMode's
-  // mount/unmount/mount cycle.
+  // Load whatever is already saved for this business/tax year, hydrating
+  // immediately from workspaceCache when warm so navigating or changing
+  // years never shows an unnecessary loading stall.
   useEffect(() => {
     let cancelled = false;
-    setLoadState("loading");
-
-    savedUsdMonths.current = Array(12).fill(0);
-    savedZigMonths.current = Array(12).fill(0);
-    serverMonths.current = new Set();
-    serverEstimate.current = Array(12).fill(false);
+    const cached = loadNonce === 0 ? api.peekMonthlyIncome(businessId, taxYear) : undefined;
     touched.current = new Set();
-    setUsdRow((prev) => emptyRow(prev.months.length));
-    setZigRow((prev) => emptyRow(prev.months.length));
+
+    if (cached) {
+      const parsed = parseMonthlyEntries(cached);
+      savedUsdMonths.current = parsed.usdMonths;
+      savedZigMonths.current = parsed.zigMonths;
+      serverMonths.current = parsed.onServer;
+      serverEstimate.current = parsed.est;
+      setUsdRow((prev) => ({ ...prev, months: parsed.usdMonths.slice(0, prev.months.length) }));
+      setZigRow((prev) => ({ ...prev, months: parsed.zigMonths.slice(0, prev.months.length) }));
+      setLoadState("ready");
+    } else {
+      setLoadState("loading");
+      savedUsdMonths.current = Array(12).fill(0);
+      savedZigMonths.current = Array(12).fill(0);
+      serverMonths.current = new Set();
+      serverEstimate.current = Array(12).fill(false);
+      setUsdRow((prev) => emptyRow(prev.months.length));
+      setZigRow((prev) => emptyRow(prev.months.length));
+    }
 
     api
-      .getMonthlyIncome(businessId, taxYear)
+      .getMonthlyIncome(businessId, taxYear, { force: Boolean(cached) || loadNonce > 0 })
       .then((saved) => {
         if (cancelled) return;
-        const usdMonths: number[] = Array(12).fill(0);
-        const zigMonths: number[] = Array(12).fill(0);
-        const onServer = new Set<number>();
-        const est: boolean[] = Array(12).fill(false);
-        for (const e of saved) {
-          if (e.month < 1 || e.month > 12) continue;
-          usdMonths[e.month - 1] = e.usd_amount;
-          zigMonths[e.month - 1] = e.zig_amount;
-          onServer.add(e.month);
-          est[e.month - 1] = e.is_estimate;
+        const parsed = parseMonthlyEntries(saved);
+        // Never overwrite mid-typing edits during silent background revalidation.
+        if (cached && (touched.current.size > 0 || pending.current)) {
+          serverMonths.current = parsed.onServer;
+          serverEstimate.current = parsed.est;
+          return;
         }
-        savedUsdMonths.current = usdMonths;
-        savedZigMonths.current = zigMonths;
-        serverMonths.current = onServer;
-        serverEstimate.current = est;
-        setUsdRow((prev) => ({ ...prev, months: usdMonths.slice(0, prev.months.length) }));
-        setZigRow((prev) => ({ ...prev, months: zigMonths.slice(0, prev.months.length) }));
+        savedUsdMonths.current = parsed.usdMonths;
+        savedZigMonths.current = parsed.zigMonths;
+        serverMonths.current = parsed.onServer;
+        serverEstimate.current = parsed.est;
+        setUsdRow((prev) => ({ ...prev, months: parsed.usdMonths.slice(0, prev.months.length) }));
+        setZigRow((prev) => ({ ...prev, months: parsed.zigMonths.slice(0, prev.months.length) }));
         setLoadState("ready");
       })
       .catch(() => {
-        if (!cancelled) setLoadState("error");
+        if (!cancelled && !cached) setLoadState("error");
       });
 
     return () => {

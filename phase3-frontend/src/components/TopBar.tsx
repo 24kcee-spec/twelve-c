@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { useTheme, Theme } from "@/lib/theme-context";
 import { api } from "@/lib/api";
+import { cacheKeys, readCache, subscribeCacheKey } from "@/lib/workspaceCache";
 import {
   extractBusinessId,
   isDashboardArea,
@@ -105,7 +106,7 @@ function ThemeToggle() {
               setTheme(opt.value);
             }}
             className={`flex flex-1 items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition duration-150 ${
-              theme === opt.value ? "bg-seal text-ink" : "text-ink-soft hover:text-ink"
+              theme === opt.value ? "bg-seal text-paper" : "text-ink-soft hover:text-ink"
             }`}
           >
             {opt.icon}
@@ -192,23 +193,39 @@ function TopBarInner() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
 
-  const [businesses, setBusinesses] = useState<Business[] | null>(null);
+  const [businesses, setBusinesses] = useState<Business[] | null>(
+    () => api.peekBusinesses() ?? null
+  );
 
   useEffect(() => {
-    if (!user) return;
+    const syncFromCache = () => {
+      const cached = readCache<Business[]>(cacheKeys.businesses());
+      if (cached !== undefined) setBusinesses(cached);
+    };
+    const unsubscribe = subscribeCacheKey("businesses", syncFromCache);
+
+    if (!user) {
+      setBusinesses(null);
+      return unsubscribe;
+    }
+
     let cancelled = false;
+    const cached = api.peekBusinesses();
+    if (cached) setBusinesses(cached);
+
     api
       .listBusinesses()
       .then((data) => {
         if (!cancelled) setBusinesses(data);
       })
       .catch(() => {
-        if (!cancelled) setBusinesses([]);
+        if (!cancelled && !cached) setBusinesses([]);
       });
     return () => {
       cancelled = true;
+      unsubscribe();
     };
-  }, [user, pathname]);
+  }, [user]);
 
   const currentBusinessId = extractBusinessId(pathname);
   const currentBusiness = businesses?.find((b) => b.id === currentBusinessId) ?? null;
@@ -340,14 +357,14 @@ function TopBarInner() {
                 align="right"
                 ariaLabel="Account and preferences"
                 trigger={() => (
-                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-ink transition hover:opacity-90">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-paper transition hover:opacity-90">
                     {isStudyGuest ? "ST" : user ? initials(user.email) : "?"}
                   </span>
                 )}
               >
                 {user && (
                   <div className="mb-1 flex items-center gap-3 bg-paper/50 px-3.5 py-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-ink">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-paper">
                       {isStudyGuest ? "ST" : initials(user.email)}
                     </span>
                     <div className="min-w-0">

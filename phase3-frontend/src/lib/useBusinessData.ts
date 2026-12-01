@@ -5,23 +5,29 @@ import { api } from "@/lib/api";
 import { Business } from "@/lib/types";
 
 export function useBusinessData(businessId: string) {
-  const [business, setBusiness] = useState<Business | null>(null);
+  const [business, setBusiness] = useState<Business | null>(() => api.peekBusiness(businessId) ?? null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !api.peekBusiness(businessId));
 
   useEffect(() => {
     let cancelled = false;
-    setBusiness(null);
+    const cached = api.peekBusiness(businessId);
+    if (cached) {
+      setBusiness(cached);
+      setLoading(false);
+    } else {
+      setBusiness(null);
+      setLoading(true);
+    }
     setError("");
-    setLoading(true);
 
     api
-      .getBusiness(businessId)
+      .getBusiness(businessId, { force: Boolean(cached) })
       .then((b) => {
         if (!cancelled) setBusiness(b);
       })
       .catch(() => {
-        if (!cancelled) setError("Couldn't load this business.");
+        if (!cancelled && !cached) setError("Couldn't load this business.");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

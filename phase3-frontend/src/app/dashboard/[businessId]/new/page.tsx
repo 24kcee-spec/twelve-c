@@ -82,7 +82,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [showRateSettings, setShowRateSettings] = useState(false);
   const [ratesInitialized, setRatesInitialized] = useState(false);
 
-  const [calculations, setCalculations] = useState<QpdCalculationOut[] | null>(null);
+  const [calculations, setCalculations] = useState<QpdCalculationOut[] | null>(
+    () => api.peekCalculations(businessId) ?? null
+  );
   const [calcsError, setCalcsError] = useState("");
   const [inputsInitialized, setInputsInitialized] = useState(false);
   const [quarterInitialized, setQuarterInitialized] = useState(paramQuarter !== null);
@@ -134,13 +136,17 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
 
   useEffect(() => {
     let cancelled = false;
+    const cached = api.peekCalculations(businessId);
+    if (cached) {
+      setCalculations(cached);
+    }
     api
-      .listCalculations(businessId)
+      .listCalculations(businessId, { force: Boolean(cached) })
       .then((data) => {
         if (!cancelled) setCalculations(data);
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!cancelled && !cached) {
           setCalculations([]);
           setCalcsError("Couldn't check for existing calculations - proceed carefully.");
         }
