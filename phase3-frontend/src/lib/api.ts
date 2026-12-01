@@ -18,7 +18,7 @@ import {
   ApiError,
 } from "./types";
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "https://twelve-c.onrender.com";
+const BASE_URL = "/api";
 
 // The access token now lives ONLY in memory - never in localStorage or
 // sessionStorage - so it isn't readable by an injected script (XSS). The

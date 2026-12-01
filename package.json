@@ -1,0 +1,13 @@
+{
+  "name": "twelve-c",
+  "private": true,
+  "workspaces": [
+    "phase3-frontend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=zimra-qpd-web",
+    "build": "npm run build --workspace=zimra-qpd-web",
+    "start": "npm run start --workspace=zimra-qpd-web",
+    "lint": "npm run lint --workspace=zimra-qpd-web"
+  }
+}
