@@ -15,6 +15,7 @@ import { EditBusinessModal } from "@/components/EditBusinessModal";
 import { downloadTaxSummaryPdf } from "@/lib/generatePdf";
 import { Badge, Button, Card, ChevronDown, ErrorNote, Eyebrow, TrashIcon } from "@/components/ui";
 import { api } from "@/lib/api";
+import { extractTaxYears } from "@/lib/bankingWorkspace";
 import { formatDateTime, money } from "@/lib/format";
 import { Business, QpdCalculationOut } from "@/lib/types";
 
@@ -88,7 +89,15 @@ function BusinessContent({ businessId }: { businessId: string }) {
     return groups;
   }, [calculations]);
 
+  const taxYears = useMemo(() => extractTaxYears(calculations), [calculations]);
   const latestCalculationId = calculations[0]?.id ?? null;
+
+  function selectTaxYear(year: number) {
+    const match = calculations.find((c) => c.tax_year === year);
+    if (!match) return;
+    setSelected(match);
+    setExpandedYears((prev) => new Set(prev).add(year));
+  }
 
   function toggleYear(year: number) {
     setExpandedYears((prev) => {
@@ -213,34 +222,66 @@ function BusinessContent({ businessId }: { businessId: string }) {
 
         {selected ? (
           <>
-            <div role="tablist" aria-label="Business views" className="mt-7 flex gap-6 border-b border-line">
-              {(
-                [
-                  { id: "overview", label: "Overview" },
-                  { id: "reconciliation", label: "Reconciliation" },
-                  { id: "history", label: "History" },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === t.id}
-                  onClick={() => setTab(t.id)}
-                  className={`-mb-px inline-flex items-center gap-2 whitespace-nowrap border-b-2 pb-2.5 text-sm font-medium transition duration-150 ${
-                    tab === t.id
-                      ? "border-seal text-ink"
-                      : "border-transparent text-ink-faint hover:text-ink-soft"
-                  }`}
-                >
-                  <span>{t.label}</span>
-                  {t.id === "history" && calculations.length > 0 && (
-                    <span className="font-mono text-xs text-ink-faint">
-                      {calculations.length}
-                    </span>
-                  )}
-                </button>
-              ))}
+            <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-b border-line">
+              <div role="tablist" aria-label="Business views" className="flex gap-6">
+                {(
+                  [
+                    { id: "overview", label: "Overview" },
+                    { id: "reconciliation", label: "Reconciliation" },
+                    { id: "history", label: "History" },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === t.id}
+                    onClick={() => setTab(t.id)}
+                    className={`-mb-px inline-flex items-center gap-2 whitespace-nowrap border-b-2 pb-2.5 text-sm font-medium transition duration-150 ${
+                      tab === t.id
+                        ? "border-seal text-ink"
+                        : "border-transparent text-ink-faint hover:text-ink-soft"
+                    }`}
+                  >
+                    <span>{t.label}</span>
+                    {t.id === "history" && calculations.length > 0 && (
+                      <span className="font-mono text-xs text-ink-faint">
+                        {calculations.length}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              {taxYears.length > 0 && (
+                <div className="flex items-center gap-2 pb-2">
+                  <span className="text-xs font-medium text-ink-faint">Tax year</span>
+                  <div
+                    role="group"
+                    aria-label="Switch tax year"
+                    className="inline-flex items-center gap-1 rounded-md border border-line bg-surface p-0.5"
+                  >
+                    {taxYears.map((year) => {
+                      const active = selected.tax_year === year;
+                      return (
+                        <button
+                          key={year}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => selectTaxYear(year)}
+                          className={`rounded px-2.5 py-1 font-mono text-xs tabular-nums transition duration-150 ${
+                            active
+                              ? "bg-seal font-semibold text-paper"
+                              : "text-ink-soft hover:bg-paper hover:text-ink"
+                          }`}
+                        >
+                          {year}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {tab === "overview" && (

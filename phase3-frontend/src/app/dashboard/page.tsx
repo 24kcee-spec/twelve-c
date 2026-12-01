@@ -1,12 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AuthGuard } from "@/components/AuthGuard";
 import { TopBar } from "@/components/TopBar";
 import { OverdueDigest, DigestItem } from "@/components/OverdueDigest";
+import { SearchIcon } from "@/components/CommandPalette";
 import { Button, Card, ErrorNote, Eyebrow, Field, TrashIcon } from "@/components/ui";
 import { api } from "@/lib/api";
+import {
+  computePortfolioSummary,
+  filterPortfolioBusinesses,
+  getBusinessPortfolioMetrics,
+  PortfolioFilter,
+} from "@/lib/bankingWorkspace";
+import { getBusinessViewHref } from "@/lib/navigation";
 import { Business, QpdCalculationOut } from "@/lib/types";
 import { money } from "@/lib/format";
 import { evaluatedQuarterObligations, splitObligations, startOfDay } from "@/lib/qpdStatus";
@@ -17,27 +25,24 @@ interface NextDueBadge {
   amount: string | null;
 }
 
-// Compact version of the logic in NextPaymentDue/OverdueDigest, sized for a
-// one-line status on each dashboard ledger row rather than a full panel.
-// Takes EVERY calculation for the business, not just the latest one - each
-// quarter's status must come from its own record (see lib/qpdStatus.ts);
-// reading only the latest calc's schedule was what let calculating QPD3
-// falsely flag QPD1/QPD2 as overdue.
 function nextDueBadge(calculations: QpdCalculationOut[] | undefined): NextDueBadge | null {
   if (!calculations || calculations.length === 0) return null;
   const today = startOfDay(new Date());
-  const taxYear = calculations[0].tax_year;
-  const { overdue, upcoming } = splitObligations(evaluatedQuarterObligations(calculations, taxYear), today);
+  const metrics = getBusinessPortfolioMetrics(calculations, today);
 
-  if (overdue.length > 0) {
-    const usdOwed = overdue.reduce((s, o) => s + o.usdBalance, 0);
-    const zigOwed = overdue.reduce((s, o) => s + o.zigBalance, 0);
+  if (metrics.overdueCount > 0) {
     return {
       tone: "danger",
-      label: overdue.length === 1 ? "1 instalment overdue" : `${overdue.length} instalments overdue`,
-      amount: `${money(usdOwed, "USD")} / ${money(zigOwed, "ZIG")}`,
+      label:
+        metrics.overdueCount === 1
+          ? "1 instalment overdue"
+          : `${metrics.overdueCount} instalments overdue`,
+      amount: `${money(metrics.overdueUsd, "USD")} / ${money(metrics.overdueZig, "ZIG")}`,
     };
   }
+
+  const latestYear = calculations[0].tax_year;
+  const { upcoming } = splitObligations(evaluatedQuarterObligations(calculations, latestYear), today);
 
   if (upcoming.length > 0) {
     const next = upcoming[0];
@@ -46,6 +51,17 @@ function nextDueBadge(calculations: QpdCalculationOut[] | undefined): NextDueBad
       tone: days <= 14 ? "warn" : "ok",
       label: days === 0 ? "Due today" : `Due in ${days}d`,
       amount: `${money(next.usdBalance, "USD")} / ${money(next.zigBalance, "ZIG")}`,
+    };
+  }
+
+  if (metrics.unconfirmedCount > 0) {
+    return {
+      tone: "warn",
+      label:
+        metrics.unconfirmedCount === 1
+          ? "1 filing awaiting confirmation"
+          : `${metrics.unconfirmedCount} filings awaiting confirmation`,
+      amount: null,
     };
   }
 
@@ -63,6 +79,13 @@ const STATUS_TEXT: Record<NextDueBadge["tone"], string> = {
   ok: "text-usd",
 };
 
+const FILTER_OPTIONS: { value: PortfolioFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "attention", label: "Action needed" },
+  { value: "overdue", label: "Overdue" },
+  { value: "clear", label: "Up to date" },
+];
+
 function ChevronRight() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" className="shrink-0 text-ink-faint">
@@ -78,6 +101,9 @@ function DashboardContent() {
   const [showForm, setShowForm] = useState(false);
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<PortfolioFilter>("all");
 
   const [name, setName] = useState("");
   const [rate, setRate] = useState("26.8");
@@ -125,7 +151,35 @@ function DashboardContent() {
     }
   }
 
-  const calcByBusiness = new Map(digestItems.map((d) => [d.business.id, d.calculations]));
+  const calcByBusiness = useMemo(
+    () => new Map(digestItems.map((d) => [d.business.id, d.calculations])),
+    [digestItems]
+  );
+
+  const portfolioInputs = useMemo(
+    () =>
+      (businesses ?? []).map((business) => ({
+        business,
+        calculations: calcByBusiness.get(business.id) ?? [],
+      })),
+    [businesses, calcByBusiness]
+  );
+
+  const portfolioSummary = useMemo(
+    () => computePortfolioSummary(portfolioInputs),
+    [portfolioInputs]
+  );
+
+  const filteredBusinesses = useMemo(
+    () =>
+      filterPortfolioBusinesses(portfolioInputs, {
+        query,
+        filter: statusFilter,
+      }).map((item) => item.business),
+    [portfolioInputs, query, statusFilter]
+  );
+
+  const hasActiveFilter = query.trim().length > 0 || statusFilter !== "all";
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -208,18 +262,137 @@ function DashboardContent() {
           </Card>
         )}
 
+        {businesses && businesses.length > 0 && (
+          <section
+            aria-label="Portfolio summary"
+            className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line shadow-card lg:grid-cols-4"
+          >
+            <div className="bg-surface px-5 py-4">
+              <p className="text-xs font-medium text-ink-faint">Portfolio</p>
+              <p className="mt-1 font-display text-2xl tabular-nums text-ink">
+                {portfolioSummary.totalBusinesses}
+              </p>
+              <p className="mt-1 text-xs text-ink-soft">
+                {portfolioSummary.upToDateBusinesses} up to date
+              </p>
+            </div>
+
+            <div className="bg-surface px-5 py-4">
+              <p className="text-xs font-medium text-ink-faint">Overdue balance</p>
+              <p
+                className={`mt-1 font-mono text-lg font-semibold tabular-nums sm:text-xl ${
+                  portfolioSummary.overdueInstalments > 0 ? "text-danger" : "text-usd"
+                }`}
+              >
+                {money(portfolioSummary.overdueUsd, "USD")}
+              </p>
+              <p className="mt-1 font-mono text-xs tabular-nums text-ink-soft">
+                {money(portfolioSummary.overdueZig, "ZIG")} ·{" "}
+                {portfolioSummary.overdueInstalments === 0
+                  ? "No overdue"
+                  : `${portfolioSummary.overdueInstalments} overdue`}
+              </p>
+            </div>
+
+            <div className="bg-surface px-5 py-4">
+              <p className="text-xs font-medium text-ink-faint">Upcoming QPD</p>
+              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-ink sm:text-xl">
+                {money(portfolioSummary.upcomingUsd, "USD")}
+              </p>
+              <p className="mt-1 font-mono text-xs tabular-nums text-ink-soft">
+                {money(portfolioSummary.upcomingZig, "ZIG")} scheduled
+              </p>
+            </div>
+
+            <div className="bg-surface px-5 py-4">
+              <p className="text-xs font-medium text-ink-faint">Unconfirmed filings</p>
+              <p
+                className={`mt-1 font-display text-2xl tabular-nums ${
+                  portfolioSummary.unconfirmedCalculations > 0 ? "text-zig" : "text-usd"
+                }`}
+              >
+                {portfolioSummary.unconfirmedCalculations}
+              </p>
+              <p className="mt-1 text-xs text-ink-soft">
+                {portfolioSummary.unconfirmedCalculations > 0
+                  ? "Awaiting payment confirmation"
+                  : "All filings confirmed"}
+              </p>
+            </div>
+          </section>
+        )}
+
         <div className="mt-8">
-          <div className="mb-3 flex items-baseline justify-between">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-display text-xl text-ink">Your businesses</h2>
             {businesses && businesses.length > 0 && (
-              <Eyebrow>{businesses.length === 1 ? "1 business" : `${businesses.length} businesses`}</Eyebrow>
+              <Eyebrow>
+                {hasActiveFilter
+                  ? `Showing ${filteredBusinesses.length} of ${businesses.length}`
+                  : businesses.length === 1
+                  ? "1 business"
+                  : `${businesses.length} businesses`}
+              </Eyebrow>
             )}
           </div>
 
+          {businesses && businesses.length > 0 && (
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative flex-1 sm:max-w-xs">
+                <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-ink-faint">
+                  <SearchIcon size={15} />
+                </span>
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Filter businesses by name…"
+                  aria-label="Filter businesses by name"
+                  className="h-10 w-full rounded-md border border-line bg-surface pl-9 pr-12 text-sm text-ink placeholder:text-ink-faint focus:border-seal focus:outline-none"
+                />
+                {query.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery("")}
+                    className="absolute inset-y-0 right-2 flex items-center px-1.5 text-xs font-medium text-ink-faint transition hover:text-ink"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              <div
+                role="tablist"
+                aria-label="Filter businesses by compliance status"
+                className="flex w-full gap-1 rounded-md border border-line bg-surface p-1 sm:inline-flex sm:w-auto"
+              >
+                {FILTER_OPTIONS.map((opt) => {
+                  const active = statusFilter === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setStatusFilter(opt.value)}
+                      className={`inline-flex h-8 flex-1 items-center justify-center whitespace-nowrap rounded px-2.5 text-xs transition duration-150 sm:flex-initial sm:px-3 ${
+                        active
+                          ? "bg-seal font-semibold text-paper"
+                          : "font-medium text-ink-soft hover:bg-paper hover:text-ink"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {businesses === null && (
-            <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+            <div className="mt-3 overflow-hidden rounded-xl border border-line bg-surface shadow-card">
               {[0, 1, 2].map((i) => (
-                <div key={i} className={`border-b border-line p-5 last:border-b-0 ${i > 0 ? "" : ""}`}>
+                <div key={i} className="border-b border-line p-5 last:border-b-0">
                   <div className="h-4 w-40 animate-pulse rounded bg-paper" />
                   <div className="mt-3 h-3 w-24 animate-pulse rounded bg-paper" />
                 </div>
@@ -228,24 +401,44 @@ function DashboardContent() {
           )}
 
           {businesses?.length === 0 && (
-            <Card>
+            <Card className="mt-3">
               <p className="text-sm text-ink-soft">
                 No businesses yet. Add one above to run your first QPD calculation.
               </p>
             </Card>
           )}
 
-          {businesses && businesses.length > 0 && (
-            <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-card-raised">
-              <div className={`hidden grid-cols-[2.6fr_1.4fr_1.4fr_18px_26px] gap-4 px-6 py-3 text-xs font-medium text-ink-faint sm:grid`}>
+          {businesses && businesses.length > 0 && filteredBusinesses.length === 0 && (
+            <Card className="mt-3">
+              <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+                <p className="text-sm text-ink-soft">
+                  No businesses match this filter.
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setQuery("");
+                    setStatusFilter("all");
+                  }}
+                >
+                  Reset filters
+                </Button>
+              </div>
+            </Card>
+          )}
+
+          {businesses && businesses.length > 0 && filteredBusinesses.length > 0 && (
+            <div className="mt-3 overflow-hidden rounded-xl border border-line bg-surface shadow-card-raised">
+              <div className="hidden grid-cols-[2.1fr_1.3fr_1.3fr_auto_28px] items-center gap-4 px-6 py-3 text-xs font-medium text-ink-faint md:grid">
                 <span>Business</span>
                 <span>Status</span>
                 <span className="text-right">Amount due</span>
-                <span />
+                <span className="text-right">Quick actions</span>
                 <span />
               </div>
 
-              {businesses.map((b, idx) => {
+              {filteredBusinesses.map((b, idx) => {
                 const badge = nextDueBadge(calcByBusiness.get(b.id));
                 const initials = b.name
                   .split(/\s+/)
@@ -287,8 +480,8 @@ function DashboardContent() {
 
                 return (
                   <div key={b.id} className={`fade-in-up group transition duration-150 hover:bg-seal-soft ${idx > 0 ? "border-t border-line" : ""}`}>
-                    {/* Mobile: stacked */}
-                    <div className="flex flex-col gap-2 px-6 py-4 sm:hidden">
+                    {/* Mobile / tablet stacked ledger card */}
+                    <div className="flex flex-col gap-2.5 px-5 py-4 md:hidden">
                       <div className="flex items-center justify-between gap-3">
                         <Link href={`/dashboard/${b.id}`} className="flex min-w-0 items-center gap-3">
                           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-ink">
@@ -299,27 +492,44 @@ function DashboardContent() {
                         <button
                           onClick={() => setConfirmingDeleteId(b.id)}
                           aria-label={`Delete ${b.name}`}
-                          className="shrink-0 rounded-md p-1.5 text-ink-faint transition duration-150 hover:bg-danger-soft hover:text-danger"
+                          className="shrink-0 rounded-md p-2 text-ink-faint transition duration-150 hover:bg-danger-soft hover:text-danger"
                         >
                           <TrashIcon />
                         </button>
                       </div>
+
                       {badge && (
                         <Link href={`/dashboard/${b.id}`} className={`flex items-center gap-2 text-sm ${STATUS_TEXT[badge.tone]}`}>
                           <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[badge.tone]}`} />
                           {badge.label}
                         </Link>
                       )}
+
                       <Link
                         href={`/dashboard/${b.id}`}
-                        className={`font-mono text-sm ${badge?.tone === "danger" ? "font-semibold text-danger" : "text-ink"}`}
+                        className={`font-mono text-sm tabular-nums ${badge?.tone === "danger" ? "font-semibold text-danger" : "text-ink"}`}
                       >
                         {badge?.amount ?? <span className="text-ink-faint">No balance due</span>}
                       </Link>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Link
+                          href={`/dashboard/${b.id}/new`}
+                          className="inline-flex min-h-[38px] items-center rounded border border-line bg-paper px-3 text-xs font-medium text-ink transition hover:border-seal hover:bg-seal-soft"
+                        >
+                          New QPD
+                        </Link>
+                        <Link
+                          href={getBusinessViewHref(b.id, "reconciliation")}
+                          className="inline-flex min-h-[38px] items-center rounded border border-line bg-paper px-3 text-xs font-medium text-ink-soft transition hover:border-seal hover:bg-seal-soft hover:text-ink"
+                        >
+                          Reconcile
+                        </Link>
+                      </div>
                     </div>
 
-                    {/* Desktop: ledger row */}
-                    <div className="hidden grid-cols-[2.6fr_1.4fr_1.4fr_18px_26px] items-center gap-4 px-6 py-4 sm:grid">
+                    {/* Desktop ledger row */}
+                    <div className="hidden grid-cols-[2.1fr_1.3fr_1.3fr_auto_28px] items-center gap-4 px-6 py-4 md:grid">
                       <Link href={`/dashboard/${b.id}`} className="flex min-w-0 items-center gap-3">
                         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-ink">
                           {initials || "?"}
@@ -332,7 +542,7 @@ function DashboardContent() {
                       {badge ? (
                         <Link href={`/dashboard/${b.id}`} className={`flex items-center gap-2 text-sm ${STATUS_TEXT[badge.tone]}`}>
                           <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[badge.tone]}`} />
-                          {badge.label}
+                          <span className="truncate">{badge.label}</span>
                         </Link>
                       ) : (
                         <span />
@@ -340,19 +550,37 @@ function DashboardContent() {
 
                       <Link
                         href={`/dashboard/${b.id}`}
-                        className={`text-right font-mono text-sm ${badge?.tone === "danger" ? "font-semibold text-danger" : "text-ink"}`}
+                        className={`text-right font-mono text-sm tabular-nums ${badge?.tone === "danger" ? "font-semibold text-danger" : "text-ink"}`}
                       >
                         {badge?.amount ?? <span className="text-ink-faint">No balance due</span>}
                       </Link>
 
-                      <Link href={`/dashboard/${b.id}`}>
-                        <ChevronRight />
-                      </Link>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Link
+                          href={`/dashboard/${b.id}/new`}
+                          className="inline-flex h-8 items-center whitespace-nowrap rounded border border-line bg-surface px-2.5 text-xs font-medium text-ink-soft transition hover:border-seal hover:bg-paper hover:text-ink"
+                        >
+                          New QPD
+                        </Link>
+                        <Link
+                          href={getBusinessViewHref(b.id, "reconciliation")}
+                          className="inline-flex h-8 items-center whitespace-nowrap rounded border border-line bg-surface px-2.5 text-xs font-medium text-ink-soft transition hover:border-seal hover:bg-paper hover:text-ink"
+                        >
+                          Reconcile
+                        </Link>
+                        <Link
+                          href={`/dashboard/${b.id}`}
+                          aria-label={`Open ${b.name}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded text-ink-faint transition hover:text-ink"
+                        >
+                          <ChevronRight />
+                        </Link>
+                      </div>
 
                       <button
                         onClick={() => setConfirmingDeleteId(b.id)}
                         aria-label={`Delete ${b.name}`}
-                        className="justify-self-end rounded-md p-1.5 text-ink-faint opacity-0 transition duration-150 hover:bg-danger-soft hover:text-danger group-hover:opacity-100"
+                        className="justify-self-end rounded-md p-1.5 text-ink-faint opacity-0 transition duration-150 hover:bg-danger-soft hover:text-danger group-hover:opacity-100 focus:opacity-100"
                       >
                         <TrashIcon />
                       </button>

@@ -10,6 +10,7 @@ import {
   isRouteActive,
 } from "@/lib/navigation";
 import { Business, UserOut } from "@/lib/types";
+import { SearchIcon } from "@/components/CommandPalette";
 
 function initialsFromEmail(email: string): string {
   const name = email.split("@")[0] ?? email;
@@ -170,6 +171,7 @@ export function NavigationDrawer({
   currentBusinessId,
   activeBusinessView,
   onLogout,
+  onOpenSearch,
 }: {
   id: string;
   open: boolean;
@@ -181,6 +183,7 @@ export function NavigationDrawer({
   currentBusinessId?: string | null;
   activeBusinessView?: BusinessView;
   onLogout?: () => void;
+  onOpenSearch?: () => void;
 }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const isStudyGuest = user?.is_study_guest === true;
@@ -259,6 +262,25 @@ export function NavigationDrawer({
                 </p>
               </div>
             </div>
+          )}
+
+          {onOpenSearch && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenSearch();
+              }}
+              className="mb-3 flex h-10 w-full items-center justify-between gap-2 rounded-md border border-line bg-paper/80 px-3 text-sm text-ink-soft transition duration-150 hover:border-seal hover:bg-seal-soft hover:text-ink"
+            >
+              <span className="flex items-center gap-2 font-medium">
+                <SearchIcon size={15} />
+                <span>Quick search</span>
+              </span>
+              <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-ink-faint">
+                ⌘K
+              </kbd>
+            </button>
           )}
 
           {user ? (

@@ -22,6 +22,7 @@ import {
   Logo,
 } from "@/components/ui";
 import { NavigationDrawer, NavigationMenuButton } from "@/components/NavigationDrawer";
+import { CommandPalette, SearchIcon } from "@/components/CommandPalette";
 
 function initials(email: string): string {
   const name = email.split("@")[0] ?? email;
@@ -188,6 +189,7 @@ function TopBarInner() {
   const searchParams = useSearchParams();
   const activeBusinessView = normalizeBusinessView(searchParams.get("view"));
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   const [businesses, setBusinesses] = useState<Business[] | null>(null);
@@ -219,6 +221,7 @@ function TopBarInner() {
 
   useEffect(() => {
     setDrawerOpen(false);
+    setPaletteOpen(false);
   }, [pathname, searchParams]);
 
   return (
@@ -313,6 +316,19 @@ function TopBarInner() {
             </nav>
 
             <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                aria-label="Quick search (⌘K)"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-line bg-surface text-sm font-medium text-ink-soft transition duration-150 hover:border-ink/30 hover:bg-surface-2 hover:text-ink sm:w-auto sm:px-3"
+              >
+                <SearchIcon size={15} />
+                <span className="hidden sm:inline">Search</span>
+                <kbd className="hidden rounded border border-line bg-paper px-1.5 py-0.5 font-mono text-[11px] font-normal text-ink-faint md:inline-block">
+                  ⌘K
+                </kbd>
+              </button>
+
               <NavigationMenuButton
                 buttonRef={menuButtonRef}
                 open={drawerOpen}
@@ -400,6 +416,20 @@ function TopBarInner() {
         currentBusinessId={currentBusinessId}
         activeBusinessView={activeBusinessView}
         onLogout={onLogout}
+        onOpenSearch={() => setPaletteOpen(true)}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        onOpen={() => {
+          setDrawerOpen(false);
+          setPaletteOpen(true);
+        }}
+        onClose={() => setPaletteOpen(false)}
+        businesses={businesses}
+        currentBusiness={currentBusiness}
+        isStudyGuest={isStudyGuest}
+        disabledShortcuts={drawerOpen}
       />
     </>
   );
