@@ -72,7 +72,7 @@ export default function LandingPage() {
     }
   }, [loading, user, router]);
 
-  if (loading || user) {
+  if (user) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-paper">
         <span className="font-mono text-sm text-ink-faint">Loading…</span>

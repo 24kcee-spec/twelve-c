@@ -1,9 +1,17 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { usePathname } from "next/navigation";
-import { api, setAccessToken, setStudySessionMode } from "./api";
-import { UserOut, TokenPair, AccessTokenResponse, MfaRequiredResponse } from "./types";
+import { api, hasAccessToken, setAccessToken, setStudySessionMode } from "./api";
+import { getStudyErrorMessage, resolveAuthEffectAction } from "./authSession";
+import { AccessTokenResponse, MfaRequiredResponse, TokenPair, UserOut } from "./types";
 
 const MFA_PENDING_KEY = "twelvec_mfa_pending";
 
@@ -16,6 +24,7 @@ function isMfaRequired(
 interface AuthContextType {
   user: UserOut | null;
   loading: boolean;
+  isLoggingOut: boolean;
   studyError: string | null;
   startStudySession: () => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
@@ -31,8 +40,25 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserOut | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
   const [studyError, setStudyError] = useState<string | null>(null);
   const pathname = usePathname();
+
+  const userRef = useRef<UserOut | null>(null);
+  userRef.current = user;
+
+  // Tracks whether the initial mount cookie check has completed (or been
+  // superseded by /study or login). Monotonically bumped epoch ensures stale
+  // background refresh checks can never overwrite a newer login/study session.
+  const bootstrappedRef = useRef(false);
+  const authEpochRef = useRef(0);
+  const studyStartInFlightRef = useRef<Promise<void> | null>(null);
+
+  useEffect(() => {
+    if (isLoggingOut && (pathname === "/" || pathname === "/login")) {
+      setIsLoggingOut(false);
+    }
+  }, [isLoggingOut, pathname]);
 
   const refreshUser = useCallback(async () => {
     try {
@@ -44,46 +70,83 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const startStudySession = useCallback(async () => {
-    setLoading(true);
-    setStudyError(null);
-    setStudySessionMode(true);
-    try {
-      const tokens = await api.createStudySession();
-      setAccessToken(tokens.access_token);
-      const me = await api.me();
-      if (!me.is_study_guest) {
-        throw new Error("The API did not return an anonymous research session.");
-      }
-      setUser(me);
-    } catch {
+    if (studyStartInFlightRef.current) {
+      return studyStartInFlightRef.current;
+    }
+
+    const run = (async () => {
+      bootstrappedRef.current = true;
+      const epoch = ++authEpochRef.current;
+      setIsLoggingOut(false);
+      setLoading(true);
+      setStudyError(null);
       setAccessToken(null);
       setUser(null);
-      setStudySessionMode(false);
-      setStudyError("Twelve C could not start the research session. Check the API connection and try again.");
-    } finally {
-      setLoading(false);
-    }
+      setStudySessionMode(true);
+
+      try {
+        const tokens = await api.createStudySession();
+        if (authEpochRef.current !== epoch) return;
+
+        setAccessToken(tokens.access_token);
+        const me = await api.me();
+        if (authEpochRef.current !== epoch) return;
+
+        if (!me.is_study_guest) {
+          throw new Error("The API did not return an anonymous research session.");
+        }
+        setUser(me);
+      } catch (err) {
+        if (authEpochRef.current !== epoch) return;
+        setAccessToken(null);
+        setUser(null);
+        setStudySessionMode(false);
+        setStudyError(getStudyErrorMessage(err));
+      } finally {
+        if (authEpochRef.current === epoch) {
+          setLoading(false);
+        }
+        studyStartInFlightRef.current = null;
+      }
+    })();
+
+    studyStartInFlightRef.current = run;
+    return run;
   }, []);
 
   useEffect(() => {
-    const isStudyEntry = pathname === "/study" || pathname?.startsWith("/study/");
+    const action = resolveAuthEffectAction({
+      pathname,
+      bootstrapped: bootstrappedRef.current,
+      hasToken: hasAccessToken(),
+      user: userRef.current,
+    });
 
-    if (isStudyEntry) {
-      // A separate httpOnly cookie keeps the temporary study session
-      // independent from any normal account already signed in in this browser.
-      setAccessToken(null);
-      setUser(null);
+    if (action === "reuse_study_session") {
+      setStudyError(null);
+      setLoading(false);
+      return;
+    }
+
+    if (action === "start_study_session") {
       void startStudySession();
       return;
     }
 
+    if (action === "keep_active_session" || action === "stay_logged_out") {
+      setLoading(false);
+      return;
+    }
+
+    // action === "bootstrap_from_cookies": runs once on initial mount when not on /study.
+    bootstrappedRef.current = true;
+    const epoch = authEpochRef.current;
     let cancelled = false;
+
     (async () => {
       setLoading(true);
       setStudyError(null);
       try {
-        // Resume an anonymous research session first when one exists. This
-        // endpoint returns 401 for ordinary visitors and never creates a guest.
         let tokens: AccessTokenResponse;
         let isStudyGuest = false;
         try {
@@ -93,18 +156,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           tokens = await api.refresh();
         }
 
-        if (cancelled) return;
+        if (cancelled || authEpochRef.current !== epoch) return;
         setStudySessionMode(isStudyGuest);
         setAccessToken(tokens.access_token);
         const me = await api.me();
-        if (!cancelled) setUser(me);
+        if (!cancelled && authEpochRef.current === epoch) {
+          setUser(me);
+        }
       } catch {
-        if (cancelled) return;
+        if (cancelled || authEpochRef.current !== epoch) return;
         setAccessToken(null);
         setStudySessionMode(false);
         setUser(null);
+      } finally {
+        if (!cancelled && authEpochRef.current === epoch) {
+          setLoading(false);
+        }
       }
-      if (!cancelled) setLoading(false);
     })();
 
     return () => {
@@ -125,9 +193,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return { mfaRequired: true };
     }
+    bootstrappedRef.current = true;
+    authEpochRef.current += 1;
+    setIsLoggingOut(false);
     setStudySessionMode(false);
     setAccessToken(result.access_token);
     await refreshUser();
+    setLoading(false);
     return { mfaRequired: false };
   };
 
@@ -143,13 +215,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const completeMfaLogin = async (pendingToken: string, code: string) => {
     const tokens = await api.mfaLogin(pendingToken, code);
+    bootstrappedRef.current = true;
+    authEpochRef.current += 1;
+    setIsLoggingOut(false);
     setStudySessionMode(false);
     setAccessToken(tokens.access_token);
     await refreshUser();
+    setLoading(false);
   };
 
   const logout = async () => {
-    if (user?.is_study_guest) {
+    bootstrappedRef.current = true;
+    authEpochRef.current += 1;
+    setIsLoggingOut(true);
+    if (userRef.current?.is_study_guest) {
       await api.logoutStudySession();
     } else {
       await api.logout();
@@ -157,6 +236,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAccessToken(null);
     setStudySessionMode(false);
     setUser(null);
+    setLoading(false);
   };
 
   return (
@@ -164,6 +244,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         user,
         loading,
+        isLoggingOut,
         studyError,
         startStudySession,
         register,

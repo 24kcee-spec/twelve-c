@@ -5,14 +5,14 @@ import { useEffect } from "react";
 import { useAuth } from "@/lib/auth-context";
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, isLoggingOut } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
-    if (!loading && !user) {
+    if (!loading && !user && !isLoggingOut) {
       router.replace("/login");
     }
-  }, [loading, user, router]);
+  }, [loading, user, isLoggingOut, router]);
 
   if (loading || !user) {
     return (

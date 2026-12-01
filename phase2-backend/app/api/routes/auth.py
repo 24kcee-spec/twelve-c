@@ -173,7 +173,7 @@ def _decode_or_401(token: str, expected_type: TokenType, detail: str) -> uuid.UU
 
 
 @router.post("/study-session", response_model=AccessTokenResponse)
-@limiter.limit("10/hour")
+@limiter.limit("60/minute")
 async def create_study_session(
     request: Request,
     response: Response,

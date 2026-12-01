@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AuthGuard } from "@/components/AuthGuard";
@@ -429,7 +429,9 @@ export default function BusinessPage() {
 
   return (
     <AuthGuard>
-      <BusinessContent businessId={businessId} />
+      <Suspense fallback={null}>
+        <BusinessContent businessId={businessId} />
+      </Suspense>
     </AuthGuard>
   );
 }

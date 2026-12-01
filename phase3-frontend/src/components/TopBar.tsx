@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
@@ -166,7 +166,7 @@ function LogoutIcon() {
   );
 }
 
-export function TopBar() {
+function TopBarInner() {
   const { user, logout } = useAuth();
   const isStudyGuest = user?.is_study_guest === true;
   const router = useRouter();
@@ -179,6 +179,7 @@ export function TopBar() {
   const [businesses, setBusinesses] = useState<Business[] | null>(null);
 
   useEffect(() => {
+    if (!user) return;
     let cancelled = false;
     api
       .listBusinesses()
@@ -191,7 +192,7 @@ export function TopBar() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [user, pathname]);
 
   const currentBusinessId = pathname?.match(/^\/dashboard\/([^/]+)/)?.[1];
   const currentBusiness = businesses?.find((b) => b.id === currentBusinessId) ?? null;
@@ -518,5 +519,22 @@ export function TopBar() {
         </div>
       )}
     </header>
+  );
+}
+
+export function TopBar() {
+  return (
+    <Suspense
+      fallback={
+        <header className="sticky top-0 z-40 border-b border-line bg-surface/95">
+          <div className="h-[3px] bg-gradient-to-r from-seal via-[#9EC494] to-seal" />
+          <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
+            <Logo />
+          </div>
+        </header>
+      }
+    >
+      <TopBarInner />
+    </Suspense>
   );
 }

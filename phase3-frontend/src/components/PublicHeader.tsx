@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Logo } from "@/components/ui";
+import { useAuth } from "@/lib/auth-context";
 
 const LINKS = [
   { href: "/tutorial", label: "How it works" },
@@ -41,6 +42,7 @@ function MenuIcon({ open }: { open: boolean }) {
  */
 export function PublicHeader() {
   const pathname = usePathname();
+  const { user } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
 
@@ -70,7 +72,7 @@ export function PublicHeader() {
   return (
     <header ref={headerRef} className="sticky top-0 z-40 border-b border-line bg-surface/95 backdrop-blur">
       <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-        <Link href="/" aria-label="Twelve C home" className="shrink-0">
+        <Link href={user ? "/dashboard" : "/"} aria-label={user ? "Twelve C dashboard" : "Twelve C home"} className="shrink-0">
           <Logo />
         </Link>
 
@@ -94,24 +96,42 @@ export function PublicHeader() {
         </nav>
 
         <div className="hidden shrink-0 items-center gap-2 lg:flex">
-          <Link
-            href="/study"
-            className="rounded-md px-3 py-2 text-sm font-semibold text-usd transition hover:bg-usd-soft hover:text-ink"
-          >
-            Try without an account
-          </Link>
-          <Link
-            href="/login"
-            className="rounded-md px-3 py-2 text-sm font-medium text-ink-soft transition hover:bg-paper hover:text-ink"
-          >
-            Log in
-          </Link>
-          <Link
-            href="/register"
-            className="rounded-md bg-ink px-3.5 py-2 text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
-          >
-            Get started
-          </Link>
+          {user ? (
+            <>
+              {user.is_study_guest && (
+                <span className="px-2 text-xs font-medium text-usd">
+                  Research session
+                </span>
+              )}
+              <Link
+                href="/dashboard"
+                className="rounded-md bg-ink px-3.5 py-2 text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
+              >
+                Back to dashboard
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link
+                href="/study"
+                className="rounded-md px-3 py-2 text-sm font-semibold text-usd transition hover:bg-usd-soft hover:text-ink"
+              >
+                Try without an account
+              </Link>
+              <Link
+                href="/login"
+                className="rounded-md px-3 py-2 text-sm font-medium text-ink-soft transition hover:bg-paper hover:text-ink"
+              >
+                Log in
+              </Link>
+              <Link
+                href="/register"
+                className="rounded-md bg-ink px-3.5 py-2 text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
+              >
+                Get started
+              </Link>
+            </>
+          )}
         </div>
 
         <button
@@ -160,27 +180,39 @@ export function PublicHeader() {
               </Link>
             ))}
             <div className="my-2 border-t border-line" />
-            <Link
-              href="/study"
-              onClick={() => setMenuOpen(false)}
-              className="rounded-md px-3 py-2 text-sm font-semibold text-usd transition hover:bg-usd-soft"
-            >
-              Try without an account
-            </Link>
-            <Link
-              href="/login"
-              onClick={() => setMenuOpen(false)}
-              className="rounded-md px-3 py-2 text-sm font-medium text-ink-soft transition hover:bg-paper hover:text-ink"
-            >
-              Log in
-            </Link>
-            <Link
-              href="/register"
-              onClick={() => setMenuOpen(false)}
-              className="rounded-md bg-ink px-3 py-2.5 text-center text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
-            >
-              Get started
-            </Link>
+            {user ? (
+              <Link
+                href="/dashboard"
+                onClick={() => setMenuOpen(false)}
+                className="rounded-md bg-ink px-3 py-2.5 text-center text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
+              >
+                Back to dashboard
+              </Link>
+            ) : (
+              <>
+                <Link
+                  href="/study"
+                  onClick={() => setMenuOpen(false)}
+                  className="rounded-md px-3 py-2 text-sm font-semibold text-usd transition hover:bg-usd-soft"
+                >
+                  Try without an account
+                </Link>
+                <Link
+                  href="/login"
+                  onClick={() => setMenuOpen(false)}
+                  className="rounded-md px-3 py-2 text-sm font-medium text-ink-soft transition hover:bg-paper hover:text-ink"
+                >
+                  Log in
+                </Link>
+                <Link
+                  href="/register"
+                  onClick={() => setMenuOpen(false)}
+                  className="rounded-md bg-ink px-3 py-2.5 text-center text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
+                >
+                  Get started
+                </Link>
+              </>
+            )}
           </div>
         </nav>
       )}

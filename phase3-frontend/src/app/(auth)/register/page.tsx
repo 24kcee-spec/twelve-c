@@ -104,6 +104,12 @@ export default function RegisterPage() {
               Log in
             </Link>
           </p>
+          <p className="mt-2 text-center text-xs text-ink-faint">
+            Evaluating Twelve C?{" "}
+            <Link href="/study" className="font-medium text-usd hover:underline">
+              Try without an account
+            </Link>
+          </p>
 
           <p className="mt-4 border-t border-line pt-4 text-center text-xs leading-relaxed text-ink-faint">
             By creating an account, you agree to Twelve C's{" "}
