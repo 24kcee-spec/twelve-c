@@ -1,9 +1,46 @@
 import crypto from "crypto";
+import { ensurePgSchema, pgGetOrCreateSetting } from "./pgAdapter";
 
-const globalForAuth = globalThis as unknown as { __twelveCJwtSecret?: string };
-const JWT_SECRET =
-  process.env.JWT_SECRET_KEY ||
-  (globalForAuth.__twelveCJwtSecret ??= crypto.randomBytes(32).toString("hex"));
+const globalForAuth = globalThis as unknown as {
+  __twelveCJwtSecret?: string;
+  __twelveCJwtSecretPromise?: Promise<string>;
+};
+
+function getSyncFallbackSecret(): string {
+  return (
+    process.env.JWT_SECRET_KEY ||
+    (globalForAuth.__twelveCJwtSecret ??= crypto.randomBytes(32).toString("hex"))
+  );
+}
+
+export async function getJwtSecret(): Promise<string> {
+  if (process.env.JWT_SECRET_KEY) {
+    return process.env.JWT_SECRET_KEY;
+  }
+  if (globalForAuth.__twelveCJwtSecret) {
+    return globalForAuth.__twelveCJwtSecret;
+  }
+  if (!globalForAuth.__twelveCJwtSecretPromise) {
+    globalForAuth.__twelveCJwtSecretPromise = (async () => {
+      try {
+        if (await ensurePgSchema()) {
+          const persisted = await pgGetOrCreateSetting("jwt_secret", () =>
+            crypto.randomBytes(32).toString("hex")
+          );
+          globalForAuth.__twelveCJwtSecret = persisted;
+          return persisted;
+        }
+      } catch {
+        // Fall through to in-memory CSPRNG secret when DB is unavailable
+      }
+      const fallback = (globalForAuth.__twelveCJwtSecret ??= crypto.randomBytes(32).toString("hex"));
+      return fallback;
+    })().finally(() => {
+      globalForAuth.__twelveCJwtSecretPromise = undefined;
+    });
+  }
+  return globalForAuth.__twelveCJwtSecretPromise;
+}
 
 export type TokenType = "access" | "refresh" | "mfa_pending";
 
@@ -33,7 +70,13 @@ export function verifyPassword(plain: string, stored: string): boolean {
   return crypto.timingSafeEqual(derived, target);
 }
 
-export function createJwt(subject: string, type: TokenType, expiresInSeconds: number): string {
+export function createJwt(
+  subject: string,
+  type: TokenType,
+  expiresInSeconds: number,
+  secretOverride?: string
+): string {
+  const secret = secretOverride || getSyncFallbackSecret();
   const now = Math.floor(Date.now() / 1000);
   const header = b64urlEncode(JSON.stringify({ alg: "HS256", typ: "JWT" }));
   const payload = b64urlEncode(
@@ -46,17 +89,22 @@ export function createJwt(subject: string, type: TokenType, expiresInSeconds: nu
     })
   );
   const sig = b64urlEncode(
-    crypto.createHmac("sha256", JWT_SECRET).update(`${header}.${payload}`).digest()
+    crypto.createHmac("sha256", secret).update(`${header}.${payload}`).digest()
   );
   return `${header}.${payload}.${sig}`;
 }
 
-export function verifyJwt(token: string, expectedType: TokenType): string | null {
+export function verifyJwt(
+  token: string,
+  expectedType: TokenType,
+  secretOverride?: string
+): string | null {
+  const secret = secretOverride || getSyncFallbackSecret();
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [header, payload, sig] = parts;
   const expectedSig = b64urlEncode(
-    crypto.createHmac("sha256", JWT_SECRET).update(`${header}.${payload}`).digest()
+    crypto.createHmac("sha256", secret).update(`${header}.${payload}`).digest()
   );
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expectedSig);

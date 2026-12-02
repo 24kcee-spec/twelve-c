@@ -86,6 +86,12 @@ function LoginForm() {
             </div>
           )}
 
+          {searchParams.get("expired") === "1" && !error && (
+            <div className="mt-4 rounded border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+              Your session expired. Please log in again to continue.
+            </div>
+          )}
+
           <div className="mt-6">
             <GoogleSignInButton
               onSuccess={handleGoogleSuccess}

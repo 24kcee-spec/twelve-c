@@ -367,4 +367,17 @@ test("buildRevisePrefill defaults missing nested expense keys safely", () => {
   assert.equal(prefill.usdExpenses.capital_allowances, 0);
 });
 
+test("buildRevisePrefill defaults missing adjustment keys safely", () => {
+  const partialCalc = makeCalc();
+  partialCalc.input_json = {
+    ...partialCalc.input_json,
+    usd_adjustments: { depreciation: 750 } as typeof partialCalc.input_json.usd_adjustments,
+  };
+  const prefill = buildRevisePrefill(partialCalc);
+  assert.equal(prefill.usdAdjustments.depreciation, 750);
+  assert.equal(prefill.usdAdjustments.fines_penalties, 0);
+  assert.equal(prefill.zigAdjustments.recoupments, 0);
+});
+
+
 

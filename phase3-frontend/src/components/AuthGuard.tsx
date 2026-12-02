@@ -6,14 +6,14 @@ import { useAuth } from "@/lib/auth-context";
 import { Logo } from "@/components/ui";
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
-  const { user, loading, isLoggingOut } = useAuth();
+  const { user, loading, isLoggingOut, sessionExpiredRedirect } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
     if (!loading && !user && !isLoggingOut) {
-      router.replace("/login");
+      router.replace(sessionExpiredRedirect ?? "/login");
     }
-  }, [loading, user, isLoggingOut, router]);
+  }, [loading, user, isLoggingOut, sessionExpiredRedirect, router]);
 
   if (loading || !user) {
     return (

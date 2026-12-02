@@ -121,3 +121,13 @@ export function splitObligations(
     .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime());
   return { overdue, upcoming };
 }
+
+export function parsePaymentAmountDraft(
+  raw: string
+): { valid: true; amount: number } | { valid: false } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { valid: true, amount: 0 };
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) return { valid: false };
+  return { valid: true, amount: parsed };
+}

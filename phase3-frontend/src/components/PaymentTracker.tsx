@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, ErrorNote, Field } from "@/components/ui";
 import { money } from "@/lib/format";
-import { getConfirmedPaidAmounts } from "@/lib/qpdStatus";
+import { getConfirmedPaidAmounts, parsePaymentAmountDraft } from "@/lib/qpdStatus";
 import { ApiError, QpdCalculationOut } from "@/lib/types";
 
 function parseNonNegative(raw: string): number {
@@ -96,9 +96,15 @@ export function PaymentTracker({
     e?.preventDefault();
     setError("");
     setSaved(false);
+    const parsedUsd = parsePaymentAmountDraft(usdInput);
+    const parsedZig = parsePaymentAmountDraft(zigInput);
+    if (!parsedUsd.valid || !parsedZig.valid) {
+      setError("Enter valid non-negative payment amounts.");
+      return;
+    }
     setSaving(true);
     try {
-      await onSubmit(usdPaid, zigPaid);
+      await onSubmit(parsedUsd.amount, parsedZig.amount);
       setSaved(true);
     } catch (err) {
       setError(

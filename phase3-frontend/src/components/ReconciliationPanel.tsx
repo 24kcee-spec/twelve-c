@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { money, percent } from "@/lib/format";
+import { parsePaymentAmountDraft } from "@/lib/qpdStatus";
 import { ApiError, BusinessCompliance, QpdCalculationOut, QuarterBreakdown } from "@/lib/types";
 import { Button } from "@/components/ui";
 
@@ -174,8 +175,17 @@ export function ReconciliationPanel({
     if (!q.calculation_id) return;
     const calcId = q.calculation_id;
     const draft = drafts[calcId] ?? { usd: "", zig: "" };
-    const usdPaid = parseNonNegative(draft.usd);
-    const zigPaid = parseNonNegative(draft.zig);
+    const parsedUsd = parsePaymentAmountDraft(draft.usd);
+    const parsedZig = parsePaymentAmountDraft(draft.zig);
+    if (!parsedUsd.valid || !parsedZig.valid) {
+      setRowError((prev) => ({
+        ...prev,
+        [calcId]: "Enter valid non-negative payment amounts.",
+      }));
+      return;
+    }
+    const usdPaid = parsedUsd.amount;
+    const zigPaid = parsedZig.amount;
 
     setSavingCalcId(calcId);
     setSavedCalcId(null);

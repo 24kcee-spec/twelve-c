@@ -141,3 +141,14 @@ test("quarterDueDate safely falls back when quarter is out of range", async () =
   assert.equal(fallback.getTime(), q1.getTime());
 });
 
+test("parsePaymentAmountDraft accepts empty and non-negative inputs and rejects invalid drafts", async () => {
+  const { parsePaymentAmountDraft } = await import("./qpdStatus");
+  assert.deepEqual(parsePaymentAmountDraft(""), { valid: true, amount: 0 });
+  assert.deepEqual(parsePaymentAmountDraft("  6400.50 "), { valid: true, amount: 6400.5 });
+  assert.deepEqual(parsePaymentAmountDraft("0"), { valid: true, amount: 0 });
+  assert.deepEqual(parsePaymentAmountDraft("-10"), { valid: false });
+  assert.deepEqual(parsePaymentAmountDraft("abc"), { valid: false });
+  assert.deepEqual(parsePaymentAmountDraft("Infinity"), { valid: false });
+});
+
+

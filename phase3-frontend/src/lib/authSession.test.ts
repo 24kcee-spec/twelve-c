@@ -2,8 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "./types";
 import {
+  computeProactiveRefreshDelayMs,
+  getExpiredRedirectPath,
   getStudyErrorMessage,
   isStudyEntryPath,
+  isTokenExpiringSoon,
+  parseJwtExpMs,
   resolveAuthEffectAction,
   resolveRefreshOrder,
 } from "./authSession";
@@ -123,3 +127,32 @@ test("getStudyErrorMessage explains rate limits and API details clearly", () => 
   );
   assert.match(getStudyErrorMessage(new Error("network")), /Check the API connection/);
 });
+
+test("parseJwtExpMs decodes base64url JWT exp into milliseconds and rejects malformed tokens", () => {
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ sub: "user-1", exp: 1_800_000_000 })).toString("base64url");
+  const fakeJwt = `${header}.${payload}.signature`;
+
+  assert.equal(parseJwtExpMs(fakeJwt), 1_800_000_000 * 1000);
+  assert.equal(parseJwtExpMs("not-a-jwt"), null);
+  assert.equal(parseJwtExpMs(null), null);
+});
+
+test("computeProactiveRefreshDelayMs and isTokenExpiringSoon schedule refresh ahead of expiry", () => {
+  const now = 1_000_000;
+  // 15 min lifetime -> 900_000ms ahead, with 90s lead -> 810_000ms delay
+  assert.equal(computeProactiveRefreshDelayMs(now + 900_000, now, 90_000), 810_000);
+  // Already inside lead window -> 5s minimum delay
+  assert.equal(computeProactiveRefreshDelayMs(now + 30_000, now, 90_000), 5_000);
+  assert.equal(computeProactiveRefreshDelayMs(null, now), null);
+
+  assert.equal(isTokenExpiringSoon(now + 60_000, now, 120_000), true);
+  assert.equal(isTokenExpiringSoon(now + 300_000, now, 120_000), false);
+  assert.equal(isTokenExpiringSoon(null, now), false);
+});
+
+test("getExpiredRedirectPath routes study guests to /study?expired=1 and users to /login?expired=1", () => {
+  assert.equal(getExpiredRedirectPath(true), "/study?expired=1");
+  assert.equal(getExpiredRedirectPath(false), "/login?expired=1");
+});
+

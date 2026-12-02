@@ -295,7 +295,15 @@ export function AssetRegister({
                 Elect Special Initial Allowance (25%/yr for 4 years) instead of wear &amp; tear
               </label>
               <div className="flex justify-end gap-2 pt-1">
-                <Button type="button" variant="ghost" className="px-2 py-1 text-xs" onClick={() => setShowForm(false)}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="px-2 py-1 text-xs"
+                  onClick={() => {
+                    setShowForm(false);
+                    setError(null);
+                  }}
+                >
                   Cancel
                 </Button>
                 <Button

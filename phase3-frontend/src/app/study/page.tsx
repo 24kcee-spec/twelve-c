@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button, Logo } from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
 
-export default function StudyPage() {
+function StudyContent() {
   const { user, loading, studyError, startStudySession } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const isExpiredNotice = searchParams.get("expired") === "1";
   const [slowStart, setSlowStart] = useState(false);
 
   useEffect(() => {
@@ -26,7 +28,8 @@ export default function StudyPage() {
     return () => clearTimeout(timer);
   }, [loading, studyError, user]);
 
-  const showConnecting = !studyError && !user?.is_study_guest;
+  const pausedOnExpired = isExpiredNotice && !loading && !user?.is_study_guest && !studyError;
+  const showConnecting = !studyError && !user?.is_study_guest && !pausedOnExpired;
 
   return (
     <main className="flex min-h-screen flex-col bg-paper">
@@ -46,7 +49,7 @@ export default function StudyPage() {
           Twelve C · Research access
         </p>
         <h1 className="mt-3 font-display text-3xl text-ink sm:text-4xl">
-          Opening your Twelve C study session
+          {pausedOnExpired ? "Your research session expired" : "Opening your Twelve C study session"}
         </h1>
         <p className="mt-4 text-sm leading-relaxed text-ink-soft">
           No registration, email address or password is required. You will use the
@@ -58,6 +61,23 @@ export default function StudyPage() {
           Use only the fictional information and figures supplied for the study.
           Do not enter real client, taxpayer or personal information.
         </p>
+
+        {pausedOnExpired && (
+          <div className="mt-8 rounded-lg border border-danger/30 bg-danger-soft p-4">
+            <p className="text-sm text-danger" role="alert">
+              Your previous research session could not be refreshed or expired. Start a new research
+              session below, or log in with an account to keep work across devices.
+            </p>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <Button variant="primary" onClick={() => void startStudySession()}>
+                Start new research session
+              </Button>
+              <Link href="/login" className="text-sm font-medium text-ink-soft underline-offset-4 hover:underline">
+                Log in with an account
+              </Link>
+            </div>
+          </div>
+        )}
 
         {showConnecting && (
           <div className="mt-8 space-y-2" role="status">
@@ -100,5 +120,13 @@ export default function StudyPage() {
         National University of Science and Technology · usability evaluation
       </footer>
     </main>
+  );
+}
+
+export default function StudyPage() {
+  return (
+    <Suspense fallback={null}>
+      <StudyContent />
+    </Suspense>
   );
 }

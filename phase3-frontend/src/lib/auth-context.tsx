@@ -9,9 +9,22 @@ import React, {
   useState,
 } from "react";
 import { usePathname } from "next/navigation";
-import { api, hasAccessToken, setAccessToken, setStudySessionMode } from "./api";
 import {
+  api,
+  getAccessTokenExpMs,
+  hasAccessToken,
+  onAccessTokenChange,
+  onSessionExpired,
+  refreshActiveSession,
+  setAccessToken,
+  setStudySessionMode,
+} from "./api";
+import {
+  computeProactiveRefreshDelayMs,
+  getExpiredRedirectPath,
   getStudyErrorMessage,
+  isStudyEntryPath,
+  isTokenExpiringSoon,
   resolveAuthEffectAction,
   resolveRefreshOrder,
   SessionKindHint,
@@ -67,6 +80,7 @@ interface AuthContextType {
   loading: boolean;
   isLoggingOut: boolean;
   studyError: string | null;
+  sessionExpiredRedirect: string | null;
   startStudySession: () => Promise<void>;
   register: (email: string, password: string) => Promise<UserOut>;
   login: (email: string, password: string) => Promise<{ mfaRequired: boolean }>;
@@ -83,6 +97,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState<boolean>(true);
   const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
   const [studyError, setStudyError] = useState<string | null>(null);
+  const [sessionExpiredRedirect, setSessionExpiredRedirect] = useState<string | null>(null);
+  const [tokenExpMs, setTokenExpMs] = useState<number | null>(() => getAccessTokenExpMs());
   const pathname = usePathname();
 
   const userRef = useRef<UserOut | null>(null);
@@ -95,6 +111,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const bootstrapInFlightRef = useRef(false);
   const authEpochRef = useRef(0);
   const studyStartInFlightRef = useRef<Promise<void> | null>(null);
+
+  useEffect(() => {
+    const unsubToken = onAccessTokenChange((nextExpMs) => {
+      setTokenExpMs(nextExpMs);
+    });
+    const unsubExpired = onSessionExpired((kind) => {
+      if (!userRef.current && !hasAccessToken()) return;
+      const isStudy = userRef.current?.is_study_guest ?? (kind === "study");
+      bootstrappedRef.current = true;
+      bootstrapInFlightRef.current = false;
+      authEpochRef.current += 1;
+      clearWorkspaceCache();
+      writeSessionHint("none");
+      setAccessToken(null);
+      setStudySessionMode(false);
+      setSessionExpiredRedirect(getExpiredRedirectPath(isStudy));
+      setUser(null);
+      setLoading(false);
+    });
+    return () => {
+      unsubToken();
+      unsubExpired();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user || tokenExpMs === null) return;
+    const delayMs = computeProactiveRefreshDelayMs(tokenExpMs);
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    if (delayMs !== null) {
+      timerId = setTimeout(() => {
+        void refreshActiveSession();
+      }, delayMs);
+    }
+
+    const handleResume = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (isTokenExpiringSoon(getAccessTokenExpMs())) {
+        void refreshActiveSession();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+
+    return () => {
+      if (timerId !== null) clearTimeout(timerId);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+    };
+  }, [user, tokenExpMs]);
 
   useEffect(() => {
     if (isLoggingOut && (pathname === "/" || pathname === "/login")) {
@@ -123,6 +190,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearWorkspaceCache();
       writeSessionHint("study");
       setIsLoggingOut(false);
+      setSessionExpiredRedirect(null);
       setLoading(true);
       setStudyError(null);
       setAccessToken(null);
@@ -160,6 +228,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
+    if (
+      isStudyEntryPath(pathname) &&
+      !userRef.current &&
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("expired") === "1"
+    ) {
+      bootstrappedRef.current = true;
+      bootstrapInFlightRef.current = false;
+      setLoading(false);
+      return;
+    }
+
     const action = resolveAuthEffectAction({
       pathname,
       bootstrapped: bootstrappedRef.current,
@@ -226,6 +306,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         if (authEpochRef.current !== epoch) return;
         writeSessionHint(isStudyGuest ? "study" : "user");
+        setSessionExpiredRedirect(null);
         setStudySessionMode(isStudyGuest);
         setAccessToken(tokens.access_token);
         const me = await api.me();
@@ -265,6 +346,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearWorkspaceCache();
     writeSessionHint("user");
     setIsLoggingOut(false);
+    setSessionExpiredRedirect(null);
     setStudySessionMode(false);
     setAccessToken(result.access_token);
     await refreshUser();
@@ -289,6 +371,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearWorkspaceCache();
     writeSessionHint("user");
     setIsLoggingOut(false);
+    setSessionExpiredRedirect(null);
     setStudySessionMode(false);
     setAccessToken(tokens.access_token);
     await refreshUser();
@@ -299,6 +382,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     bootstrappedRef.current = true;
     authEpochRef.current += 1;
     writeSessionHint("none");
+    setSessionExpiredRedirect(null);
     setIsLoggingOut(true);
     if (userRef.current?.is_study_guest) {
       await api.logoutStudySession();
@@ -319,6 +403,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         isLoggingOut,
         studyError,
+        sessionExpiredRedirect,
         startStudySession,
         register,
         login,

@@ -34,6 +34,7 @@ import {
   seedBusinessesCache,
   writeCache,
 } from "./workspaceCache";
+import { parseJwtExpMs } from "./authSession";
 
 const BASE_URL = "/api";
 
@@ -44,10 +45,36 @@ const BASE_URL = "/api";
 // hard page refresh by itself - AuthProvider calls /auth/refresh on mount
 // (which succeeds off the cookie) to get a fresh one silently.
 let accessToken: string | null = null;
+let accessTokenExpMs: number | null = null;
 let studySessionMode = false;
+
+const sessionExpiredListeners = new Set<(kind: "user" | "study") => void>();
+const accessTokenListeners = new Set<(expMs: number | null) => void>();
+
+export function onSessionExpired(listener: (kind: "user" | "study") => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+export function onAccessTokenChange(listener: (expMs: number | null) => void): () => void {
+  accessTokenListeners.add(listener);
+  return () => {
+    accessTokenListeners.delete(listener);
+  };
+}
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
+  accessTokenExpMs = parseJwtExpMs(token);
+  for (const listener of accessTokenListeners) {
+    listener(accessTokenExpMs);
+  }
+}
+
+export function getAccessTokenExpMs(): number | null {
+  return accessTokenExpMs;
 }
 
 export function setStudySessionMode(active: boolean) {
@@ -58,28 +85,51 @@ export function hasAccessToken(): boolean {
   return accessToken !== null;
 }
 
+function notifySessionExpired() {
+  const kind: "user" | "study" = studySessionMode ? "study" : "user";
+  setAccessToken(null);
+  for (const listener of sessionExpiredListeners) {
+    listener(kind);
+  }
+}
+
 // Only one refresh should ever be in flight at a time - concurrent 401s all
 // wait on the same promise instead of racing the backend with several
 // refresh calls (which would revoke each other via rotation).
-let refreshInFlight: Promise<AccessTokenResponse | null> | null = null;
+type RefreshOutcome =
+  | { ok: true; tokens: AccessTokenResponse }
+  | { ok: false; authExpired: boolean };
 
-async function tryRefresh(): Promise<AccessTokenResponse | null> {
+let refreshInFlight: Promise<RefreshOutcome> | null = null;
+
+async function tryRefresh(): Promise<RefreshOutcome> {
   if (!refreshInFlight) {
     const refreshPath = studySessionMode ? "/auth/study-refresh" : "/auth/refresh";
     refreshInFlight = rawRequest<AccessTokenResponse>(refreshPath, { method: "POST" }, true)
-      .then((tokens) => {
+      .then((tokens): RefreshOutcome => {
         setAccessToken(tokens.access_token);
-        return tokens;
+        return { ok: true, tokens };
       })
-      .catch(() => {
-        setAccessToken(null);
-        return null;
+      .catch((err): RefreshOutcome => {
+        const authExpired = err instanceof ApiError && (err.status === 401 || err.status === 403);
+        if (authExpired) {
+          setAccessToken(null);
+        }
+        return { ok: false, authExpired };
       })
       .finally(() => {
         refreshInFlight = null;
       });
   }
   return refreshInFlight;
+}
+
+export async function refreshActiveSession(): Promise<boolean> {
+  const outcome = await tryRefresh();
+  if (!outcome.ok && outcome.authExpired) {
+    notifySessionExpired();
+  }
+  return outcome.ok;
 }
 
 async function rawRequest<T>(path: string, init: RequestInit = {}, skipAuth = false): Promise<T> {
@@ -129,9 +179,19 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     return await rawRequest<T>(path, init);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
-      const refreshed = await tryRefresh();
-      if (refreshed) {
-        return await rawRequest<T>(path, init);
+      const outcome = await tryRefresh();
+      if (outcome.ok) {
+        try {
+          return await rawRequest<T>(path, init);
+        } catch (retryErr) {
+          if (retryErr instanceof ApiError && retryErr.status === 401) {
+            notifySessionExpired();
+          }
+          throw retryErr;
+        }
+      }
+      if (outcome.authExpired) {
+        notifySessionExpired();
       }
     }
     throw err;
@@ -172,9 +232,19 @@ async function downloadFile(path: string): Promise<{ blob: Blob; filename: strin
     return await rawDownload(path);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
-      const refreshed = await tryRefresh();
-      if (refreshed) {
-        return await rawDownload(path);
+      const outcome = await tryRefresh();
+      if (outcome.ok) {
+        try {
+          return await rawDownload(path);
+        } catch (retryErr) {
+          if (retryErr instanceof ApiError && retryErr.status === 401) {
+            notifySessionExpired();
+          }
+          throw retryErr;
+        }
+      }
+      if (outcome.authExpired) {
+        notifySessionExpired();
       }
     }
     throw err;

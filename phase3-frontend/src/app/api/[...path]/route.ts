@@ -5,6 +5,7 @@ import {
   generateOtp6,
   generateQrFallbackDataUri,
   generateTotpSecret,
+  getJwtSecret,
   getProvisioningUri,
   hashPassword,
   sendCodeEmail,
@@ -13,6 +14,7 @@ import {
   verifyPassword,
   verifyTotpCode,
 } from "@/lib/server/auth";
+import { rewriteUpstreamSetCookie } from "@/lib/server/proxyCookies";
 import {
   buildQuarterExportData,
   buildWorkingPapersPdf,
@@ -108,6 +110,16 @@ function cookieOptions(req: NextRequest, maxAge?: number, path = COOKIE_PATH, ht
     sameSite: (secure ? "none" : "lax") as "none" | "lax",
     ...(maxAge !== undefined ? { maxAge } : {}),
   };
+}
+
+function clearAuthCookie(
+  req: NextRequest,
+  res: NextResponse,
+  name: string,
+  path = COOKIE_PATH,
+  httpOnly = true
+) {
+  res.cookies.set(name, "", cookieOptions(req, 0, path, httpOnly));
 }
 
 function checkSameOriginCookiePost(req: NextRequest): boolean {
@@ -382,7 +394,8 @@ async function issueSessionResponse(
   user: StoredUser,
   isStudy: boolean
 ): Promise<NextResponse> {
-  const accessToken = createJwt(user.id, "access", ACCESS_TTL_SEC);
+  const jwtSecret = await getJwtSecret();
+  const accessToken = createJwt(user.id, "access", ACCESS_TTL_SEC, jwtSecret);
   const refreshRaw = await dbIssueRefreshToken(user.id);
   const res = NextResponse.json({ access_token: accessToken, token_type: "bearer" });
   const maxAge = REFRESH_TTL_DAYS * 86400;
@@ -390,7 +403,7 @@ async function issueSessionResponse(
     res.cookies.set(STUDY_REFRESH_COOKIE, refreshRaw, cookieOptions(req, maxAge));
     res.cookies.set(PRESENCE_COOKIE, "study", cookieOptions(req, maxAge, "/", false));
   } else {
-    res.cookies.delete({ name: STUDY_REFRESH_COOKIE, path: COOKIE_PATH });
+    clearAuthCookie(req, res, STUDY_REFRESH_COOKIE);
     res.cookies.set(REFRESH_COOKIE, refreshRaw, cookieOptions(req, maxAge));
     res.cookies.set(PRESENCE_COOKIE, "user", cookieOptions(req, maxAge, "/", false));
   }
@@ -401,7 +414,8 @@ async function authenticate(req: NextRequest): Promise<StoredUser | null> {
   const auth = req.headers.get("authorization") || "";
   if (!auth.toLowerCase().startsWith("bearer ")) return null;
   const token = auth.slice(7).trim();
-  const userId = verifyJwt(token, "access");
+  const jwtSecret = await getJwtSecret();
+  const userId = verifyJwt(token, "access", jwtSecret);
   if (!userId) return null;
   const user = await dbGetUserById(userId);
   if (!user || !user.isActive) return null;
@@ -499,6 +513,8 @@ async function tryProxyToBackend(
   if (contentType) headers.set("content-type", contentType);
   const cookieHeader = req.headers.get("cookie");
   if (cookieHeader) headers.set("cookie", cookieHeader);
+  const forwardedFor = req.headers.get("x-forwarded-for");
+  if (forwardedFor) headers.set("x-forwarded-for", forwardedFor);
 
   const method = req.method.toUpperCase();
   const body =
@@ -518,25 +534,30 @@ async function tryProxyToBackend(
     const resDisp = upstreamRes.headers.get("content-disposition");
     if (resDisp) outHeaders.set("content-disposition", resDisp);
 
+    const secureReq = isSecureRequest(req);
     const setCookies = upstreamRes.headers.getSetCookie?.() ?? [];
     for (const sc of setCookies) {
-      outHeaders.append("set-cookie", sc);
+      outHeaders.append("set-cookie", rewriteUpstreamSetCookie(sc, secureReq));
     }
 
     const resBuf = upstreamRes.status === 204 ? null : await upstreamRes.arrayBuffer();
     const res = new NextResponse(resBuf, { status: upstreamRes.status, headers: outHeaders });
-    if (targetPath === "/auth/study-session" && upstreamRes.ok) {
+    if ((targetPath === "/auth/study-session" || targetPath === "/auth/study-refresh") && upstreamRes.ok) {
       res.cookies.set(PRESENCE_COOKIE, "study", cookieOptions(req, REFRESH_TTL_DAYS * 86400, "/", false));
     } else if (
-      (targetPath === "/auth/login" || targetPath === "/auth/mfa/login" || targetPath === "/auth/google") &&
+      (targetPath === "/auth/login" ||
+        targetPath === "/auth/mfa/login" ||
+        targetPath === "/auth/google" ||
+        targetPath === "/auth/refresh") &&
       upstreamRes.ok
     ) {
       res.cookies.set(PRESENCE_COOKIE, "user", cookieOptions(req, REFRESH_TTL_DAYS * 86400, "/", false));
     } else if (
       targetPath === "/auth/logout" ||
-      targetPath === "/auth/study-logout"
+      targetPath === "/auth/study-logout" ||
+      ((targetPath === "/auth/refresh" || targetPath === "/auth/study-refresh") && upstreamRes.status === 401)
     ) {
-      res.cookies.delete({ name: PRESENCE_COOKIE, path: "/" });
+      clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
     }
     return res;
   } catch {
@@ -602,15 +623,15 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     const rec = await dbGetValidRefreshRecord(raw);
     if (!rec) {
       const res = jsonError(401, "Research session expired");
-      res.cookies.delete({ name: STUDY_REFRESH_COOKIE, path: COOKIE_PATH });
-      res.cookies.delete({ name: PRESENCE_COOKIE, path: "/" });
+      clearAuthCookie(req, res, STUDY_REFRESH_COOKIE);
+      clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
       return res;
     }
     const user = await dbGetUserById(rec.userId);
     if (!user || !user.isActive || !user.isStudyGuest) {
       const res = jsonError(401, "Research session expired");
-      res.cookies.delete({ name: STUDY_REFRESH_COOKIE, path: COOKIE_PATH });
-      res.cookies.delete({ name: PRESENCE_COOKIE, path: "/" });
+      clearAuthCookie(req, res, STUDY_REFRESH_COOKIE);
+      clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
       return res;
     }
     await dbRevokeRefreshToken(rec);
@@ -623,8 +644,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     const rec = await dbGetValidRefreshRecord(raw);
     if (rec) await dbRevokeRefreshToken(rec);
     const res = new NextResponse(null, { status: 204 });
-    res.cookies.delete({ name: STUDY_REFRESH_COOKIE, path: COOKIE_PATH });
-    res.cookies.delete({ name: PRESENCE_COOKIE, path: "/" });
+    clearAuthCookie(req, res, STUDY_REFRESH_COOKIE);
+    clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
     return res;
   }
 
@@ -781,7 +802,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       return jsonError(403, "Please verify your email before logging in");
     }
     if (user.mfaEnabled) {
-      const mfaPendingToken = createJwt(user.id, "mfa_pending", 300);
+      const mfaPendingToken = createJwt(user.id, "mfa_pending", 300, await getJwtSecret());
       return NextResponse.json({ mfa_required: true, mfa_pending_token: mfaPendingToken });
     }
     return issueSessionResponse(req, user, false);
@@ -789,7 +810,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
   if (route === "/auth/mfa/login" && method === "POST") {
     const body = await parseJson<{ mfa_pending_token?: string; totp_code?: string }>(req);
-    const userId = verifyJwt(body?.mfa_pending_token || "", "mfa_pending");
+    const userId = verifyJwt(body?.mfa_pending_token || "", "mfa_pending", await getJwtSecret());
     if (!userId) return jsonError(401, "That code has expired, please log in again");
     const user = await dbGetUserById(userId);
     if (!user || !user.mfaEnabled || !user.mfaSecret) {
@@ -807,15 +828,15 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     const rec = await dbGetValidRefreshRecord(raw);
     if (!rec) {
       const res = jsonError(401, "Session expired, please log in again");
-      res.cookies.delete({ name: REFRESH_COOKIE, path: COOKIE_PATH });
-      res.cookies.delete({ name: PRESENCE_COOKIE, path: "/" });
+      clearAuthCookie(req, res, REFRESH_COOKIE);
+      clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
       return res;
     }
     const user = await dbGetUserById(rec.userId);
     if (!user || !user.isActive) {
       const res = jsonError(401, "Session expired, please log in again");
-      res.cookies.delete({ name: REFRESH_COOKIE, path: COOKIE_PATH });
-      res.cookies.delete({ name: PRESENCE_COOKIE, path: "/" });
+      clearAuthCookie(req, res, REFRESH_COOKIE);
+      clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
       return res;
     }
     await dbRevokeRefreshToken(rec);
@@ -828,8 +849,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     const rec = await dbGetValidRefreshRecord(raw);
     if (rec) await dbRevokeRefreshToken(rec);
     const res = new NextResponse(null, { status: 204 });
-    res.cookies.delete({ name: REFRESH_COOKIE, path: COOKIE_PATH });
-    res.cookies.delete({ name: PRESENCE_COOKIE, path: "/" });
+    clearAuthCookie(req, res, REFRESH_COOKIE);
+    clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
     return res;
   }
 
@@ -887,7 +908,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         await dbSaveUser(user);
       }
       if (user.mfaEnabled) {
-        const mfaPendingToken = createJwt(user.id, "mfa_pending", 300);
+        const mfaPendingToken = createJwt(user.id, "mfa_pending", 300, await getJwtSecret());
         return NextResponse.json({ mfa_required: true, mfa_pending_token: mfaPendingToken });
       }
       return issueSessionResponse(req, user, false);
@@ -921,8 +942,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     }
     await dbDeleteUserCascade(user.id);
     const res = new NextResponse(null, { status: 204 });
-    res.cookies.delete({ name: REFRESH_COOKIE, path: COOKIE_PATH });
-    res.cookies.delete({ name: PRESENCE_COOKIE, path: "/" });
+    clearAuthCookie(req, res, REFRESH_COOKIE);
+    clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
     return res;
   }
 
@@ -1286,6 +1307,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
       if (method === "PUT") {
         const body = await parseJson<{ entries?: MonthlyIncomeEntry[] }>(req);
+        if (body?.entries !== undefined && !Array.isArray(body.entries)) {
+          return jsonError(422, "Monthly income entries must be an array");
+        }
         const sorted = await dbSaveMonthlyIncome(businessId, taxYear, body?.entries || []);
         return NextResponse.json(sorted);
       }

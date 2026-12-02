@@ -112,7 +112,13 @@ def _set_refresh_cookie(response: Response, raw_token: str) -> None:
 
 
 def _clear_refresh_cookie(response: Response) -> None:
-    response.delete_cookie(key=REFRESH_COOKIE_NAME, path=REFRESH_COOKIE_PATH)
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        path=REFRESH_COOKIE_PATH,
+        httponly=True,
+        secure=REFRESH_COOKIE_SECURE,
+        samesite=REFRESH_COOKIE_SAMESITE,
+    )
 
 
 def _set_study_refresh_cookie(response: Response, raw_token: str) -> None:
@@ -128,7 +134,13 @@ def _set_study_refresh_cookie(response: Response, raw_token: str) -> None:
 
 
 def _clear_study_refresh_cookie(response: Response) -> None:
-    response.delete_cookie(key=STUDY_REFRESH_COOKIE_NAME, path=REFRESH_COOKIE_PATH)
+    response.delete_cookie(
+        key=STUDY_REFRESH_COOKIE_NAME,
+        path=REFRESH_COOKIE_PATH,
+        httponly=True,
+        secure=REFRESH_COOKIE_SECURE,
+        samesite=REFRESH_COOKIE_SAMESITE,
+    )
 
 
 async def _issue_tokens(db: AsyncSession, user: User, response: Response) -> AccessTokenResponse:

@@ -11,8 +11,7 @@ import { CurrencyPairInput } from "@/components/CurrencyPairInput";
 import { LiveQpdPreview } from "@/components/LiveQpdPreview";
 import { MonthlyIncomeCalculator, MonthlyIncomeHandle } from "@/components/MonthlyIncomeCalculator";
 import { Button, Card, ErrorNote, Eyebrow, Field } from "@/components/ui";
-import { api, setAccessToken } from "@/lib/api";
-import { useAuth } from "@/lib/auth-context";
+import { api } from "@/lib/api";
 import { useBusinessData } from "@/lib/useBusinessData";
 import { formatDateTime, money } from "@/lib/format";
 import {
@@ -53,7 +52,6 @@ function SectionCard({
 
 function NewCalculationContent({ businessId }: { businessId: string }) {
   const router = useRouter();
-  const { user } = useAuth();
   const { business, error: loadError } = useBusinessData(businessId);
 
   const searchParams = useSearchParams();
@@ -463,18 +461,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         withholding_credits_zig: withholdingCreditsZig,
       };
 
-      let created: QpdCalculationOut;
-      try {
-        created = await api.createCalculation(businessId, payload);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401 && user?.is_study_guest) {
-          const refreshedTokens = await api.createStudySession();
-          setAccessToken(refreshedTokens.access_token);
-          created = await api.createCalculation(businessId, payload);
-        } else {
-          throw err;
-        }
-      }
+      const created = await api.createCalculation(businessId, payload);
 
       if (revisingCalc) {
         if (revisingCalc.payment_confirmed_at !== null && carryConfirmedPayment) {

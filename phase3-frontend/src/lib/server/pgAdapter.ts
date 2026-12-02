@@ -149,6 +149,12 @@ export async function ensurePgSchema(): Promise<boolean> {
           updated_at TEXT NOT NULL,
           PRIMARY KEY (user_id, plugin_id)
         );
+
+        CREATE TABLE IF NOT EXISTS app_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
       `);
         return true;
       } catch (err) {
@@ -499,4 +505,23 @@ export async function pgUpsertPluginLink(link: StoredPluginLink): Promise<void> 
       link.updatedAt,
     ]
   );
+}
+
+export async function pgGetOrCreateSetting(key: string, createValue: () => string): Promise<string> {
+  await ensurePgSchema();
+  const pool = getPool();
+  const existing = await pool.query("SELECT value FROM app_settings WHERE key = $1 LIMIT 1", [key]);
+  if (existing.rows[0]?.value) {
+    return String(existing.rows[0].value);
+  }
+  const initialValue = createValue();
+  const now = new Date().toISOString();
+  await pool.query(
+    `INSERT INTO app_settings (key, value, updated_at)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (key) DO NOTHING`,
+    [key, initialValue, now]
+  );
+  const res = await pool.query("SELECT value FROM app_settings WHERE key = $1 LIMIT 1", [key]);
+  return res.rows[0]?.value ? String(res.rows[0].value) : initialValue;
 }
