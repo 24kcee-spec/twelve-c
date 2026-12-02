@@ -39,8 +39,12 @@ export default function RegisterPage() {
     setError("");
     setSubmitting(true);
     try {
-      await register(email, password);
-      router.push(`/register/check-email?email=${encodeURIComponent(email)}`);
+      const created = await register(email, password);
+      if (created.is_verified) {
+        router.push(`/login?verified=1&email=${encodeURIComponent(email)}`);
+      } else {
+        router.push(`/register/check-email?email=${encodeURIComponent(email)}`);
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setError(

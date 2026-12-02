@@ -20,7 +20,10 @@ function moneyInput({
       aria-label={ariaLabel}
       value={display}
       placeholder="0.00"
-      onChange={(e) => onChange(parseFloat(e.target.value) || 0)}
+      onChange={(e) => {
+        const parsed = parseFloat(e.target.value);
+        onChange(Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
+      }}
       className={`w-28 rounded border border-line bg-surface px-2 py-1 text-right font-mono text-sm tabular-nums text-ink outline-none placeholder:text-ink-faint/50 ${
         accent === "usd" ? "focus:border-usd" : "focus:border-zig"
       }`}

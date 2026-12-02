@@ -116,7 +116,8 @@ function CurrencyColumn({
                 onChange={(e) => {
                   onTouch(i);
                   const next = [...row.months];
-                  next[i] = parseFloat(e.target.value) || 0;
+                  const parsed = parseFloat(e.target.value);
+                  next[i] = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
                   setRow({ ...row, months: next });
                 }}
                 className="w-full rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-sm text-ink outline-none transition focus:border-seal"
@@ -134,7 +135,10 @@ function CurrencyColumn({
             step="0.01"
             value={row.oneOff === 0 ? "" : row.oneOff}
             placeholder="0.00"
-            onChange={(e) => setRow({ ...row, oneOff: parseFloat(e.target.value) || 0 })}
+            onChange={(e) => {
+              const parsed = parseFloat(e.target.value);
+              setRow({ ...row, oneOff: Number.isFinite(parsed) ? parsed : 0 });
+            }}
             className="w-full rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-sm text-ink outline-none transition focus:border-seal"
           />
         </label>
@@ -146,7 +150,10 @@ function CurrencyColumn({
             min={0}
             value={row.bufferPct === 0 ? "" : row.bufferPct}
             placeholder="0"
-            onChange={(e) => setRow({ ...row, bufferPct: parseFloat(e.target.value) || 0 })}
+            onChange={(e) => {
+              const parsed = parseFloat(e.target.value);
+              setRow({ ...row, bufferPct: Number.isFinite(parsed) && parsed >= 0 ? parsed : 0 });
+            }}
             className="w-full rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-sm text-ink outline-none transition focus:border-seal"
           />
         </label>
@@ -157,10 +164,15 @@ function CurrencyColumn({
           <span>{monthsElapsed}-month total</span>
           <span className="font-mono">{money(result.sum, currency)}</span>
         </div>
-        <div className="mt-1 flex items-center justify-between font-semibold text-usd">
+        <div className={`mt-1 flex items-center justify-between font-semibold ${result.buffered < 0 ? "text-danger" : "text-usd"}`}>
           <span>Annual estimate</span>
           <span className="font-mono">{money(result.buffered, currency)}</span>
         </div>
+        {result.buffered < 0 && (
+          <p className="mt-1 text-xs text-danger">
+            One-off deduction exceeds annualized sales. Reduce it or enter a positive figure.
+          </p>
+        )}
       </div>
     </div>
   );
@@ -288,6 +300,7 @@ export const MonthlyIncomeCalculator = forwardRef<
   // immediately from workspaceCache when warm so navigating or changing
   // years never shows an unnecessary loading stall.
   useEffect(() => {
+    if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) return;
     let cancelled = false;
     const cached = loadNonce === 0 ? api.peekMonthlyIncome(businessId, taxYear) : undefined;
     touched.current = new Set();
@@ -501,7 +514,15 @@ export const MonthlyIncomeCalculator = forwardRef<
         <div className="flex shrink-0 flex-wrap items-center gap-3">
           {saveStatus === "saving" && <span className="text-xs text-ink-faint">Saving...</span>}
           {saveStatus === "saved" && <span className="text-xs text-usd">Saved</span>}
-          {saveStatus === "error" && <span className="text-xs text-danger">Not saved - will retry</span>}
+          {saveStatus === "error" && (
+            <button
+              type="button"
+              onClick={() => void doSave()}
+              className="text-xs font-medium text-danger underline hover:opacity-80"
+            >
+              Not saved - retry
+            </button>
+          )}
           {!manual && loadState === "ready" && (
             <button
               type="button"

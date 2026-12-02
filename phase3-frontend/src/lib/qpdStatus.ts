@@ -17,7 +17,7 @@ export function startOfDay(d: Date): Date {
 }
 
 export function quarterDueDate(taxYear: number, quarter: number): Date {
-  const meta = QUARTER_DATES[quarter - 1];
+  const meta = QUARTER_DATES[quarter - 1] ?? QUARTER_DATES[0];
   return new Date(taxYear, meta.month, meta.day);
 }
 

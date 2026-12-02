@@ -133,3 +133,11 @@ test("full confirmed payment marks quarter paid in full with zero balance", () =
   assert.equal(overdue.length, 0);
   assert.equal(upcoming.length, 0);
 });
+
+test("quarterDueDate safely falls back when quarter is out of range", async () => {
+  const { quarterDueDate } = await import("./qpdStatus");
+  const fallback = quarterDueDate(2026, 0);
+  const q1 = quarterDueDate(2026, 1);
+  assert.equal(fallback.getTime(), q1.getTime());
+});
+

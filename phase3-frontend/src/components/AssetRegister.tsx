@@ -1,7 +1,7 @@
 "use client";
 
 import { api } from "@/lib/api";
-import { ASSET_CATEGORY_LABELS, AssetCategory, CapitalAssetOut } from "@/lib/types";
+import { ApiError, ASSET_CATEGORY_LABELS, AssetCategory, CapitalAssetOut } from "@/lib/types";
 import { money } from "@/lib/format";
 import { useEffect, useState } from "react";
 import { Button, Field, TrashIcon } from "./ui";
@@ -41,7 +41,7 @@ export function AssetRegister({
   const [category, setCategory] = useState<AssetCategory>("machinery_other");
   const [costUsd, setCostUsd] = useState(0);
   const [costZig, setCostZig] = useState(0);
-  const [yearAcquired, setYearAcquired] = useState(taxYear);
+  const [yearAcquiredInput, setYearAcquiredInput] = useState(String(taxYear));
   const [electSia, setElectSia] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -75,12 +75,23 @@ export function AssetRegister({
   }
 
   useEffect(() => {
-    if (open) void refresh();
+    if (open && Number.isInteger(taxYear) && taxYear >= 2000 && taxYear <= 2100) {
+      void refresh();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, businessId, taxYear]);
 
   async function handleAdd() {
     if (!description.trim()) return;
+    const parsedYear = parseInt(yearAcquiredInput, 10);
+    if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
+      setError("Year acquired must be between 2000 and 2100.");
+      return;
+    }
+    if (costUsd === 0 && costZig === 0) {
+      setError("Enter a USD or ZiG asset cost.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -89,17 +100,22 @@ export function AssetRegister({
         category,
         cost_usd: costUsd,
         cost_zig: costZig,
-        year_acquired: yearAcquired,
+        year_acquired: parsedYear,
         elect_sia: electSia,
       });
       setDescription("");
       setCostUsd(0);
       setCostZig(0);
+      setYearAcquiredInput(String(taxYear));
       setElectSia(false);
       setShowForm(false);
       await refresh(true);
-    } catch {
-      setError("Couldn't save that asset.");
+    } catch (err) {
+      setError(
+        err instanceof ApiError && typeof err.detail === "string"
+          ? err.detail
+          : "Couldn't save that asset."
+      );
     } finally {
       setSaving(false);
     }
@@ -109,8 +125,12 @@ export function AssetRegister({
     try {
       await api.deleteAsset(businessId, assetId);
       await refresh(true);
-    } catch {
-      setError("Couldn't remove that asset.");
+    } catch (err) {
+      setError(
+        err instanceof ApiError && typeof err.detail === "string"
+          ? err.detail
+          : "Couldn't remove that asset."
+      );
     }
   }
 
@@ -244,7 +264,10 @@ export function AssetRegister({
                   step="0.01"
                   emptyIfZero
                   value={costUsd}
-                  onChange={(e) => setCostUsd(parseFloat(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    setCostUsd(Number.isFinite(v) && v >= 0 ? v : 0);
+                  }}
                 />
                 <Field
                   label="Cost (ZiG)"
@@ -253,7 +276,10 @@ export function AssetRegister({
                   step="0.01"
                   emptyIfZero
                   value={costZig}
-                  onChange={(e) => setCostZig(parseFloat(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    setCostZig(Number.isFinite(v) && v >= 0 ? v : 0);
+                  }}
                 />
               </div>
               <Field
@@ -261,8 +287,8 @@ export function AssetRegister({
                 type="number"
                 min={2000}
                 max={2100}
-                value={yearAcquired}
-                onChange={(e) => setYearAcquired(parseInt(e.target.value, 10) || taxYear)}
+                value={yearAcquiredInput}
+                onChange={(e) => setYearAcquiredInput(e.target.value)}
               />
               <label className="flex items-center gap-2 text-sm text-ink-soft">
                 <input type="checkbox" checked={electSia} onChange={(e) => setElectSia(e.target.checked)} />

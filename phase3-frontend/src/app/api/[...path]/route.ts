@@ -113,7 +113,9 @@ function cookieOptions(req: NextRequest, maxAge?: number, path = COOKIE_PATH, ht
 function checkSameOriginCookiePost(req: NextRequest): boolean {
   const origin = req.headers.get("origin");
   if (!origin) return true;
-  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  if (!rawHost) return true;
+  const host = rawHost.split(",")[0].trim();
   if (!host) return true;
   try {
     const parsedOrigin = new URL(origin);
@@ -422,12 +424,18 @@ async function parseJson<T = Record<string, unknown>>(req: NextRequest): Promise
   }
 }
 
+function parseSafeAmount(val: unknown): number {
+  const n = Number(val ?? 0);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return n;
+}
+
 function sanitizeExpenses(raw: Partial<CurrencyExpensesIn> | undefined): CurrencyExpensesIn {
   return {
-    cost_of_sales: Math.max(0, Number(raw?.cost_of_sales) || 0),
-    salaries: Math.max(0, Number(raw?.salaries) || 0),
-    other_expenses: Math.max(0, Number(raw?.other_expenses) || 0),
-    capital_allowances: Math.max(0, Number(raw?.capital_allowances) || 0),
+    cost_of_sales: parseSafeAmount(raw?.cost_of_sales),
+    salaries: parseSafeAmount(raw?.salaries),
+    other_expenses: parseSafeAmount(raw?.other_expenses),
+    capital_allowances: parseSafeAmount(raw?.capital_allowances),
   };
 }
 
@@ -435,14 +443,14 @@ function sanitizeAdjustments(
   raw: Partial<CurrencyTaxAdjustmentsIn> | undefined
 ): CurrencyTaxAdjustmentsIn {
   return {
-    depreciation: Math.max(0, Number(raw?.depreciation) || 0),
-    unapproved_donations: Math.max(0, Number(raw?.unapproved_donations) || 0),
-    entertainment: Math.max(0, Number(raw?.entertainment) || 0),
-    fines_penalties: Math.max(0, Number(raw?.fines_penalties) || 0),
-    recoupments: Math.max(0, Number(raw?.recoupments) || 0),
-    exempt_income: Math.max(0, Number(raw?.exempt_income) || 0),
-    finance_costs: Math.max(0, Number(raw?.finance_costs) || 0),
-    scrapping_allowance: Math.max(0, Number(raw?.scrapping_allowance) || 0),
+    depreciation: parseSafeAmount(raw?.depreciation),
+    unapproved_donations: parseSafeAmount(raw?.unapproved_donations),
+    entertainment: parseSafeAmount(raw?.entertainment),
+    fines_penalties: parseSafeAmount(raw?.fines_penalties),
+    recoupments: parseSafeAmount(raw?.recoupments),
+    exempt_income: parseSafeAmount(raw?.exempt_income),
+    finance_costs: parseSafeAmount(raw?.finance_costs),
+    scrapping_allowance: parseSafeAmount(raw?.scrapping_allowance),
   };
 }
 
@@ -976,9 +984,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     const rate = Number(body?.default_exchange_rate ?? 26.8);
     const taxRate = Number(body?.default_tax_rate ?? 0.25);
     const aidsRate = Number(body?.default_aids_levy_rate ?? 0.03);
-    if (!(rate > 0)) return jsonError(422, "Exchange rate must be greater than zero");
-    if (taxRate < 0 || taxRate > 1) return jsonError(422, "Tax rate must be between 0 and 1");
-    if (aidsRate < 0 || aidsRate > 1) return jsonError(422, "AIDS levy rate must be between 0 and 1");
+    if (!Number.isFinite(rate) || !(rate > 0)) return jsonError(422, "Exchange rate must be greater than zero");
+    if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1) return jsonError(422, "Tax rate must be between 0 and 1");
+    if (!Number.isFinite(aidsRate) || aidsRate < 0 || aidsRate > 1) return jsonError(422, "AIDS levy rate must be between 0 and 1");
 
     const now = new Date().toISOString();
     const business: StoredBusiness = {
@@ -1010,14 +1018,19 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           business.name = trimmed;
         }
         if (body?.default_exchange_rate !== undefined) {
-          if (!(body.default_exchange_rate > 0)) return jsonError(422, "Exchange rate must be > 0");
-          business.default_exchange_rate = body.default_exchange_rate;
+          const r = Number(body.default_exchange_rate);
+          if (!Number.isFinite(r) || !(r > 0)) return jsonError(422, "Exchange rate must be greater than zero");
+          business.default_exchange_rate = r;
         }
         if (body?.default_tax_rate !== undefined) {
-          business.default_tax_rate = body.default_tax_rate;
+          const tr = Number(body.default_tax_rate);
+          if (!Number.isFinite(tr) || tr < 0 || tr > 1) return jsonError(422, "Tax rate must be between 0 and 1");
+          business.default_tax_rate = tr;
         }
         if (body?.default_aids_levy_rate !== undefined) {
-          business.default_aids_levy_rate = body.default_aids_levy_rate;
+          const al = Number(body.default_aids_levy_rate);
+          if (!Number.isFinite(al) || al < 0 || al > 1) return jsonError(422, "AIDS levy rate must be between 0 and 1");
+          business.default_aids_levy_rate = al;
         }
         business.updated_at = new Date().toISOString();
         await dbSaveBusiness(business);
@@ -1038,11 +1051,22 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       if (segments.length === 3 && method === "POST") {
         const body = await parseJson<Record<string, unknown>>(req);
         if (!body) return jsonError(400, "Invalid JSON body");
-        const taxYear = Number(body.tax_year) || new Date().getFullYear();
+        const taxYear = body.tax_year !== undefined && body.tax_year !== null
+          ? Number(body.tax_year)
+          : new Date().getFullYear();
+        if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) {
+          return jsonError(422, "Tax year must be an integer between 2000 and 2100");
+        }
         const quarter = Number(body.quarter ?? 1);
-        const quarterLabel = String(body.quarter_label || `Q${quarter}`).trim() || `Q${quarter}`;
+        if (!Number.isInteger(quarter) || quarter < 1 || quarter > 4) {
+          return jsonError(422, "Quarter must be 1, 2, 3, or 4");
+        }
+        const quarterLabel = String(body.quarter_label || `QPD${quarter}`).trim() || `QPD${quarter}`;
         const usdSales = Number(body.usd_sales ?? 0);
         const zigSales = Number(body.zig_sales ?? 0);
+        if (!Number.isFinite(usdSales) || !Number.isFinite(zigSales) || usdSales < 0 || zigSales < 0) {
+          return jsonError(422, "Sales figures must be non-negative finite numbers");
+        }
         const exchangeRate =
           body.exchange_rate !== null && body.exchange_rate !== undefined
             ? Number(body.exchange_rate)
@@ -1055,6 +1079,15 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           body.aids_levy_rate !== null && body.aids_levy_rate !== undefined
             ? Number(body.aids_levy_rate)
             : business.default_aids_levy_rate;
+        if (!Number.isFinite(exchangeRate) || !(exchangeRate > 0)) {
+          return jsonError(422, "Exchange rate must be greater than zero");
+        }
+        if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1) {
+          return jsonError(422, "Tax rate must be between 0 and 1 (0% to 100%)");
+        }
+        if (!Number.isFinite(aidsLevyRate) || aidsLevyRate < 0 || aidsLevyRate > 1) {
+          return jsonError(422, "AIDS levy rate must be between 0 and 1 (0% to 100%)");
+        }
 
         let prevUsd = 0;
         let prevZig = 0;
@@ -1068,10 +1101,18 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           }
         }
         if (body.previous_qpds_paid_usd !== null && body.previous_qpds_paid_usd !== undefined) {
-          prevUsd = Number(body.previous_qpds_paid_usd);
+          const parsedPrevUsd = Number(body.previous_qpds_paid_usd);
+          if (!Number.isFinite(parsedPrevUsd) || parsedPrevUsd < 0) {
+            return jsonError(422, "Previous QPDs paid (USD) must be a non-negative finite number");
+          }
+          prevUsd = parsedPrevUsd;
         }
         if (body.previous_qpds_paid_zig !== null && body.previous_qpds_paid_zig !== undefined) {
-          prevZig = Number(body.previous_qpds_paid_zig);
+          const parsedPrevZig = Number(body.previous_qpds_paid_zig);
+          if (!Number.isFinite(parsedPrevZig) || parsedPrevZig < 0) {
+            return jsonError(422, "Previous QPDs paid (ZiG) must be a non-negative finite number");
+          }
+          prevZig = parsedPrevZig;
         }
 
         const engineInput = {
@@ -1092,10 +1133,10 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           quarter,
           previous_qpds_paid_usd: prevUsd,
           previous_qpds_paid_zig: prevZig,
-          assessed_loss_usd: Math.max(0, Number(body.assessed_loss_usd ?? 0)),
-          assessed_loss_zig: Math.max(0, Number(body.assessed_loss_zig ?? 0)),
-          withholding_credits_usd: Math.max(0, Number(body.withholding_credits_usd ?? 0)),
-          withholding_credits_zig: Math.max(0, Number(body.withholding_credits_zig ?? 0)),
+          assessed_loss_usd: parseSafeAmount(body.assessed_loss_usd),
+          assessed_loss_zig: parseSafeAmount(body.assessed_loss_zig),
+          withholding_credits_usd: parseSafeAmount(body.withholding_credits_usd),
+          withholding_credits_zig: parseSafeAmount(body.withholding_credits_zig),
         };
 
         try {
@@ -1134,7 +1175,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           const body = await parseJson<{ actual_usd_paid?: number; actual_zig_paid?: number }>(req);
           const usd = Number(body?.actual_usd_paid ?? 0);
           const zig = Number(body?.actual_zig_paid ?? 0);
-          if (usd < 0 || zig < 0) return jsonError(422, "Payment amounts cannot be negative");
+          if (!Number.isFinite(usd) || !Number.isFinite(zig) || usd < 0 || zig < 0) {
+            return jsonError(422, "Payment amounts must be valid non-negative numbers");
+          }
           const updated = await dbConfirmCalculationPayment(
             businessId,
             calcId,
@@ -1169,15 +1212,27 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         if (!VALID_ASSET_CATEGORIES.includes(category)) {
           return jsonError(422, "Invalid asset category");
         }
+        const costUsd = Number(body?.cost_usd ?? 0);
+        const costZig = Number(body?.cost_zig ?? 0);
+        if (!Number.isFinite(costUsd) || !Number.isFinite(costZig) || costUsd < 0 || costZig < 0) {
+          return jsonError(422, "Asset costs must be valid non-negative numbers");
+        }
+        if (costUsd === 0 && costZig === 0) {
+          return jsonError(422, "Enter a USD or ZiG asset cost");
+        }
+        const yearAcquired = Number(body?.year_acquired ?? new Date().getFullYear());
+        if (!Number.isInteger(yearAcquired) || yearAcquired < 2000 || yearAcquired > 2100) {
+          return jsonError(422, "Year acquired must be between 2000 and 2100");
+        }
         const asset: StoredAsset = {
           id: newId(),
           userId: user.id,
           business_id: businessId,
           description: desc,
           category,
-          cost_usd: Math.max(0, Number(body?.cost_usd ?? 0)),
-          cost_zig: Math.max(0, Number(body?.cost_zig ?? 0)),
-          year_acquired: Number(body?.year_acquired ?? new Date().getFullYear()),
+          cost_usd: costUsd,
+          cost_zig: costZig,
+          year_acquired: yearAcquired,
           elect_sia: Boolean(body?.elect_sia),
           created_at: new Date().toISOString(),
         };
@@ -1188,6 +1243,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       if (segments.length === 4 && segments[3] === "allowance" && method === "GET") {
         const yearParam = req.nextUrl.searchParams.get("tax_year");
         const taxYear = yearParam ? parseInt(yearParam, 10) : new Date().getFullYear();
+        if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) {
+          return jsonError(422, "Tax year must be between 2000 and 2100");
+        }
         let totalUsd = 0;
         let totalZig = 0;
         const assets = await dbListAssets(businessId);
@@ -1218,7 +1276,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     // --- Monthly Income ---
     if (segments[2] === "monthly-income" && segments[3]) {
       const taxYear = parseInt(segments[3], 10);
-      if (!Number.isFinite(taxYear)) return jsonError(422, "Invalid tax year");
+      if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) {
+        return jsonError(422, "Invalid tax year");
+      }
 
       if (method === "GET") {
         return NextResponse.json(await dbGetMonthlyIncome(businessId, taxYear));
@@ -1235,6 +1295,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     if (segments[2] === "compliance" && method === "GET") {
       const yearParam = req.nextUrl.searchParams.get("tax_year");
       const taxYear = yearParam ? parseInt(yearParam, 10) : new Date().getFullYear();
+      if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) {
+        return jsonError(422, "Tax year must be between 2000 and 2100");
+      }
       const rules = getTaxRules(taxYear);
       const latestByQuarter = await getLatestByQuarter(businessId, taxYear);
 
@@ -1341,6 +1404,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     if (segments[2] === "export" && method === "GET") {
       const yearParam = req.nextUrl.searchParams.get("tax_year");
       const taxYear = yearParam ? parseInt(yearParam, 10) : new Date().getFullYear();
+      if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) {
+        return jsonError(422, "Tax year must be between 2000 and 2100");
+      }
       const latestByQuarter = await getLatestByQuarter(businessId, taxYear);
       const exportData = buildQuarterExportData(latestByQuarter, taxYear);
 

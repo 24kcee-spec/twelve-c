@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button, ErrorNote, Field } from "@/components/ui";
 import { money } from "@/lib/format";
 import { getConfirmedPaidAmounts } from "@/lib/qpdStatus";
-import { QpdCalculationOut } from "@/lib/types";
+import { ApiError, QpdCalculationOut } from "@/lib/types";
 
 function parseNonNegative(raw: string): number {
   const n = parseFloat(raw);
@@ -100,8 +100,12 @@ export function PaymentTracker({
     try {
       await onSubmit(usdPaid, zigPaid);
       setSaved(true);
-    } catch {
-      setError("Couldn't save this payment. Check the amounts and try again.");
+    } catch (err) {
+      setError(
+        err instanceof ApiError && typeof err.detail === "string"
+          ? err.detail
+          : "Couldn't save this payment. Check the amounts and try again."
+      );
     } finally {
       setSaving(false);
     }

@@ -330,3 +330,41 @@ test("preview rejects add-backs exceeding other expenses entered", () => {
   assert.match(preview.reason, /exceed other expenses/i);
 });
 
+test("computeLiveQpdPreview rejects invalid tax years, quarters, and out-of-range tax rates", () => {
+  const base = {
+    taxYear: 2026,
+    quarter: 1,
+    usdSales: 10000,
+    zigSales: 0,
+    usdExpenses: emptyExpenses(),
+    zigExpenses: emptyExpenses(),
+    exchangeRate: 26.8,
+    taxRatePct: 25,
+    aidsLevyPct: 3,
+    assessedLossUsd: 0,
+    assessedLossZig: 0,
+    withholdingCreditsUsd: 0,
+    withholdingCreditsZig: 0,
+    calculations: [],
+  };
+  assert.equal(computeLiveQpdPreview({ ...base, taxYear: 1999 }).ok, false);
+  assert.equal(computeLiveQpdPreview({ ...base, quarter: 5 }).ok, false);
+  assert.equal(computeLiveQpdPreview({ ...base, taxRatePct: 120 }).ok, false);
+  assert.equal(computeLiveQpdPreview({ ...base, aidsLevyPct: -1 }).ok, false);
+  assert.equal(computeLiveQpdPreview({ ...base, usdSales: NaN }).ok, false);
+});
+
+test("buildRevisePrefill defaults missing nested expense keys safely", () => {
+  const partialCalc = makeCalc();
+  partialCalc.input_json = {
+    ...partialCalc.input_json,
+    usd_expenses: { cost_of_sales: 500 } as typeof partialCalc.input_json.usd_expenses,
+  };
+  const prefill = buildRevisePrefill(partialCalc);
+  assert.equal(prefill.usdExpenses.cost_of_sales, 500);
+  assert.equal(prefill.usdExpenses.salaries, 0);
+  assert.equal(prefill.usdExpenses.other_expenses, 0);
+  assert.equal(prefill.usdExpenses.capital_allowances, 0);
+});
+
+

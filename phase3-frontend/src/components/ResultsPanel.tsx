@@ -113,7 +113,7 @@ export function ResultsPanel({
   // Only THIS calculation's own quarter has real, actual-payment-backed
   // status - see the ScheduleRowStatus comment above.
   const currentQuarterIdx = result.quarter - 1;
-  const currentMeta = QUARTER_DATES[currentQuarterIdx];
+  const currentMeta = QUARTER_DATES[currentQuarterIdx] ?? QUARTER_DATES[0];
   const currentDueDate = new Date(taxYear, currentMeta.month, currentMeta.day);
   const { usd: paidUsd, zig: paidZig, confirmed } = getConfirmedPaidAmounts({
     actual_usd_paid: actualUsdPaid ?? null,

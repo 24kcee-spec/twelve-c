@@ -68,7 +68,7 @@ interface AuthContextType {
   isLoggingOut: boolean;
   studyError: string | null;
   startStudySession: () => Promise<void>;
-  register: (email: string, password: string) => Promise<void>;
+  register: (email: string, password: string) => Promise<UserOut>;
   login: (email: string, password: string) => Promise<{ mfaRequired: boolean }>;
   loginWithGoogle: (idToken: string) => Promise<{ mfaRequired: boolean }>;
   completeMfaLogin: (pendingToken: string, code: string) => Promise<void>;
@@ -248,7 +248,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [pathname, startStudySession]);
 
   const register = async (email: string, password: string) => {
-    await api.register(email, password);
+    return api.register(email, password);
   };
 
   const handleAuthResult = async (

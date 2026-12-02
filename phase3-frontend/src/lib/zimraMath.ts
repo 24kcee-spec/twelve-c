@@ -119,6 +119,9 @@ function validateCurrencyAdjustments(
     adj.finance_costs,
     adj.scrapping_allowance,
   ];
+  if (fields.some((v) => !Number.isFinite(v))) {
+    throw new Error(`${label} tax adjustment figures must be valid finite numbers`);
+  }
   if (fields.some((v) => v < 0)) {
     throw new Error(`${label} tax adjustment figures cannot be negative`);
   }
@@ -149,8 +152,17 @@ function validateCurrencyAdjustments(
 }
 
 export function calculateQpd(data: EngineQpdInput): QpdResultJson {
-  if (!(data.exchange_rate > 0)) {
-    throw new Error("exchange_rate must be greater than zero");
+  if (!Number.isFinite(data.exchange_rate) || !(data.exchange_rate > 0)) {
+    throw new Error("exchange_rate must be a finite number greater than zero");
+  }
+  if (!Number.isFinite(data.tax_rate) || data.tax_rate < 0 || data.tax_rate > 1) {
+    throw new Error("tax_rate must be between 0 and 1 (0% to 100%)");
+  }
+  if (!Number.isFinite(data.aids_levy_rate) || data.aids_levy_rate < 0 || data.aids_levy_rate > 1) {
+    throw new Error("aids_levy_rate must be between 0 and 1 (0% to 100%)");
+  }
+  if (!Number.isFinite(data.usd_sales) || !Number.isFinite(data.zig_sales)) {
+    throw new Error("sales figures must be valid finite numbers");
   }
   if (data.usd_sales < 0 || data.zig_sales < 0) {
     throw new Error("sales figures cannot be negative");
@@ -165,22 +177,29 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     data.zig_expenses.other_expenses,
     data.zig_expenses.capital_allowances,
   ];
+  if (expValues.some((v) => !Number.isFinite(v))) {
+    throw new Error("expense figures must be valid finite numbers");
+  }
   if (expValues.some((v) => v < 0)) {
     throw new Error("expense figures cannot be negative");
   }
 
   const rules = getTaxRules(data.tax_year);
-  if (!(data.quarter in rules.qpdCumulativePercentages)) {
+  if (!Number.isInteger(data.quarter) || !(data.quarter in rules.qpdCumulativePercentages)) {
     throw new Error("quarter must be 1, 2, 3, or 4");
   }
-  if (
-    data.assessed_loss_usd < 0 ||
-    data.assessed_loss_zig < 0 ||
-    data.withholding_credits_usd < 0 ||
-    data.withholding_credits_zig < 0 ||
-    data.previous_qpds_paid_usd < 0 ||
-    data.previous_qpds_paid_zig < 0
-  ) {
+  const creditAndLossValues = [
+    data.assessed_loss_usd,
+    data.assessed_loss_zig,
+    data.withholding_credits_usd,
+    data.withholding_credits_zig,
+    data.previous_qpds_paid_usd,
+    data.previous_qpds_paid_zig,
+  ];
+  if (creditAndLossValues.some((v) => !Number.isFinite(v))) {
+    throw new Error("Deduction/credit/prior-paid inputs must be valid finite numbers");
+  }
+  if (creditAndLossValues.some((v) => v < 0)) {
     throw new Error("Deduction/credit/prior-paid inputs cannot be negative");
   }
 
@@ -344,6 +363,13 @@ export function computeCapitalAllowance(
   asset: { category: AssetCategory; cost: number; year_acquired: number; elect_sia: boolean },
   taxYear: number
 ): number {
+  if (
+    !Number.isFinite(asset.cost) ||
+    !Number.isFinite(asset.year_acquired) ||
+    !Number.isFinite(taxYear)
+  ) {
+    return 0;
+  }
   const yearsSince = taxYear - asset.year_acquired;
   if (yearsSince < 0 || asset.cost <= 0) return 0;
 

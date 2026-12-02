@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { Business } from "@/lib/types";
+import { ApiError, Business } from "@/lib/types";
 
 export function useBusinessData(businessId: string) {
   const [business, setBusiness] = useState<Business | null>(() => api.peekBusiness(businessId) ?? null);
@@ -26,8 +26,14 @@ export function useBusinessData(businessId: string) {
       .then((b) => {
         if (!cancelled) setBusiness(b);
       })
-      .catch(() => {
-        if (!cancelled && !cached) setError("Couldn't load this business.");
+      .catch((err) => {
+        if (!cancelled && !cached) {
+          setError(
+            err instanceof ApiError && typeof err.detail === "string"
+              ? err.detail
+              : "Couldn't load this business."
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

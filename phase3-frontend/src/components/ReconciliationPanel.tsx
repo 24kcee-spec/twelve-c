@@ -197,10 +197,13 @@ export function ReconciliationPanel({
       }
       dirtyDraftsRef.current.delete(calcId);
       setSavedCalcId(calcId);
-    } catch {
+    } catch (err) {
       setRowError((prev) => ({
         ...prev,
-        [calcId]: "Couldn't save payment.",
+        [calcId]:
+          err instanceof ApiError && typeof err.detail === "string"
+            ? err.detail
+            : "Couldn't save payment.",
       }));
     } finally {
       setSavingCalcId(null);

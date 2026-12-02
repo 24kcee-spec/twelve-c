@@ -67,7 +67,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   }, [searchParams]);
   const wantRevise = searchParams.get("revise") === "1";
 
-  const [taxYear, setTaxYear] = useState(paramTaxYear ?? new Date().getFullYear());
+  const initialYear = paramTaxYear ?? new Date().getFullYear();
+  const [taxYear, setTaxYear] = useState(initialYear);
+  const [taxYearInput, setTaxYearInput] = useState(String(initialYear));
   const [quarterLabel, setQuarterLabel] = useState("");
   const [quarter, setQuarter] = useState(paramQuarter ?? 1);
   const [usdSales, setUsdSales] = useState(0);
@@ -91,6 +93,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [exchangeRate, setExchangeRate] = useState<number | null>(null);
   const [taxRatePct, setTaxRatePct] = useState<number | null>(null);
   const [aidsLevyPct, setAidsLevyPct] = useState<number | null>(null);
+  const [exchangeRateInput, setExchangeRateInput] = useState("");
+  const [taxRateInput, setTaxRateInput] = useState("");
+  const [aidsLevyInput, setAidsLevyInput] = useState("");
   const [showRateSettings, setShowRateSettings] = useState(false);
   const [ratesInitialized, setRatesInitialized] = useState(false);
 
@@ -105,10 +110,20 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [carryConfirmedPayment, setCarryConfirmedPayment] = useState(true);
   const [deletingDuplicate, setDeletingDuplicate] = useState(false);
 
+  function syncRateDrafts(rate: number, taxPct: number, aidsPct: number) {
+    setExchangeRate(rate);
+    setTaxRatePct(taxPct);
+    setAidsLevyPct(aidsPct);
+    setExchangeRateInput(String(rate));
+    setTaxRateInput(String(Number(taxPct.toFixed(4))));
+    setAidsLevyInput(String(Number(aidsPct.toFixed(4))));
+  }
+
   function enterReviseMode(calc: QpdCalculationOut) {
     const prefill = buildRevisePrefill(calc, business);
     setRevisingCalc(calc);
     setTaxYear(prefill.taxYear);
+    setTaxYearInput(String(prefill.taxYear));
     setQuarter(prefill.quarter);
     setQuarterLabel(prefill.quarterLabel);
     setUsdSales(prefill.usdSales);
@@ -117,9 +132,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     setZigExpenses(prefill.zigExpenses);
     setUsdAdjustments(prefill.usdAdjustments);
     setZigAdjustments(prefill.zigAdjustments);
-    setExchangeRate(prefill.exchangeRate);
-    setTaxRatePct(prefill.taxRatePct);
-    setAidsLevyPct(prefill.aidsLevyPct);
+    syncRateDrafts(prefill.exchangeRate, prefill.taxRatePct, prefill.aidsLevyPct);
     setAssessedLossUsd(prefill.assessedLossUsd);
     setAssessedLossZig(prefill.assessedLossZig);
     setWithholdingCreditsUsd(prefill.withholdingCreditsUsd);
@@ -146,9 +159,11 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
 
   useEffect(() => {
     if (business && !ratesInitialized) {
-      setExchangeRate(business.default_exchange_rate);
-      setTaxRatePct(business.default_tax_rate * 100);
-      setAidsLevyPct(business.default_aids_levy_rate * 100);
+      syncRateDrafts(
+        business.default_exchange_rate,
+        business.default_tax_rate * 100,
+        business.default_aids_levy_rate * 100
+      );
       setRatesInitialized(true);
     }
   }, [business, ratesInitialized]);
@@ -193,10 +208,14 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   useEffect(() => {
     if (calculations && calculations.length > 0 && !inputsInitialized && reviseInitialized) {
       const latest = calculations[0].input_json;
-      setUsdExpenses(latest.usd_expenses);
-      setZigExpenses(latest.zig_expenses);
-      const latestUsdAdj = latest.usd_adjustments ? { ...latest.usd_adjustments } : emptyAdjustments();
-      const latestZigAdj = latest.zig_adjustments ? { ...latest.zig_adjustments } : emptyAdjustments();
+      setUsdExpenses({ ...emptyExpenses(), ...latest.usd_expenses });
+      setZigExpenses({ ...emptyExpenses(), ...latest.zig_expenses });
+      const latestUsdAdj = latest.usd_adjustments
+        ? { ...emptyAdjustments(), ...latest.usd_adjustments }
+        : emptyAdjustments();
+      const latestZigAdj = latest.zig_adjustments
+        ? { ...emptyAdjustments(), ...latest.zig_adjustments }
+        : emptyAdjustments();
       setUsdAdjustments(latestUsdAdj);
       setZigAdjustments(latestZigAdj);
       setAssessedLossUsd(latest.assessed_loss_usd);
@@ -275,17 +294,20 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
 
   function resetRatesToBusinessDefault() {
     if (!business) return;
-    setExchangeRate(business.default_exchange_rate);
-    setTaxRatePct(business.default_tax_rate * 100);
-    setAidsLevyPct(business.default_aids_levy_rate * 100);
+    syncRateDrafts(
+      business.default_exchange_rate,
+      business.default_tax_rate * 100,
+      business.default_aids_levy_rate * 100
+    );
   }
 
   const ratesDifferFromDefault = Boolean(
     business &&
-      exchangeRate !== null &&
-      taxRatePct !== null &&
-      aidsLevyPct !== null &&
-      (Math.abs(exchangeRate - business.default_exchange_rate) > 1e-4 ||
+      ratesInitialized &&
+      (exchangeRate === null ||
+        taxRatePct === null ||
+        aidsLevyPct === null ||
+        Math.abs(exchangeRate - business.default_exchange_rate) > 1e-4 ||
         Math.abs(taxRatePct - business.default_tax_rate * 100) > 1e-4 ||
         Math.abs(aidsLevyPct - business.default_aids_levy_rate * 100) > 1e-4)
   );
@@ -340,13 +362,73 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     ]
   );
 
-  const canSubmit =
-    Number.isFinite(taxYear) &&
-    taxYear >= 2000 &&
-    taxYear <= 2100 &&
-    !blockingDuplicate &&
-    !incomeBlocked &&
-    (exchangeRate === null || exchangeRate > 0);
+  const parsedTaxYearDraft = parseInt(taxYearInput, 10);
+  const yearValid =
+    /^\d{4}$/.test(taxYearInput.trim()) &&
+    Number.isInteger(parsedTaxYearDraft) &&
+    parsedTaxYearDraft >= 2000 &&
+    parsedTaxYearDraft <= 2100;
+  const yearError = yearValid ? null : "Tax year must be between 2000 and 2100.";
+
+  const salesError =
+    !Number.isFinite(usdSales) || !Number.isFinite(zigSales) || usdSales < 0 || zigSales < 0
+      ? "Sales figures must be zero or positive."
+      : null;
+
+  const rateError = (() => {
+    if (ratesInitialized && (exchangeRate === null || !Number.isFinite(exchangeRate) || exchangeRate <= 0)) {
+      return "Exchange rate must be greater than zero.";
+    }
+    if (taxRatePct !== null && (!Number.isFinite(taxRatePct) || taxRatePct < 0 || taxRatePct > 100)) {
+      return "Tax rate must be between 0% and 100%.";
+    }
+    if (aidsLevyPct !== null && (!Number.isFinite(aidsLevyPct) || aidsLevyPct < 0 || aidsLevyPct > 100)) {
+      return "AIDS levy must be between 0% and 100%.";
+    }
+    return null;
+  })();
+
+  const adjustmentError = (() => {
+    const usdAddbacks =
+      usdAdjustments.depreciation +
+      usdAdjustments.unapproved_donations +
+      usdAdjustments.entertainment +
+      usdAdjustments.fines_penalties;
+    if (usdAddbacks > usdExpenses.other_expenses + 1e-9) {
+      return `USD non-deductible add-backs (${money(usdAddbacks, "USD")}) exceed USD other expenses (${money(usdExpenses.other_expenses, "USD")}).`;
+    }
+    const zigAddbacks =
+      zigAdjustments.depreciation +
+      zigAdjustments.unapproved_donations +
+      zigAdjustments.entertainment +
+      zigAdjustments.fines_penalties;
+    if (zigAddbacks > zigExpenses.other_expenses + 1e-9) {
+      return `ZiG non-deductible add-backs (${money(zigAddbacks, "ZIG")}) exceed ZiG other expenses (${money(zigExpenses.other_expenses, "ZIG")}).`;
+    }
+    if (usdAdjustments.exempt_income > usdSales + 1e-9) {
+      return `USD exempt income (${money(usdAdjustments.exempt_income, "USD")}) cannot exceed USD sales (${money(usdSales, "USD")}).`;
+    }
+    if (zigAdjustments.exempt_income > zigSales + 1e-9) {
+      return `ZiG exempt income (${money(zigAdjustments.exempt_income, "ZIG")}) cannot exceed ZiG sales (${money(zigSales, "ZIG")}).`;
+    }
+    return null;
+  })();
+
+  const blockingReason = loadError
+    ? loadError
+    : yearError
+    ? yearError
+    : blockingDuplicate
+    ? `QPD${quarter} for ${taxYear} already exists — click "Load values to revise" or delete it above.`
+    : incomeBlocked
+    ? "Waiting for monthly income figures to finish loading or finish editing."
+    : salesError
+    ? salesError
+    : rateError
+    ? rateError
+    : adjustmentError;
+
+  const canSubmit = !blockingReason;
 
   async function runCalculation(e: React.FormEvent) {
     e.preventDefault();
@@ -355,11 +437,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       return;
     }
     if (!canSubmit) {
-      setError(
-        incomeBlocked
-          ? "Wait for your saved months to finish loading, or switch to manual entry."
-          : "Check tax year and exchange rate before submitting."
-      );
+      setError(blockingReason || "Check your inputs before submitting.");
       return;
     }
     setError("");
@@ -462,7 +540,17 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
           </Link>
         </div>
 
-        <ErrorNote>{loadError}</ErrorNote>
+        {loadError && (
+          <div className="mt-6 rounded-md border border-danger/40 bg-danger-soft px-4 py-3 text-sm text-danger">
+            <p>{loadError}</p>
+            <Link
+              href="/dashboard"
+              className="mt-2 inline-block text-xs font-semibold text-ink underline underline-offset-4 hover:text-seal"
+            >
+              &larr; Return to Dashboard
+            </Link>
+          </div>
+        )}
 
         {revisingCalc && (
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-seal/50 bg-seal-soft px-4 py-3 text-sm">
@@ -485,19 +573,31 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
           <form onSubmit={runCalculation} className="space-y-5">
             <SectionCard eyebrow="Period">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field
-                  label="Tax year"
-                  type="number"
-                  required
-                  value={taxYear}
-                  onChange={(e) => {
-                    const nextYear = parseInt(e.target.value, 10) || taxYear;
-                    setTaxYear(nextYear);
-                    if (revisingCalc && nextYear !== revisingCalc.tax_year) {
-                      setRevisingCalc(null);
-                    }
-                  }}
-                />
+                <div>
+                  <Field
+                    label="Tax year"
+                    type="number"
+                    min={2000}
+                    max={2100}
+                    required
+                    value={taxYearInput}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setTaxYearInput(raw);
+                      const trimmed = raw.trim();
+                      if (/^\d{4}$/.test(trimmed)) {
+                        const nextYear = parseInt(trimmed, 10);
+                        if (nextYear >= 2000 && nextYear <= 2100) {
+                          setTaxYear(nextYear);
+                          if (revisingCalc && nextYear !== revisingCalc.tax_year) {
+                            setRevisingCalc(null);
+                          }
+                        }
+                      }
+                    }}
+                  />
+                  {yearError && <p className="mt-1 text-xs text-danger">{yearError}</p>}
+                </div>
                 <Field
                   label="Note (optional)"
                   value={quarterLabel}
@@ -581,7 +681,10 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                   min={0}
                   emptyIfZero
                   value={usdSales}
-                  onChange={(e) => setUsdSales(parseFloat(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    setUsdSales(Number.isFinite(v) && v >= 0 ? v : 0);
+                  }}
                 />
                 <Field
                   label="ZiG sales (annualized)"
@@ -590,7 +693,10 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                   min={0}
                   emptyIfZero
                   value={zigSales}
-                  onChange={(e) => setZigSales(parseFloat(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    setZigSales(Number.isFinite(v) && v >= 0 ? v : 0);
+                  }}
                 />
               </div>
               <p className="text-xs text-ink-faint">
@@ -663,8 +769,17 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       step="0.01"
                       min="0.01"
                       hint="ZiG per USD"
-                      value={exchangeRate ?? ""}
-                      onChange={(e) => setExchangeRate(parseFloat(e.target.value) || 0)}
+                      value={exchangeRateInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setExchangeRateInput(raw);
+                        if (!raw.trim()) {
+                          setExchangeRate(null);
+                          return;
+                        }
+                        const n = parseFloat(raw);
+                        setExchangeRate(Number.isFinite(n) ? n : null);
+                      }}
                     />
                     <Field
                       label="Tax rate"
@@ -673,8 +788,17 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       min={0}
                       max={100}
                       hint="% of taxable profit"
-                      value={taxRatePct ?? ""}
-                      onChange={(e) => setTaxRatePct(parseFloat(e.target.value) || 0)}
+                      value={taxRateInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setTaxRateInput(raw);
+                        if (!raw.trim()) {
+                          setTaxRatePct(null);
+                          return;
+                        }
+                        const n = parseFloat(raw);
+                        setTaxRatePct(Number.isFinite(n) ? n : null);
+                      }}
                     />
                     <Field
                       label="AIDS levy"
@@ -683,10 +807,20 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       min={0}
                       max={100}
                       hint="% of tax payable"
-                      value={aidsLevyPct ?? ""}
-                      onChange={(e) => setAidsLevyPct(parseFloat(e.target.value) || 0)}
+                      value={aidsLevyInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setAidsLevyInput(raw);
+                        if (!raw.trim()) {
+                          setAidsLevyPct(null);
+                          return;
+                        }
+                        const n = parseFloat(raw);
+                        setAidsLevyPct(Number.isFinite(n) ? n : null);
+                      }}
                     />
                   </div>
+                  {rateError && <p className="text-xs text-danger">{rateError}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-faint">
                     <span>
                       {effectiveRatePct !== null
@@ -820,6 +954,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       </div>
                     )}
                   </div>
+                  {adjustmentError && <p className="text-xs text-danger">{adjustmentError}</p>}
                 </div>
               )}
             </SectionCard>
@@ -865,6 +1000,10 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
             )}
 
             <ErrorNote>{error}</ErrorNote>
+
+            {blockingReason && !error && (
+              <p className="text-right text-xs text-danger">{blockingReason}</p>
+            )}
 
             <div className="flex items-center justify-end gap-3 pt-1">
               <Button type="submit" variant="primary" disabled={calculating || !canSubmit}>

@@ -4,6 +4,7 @@ import {
   CurrencyExpensesIn,
   CurrencyTaxAdjustmentsIn,
   emptyAdjustments,
+  emptyExpenses,
   QpdCalculationOut,
   QpdResultJson,
   QpdRuleMode,
@@ -95,17 +96,20 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
   if (!Number.isInteger(input.taxYear) || input.taxYear < 2000 || input.taxYear > 2100) {
     return { ok: false, reason: "Enter a tax year between 2000 and 2100 to preview." };
   }
-  if (!(input.quarter >= 1 && input.quarter <= 4)) {
+  if (!Number.isInteger(input.quarter) || input.quarter < 1 || input.quarter > 4) {
     return { ok: false, reason: "Select a valid QPD quarter (1-4)." };
   }
-  if (input.exchangeRate === null || !(input.exchangeRate > 0)) {
+  if (input.exchangeRate === null || !Number.isFinite(input.exchangeRate) || !(input.exchangeRate > 0)) {
     return { ok: false, reason: "Exchange rate must be greater than zero to preview." };
   }
-  if (input.taxRatePct === null || input.taxRatePct < 0 || input.taxRatePct > 100) {
+  if (input.taxRatePct === null || !Number.isFinite(input.taxRatePct) || input.taxRatePct < 0 || input.taxRatePct > 100) {
     return { ok: false, reason: "Tax rate must be between 0% and 100%." };
   }
-  if (input.aidsLevyPct === null || input.aidsLevyPct < 0 || input.aidsLevyPct > 100) {
+  if (input.aidsLevyPct === null || !Number.isFinite(input.aidsLevyPct) || input.aidsLevyPct < 0 || input.aidsLevyPct > 100) {
     return { ok: false, reason: "AIDS levy must be between 0% and 100%." };
+  }
+  if (!Number.isFinite(input.usdSales) || !Number.isFinite(input.zigSales)) {
+    return { ok: false, reason: "Enter valid finite sales figures to preview." };
   }
   if (input.usdSales < 0 || input.zigSales < 0) {
     return { ok: false, reason: "Sales figures cannot be negative." };
@@ -118,8 +122,8 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
 
   try {
     const result = calculateQpd({
-      usd_sales: Math.max(0, input.usdSales || 0),
-      zig_sales: Math.max(0, input.zigSales || 0),
+      usd_sales: input.usdSales,
+      zig_sales: input.zigSales,
       tax_year: input.taxYear,
       usd_expenses: input.usdExpenses,
       zig_expenses: input.zigExpenses,
@@ -441,8 +445,8 @@ export function buildRevisePrefill(
     quarterLabel: calc.quarter_label,
     usdSales: inp.usd_sales,
     zigSales: inp.zig_sales,
-    usdExpenses: { ...inp.usd_expenses },
-    zigExpenses: { ...inp.zig_expenses },
+    usdExpenses: { ...emptyExpenses(), ...inp.usd_expenses },
+    zigExpenses: { ...emptyExpenses(), ...inp.zig_expenses },
     usdAdjustments: inp.usd_adjustments ? { ...inp.usd_adjustments } : emptyAdjustments(),
     zigAdjustments: inp.zig_adjustments ? { ...inp.zig_adjustments } : emptyAdjustments(),
     exchangeRate: inp.exchange_rate ?? business?.default_exchange_rate ?? 26.8,

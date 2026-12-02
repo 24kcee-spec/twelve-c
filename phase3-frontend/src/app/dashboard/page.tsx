@@ -16,7 +16,7 @@ import {
   PortfolioFilter,
 } from "@/lib/bankingWorkspace";
 import { getBusinessViewHref } from "@/lib/navigation";
-import { Business, QpdCalculationOut } from "@/lib/types";
+import { ApiError, Business, QpdCalculationOut } from "@/lib/types";
 import { money } from "@/lib/format";
 import { evaluatedQuarterObligations, splitObligations, startOfDay } from "@/lib/qpdStatus";
 
@@ -213,19 +213,43 @@ function DashboardContent() {
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    const trimmedName = name.trim();
+    const parsedRate = parseFloat(rate);
+    const parsedTax = parseFloat(taxRate);
+    const parsedLevy = parseFloat(aidsLevy);
+    if (!trimmedName) {
+      setError("Business name is required.");
+      return;
+    }
+    if (!Number.isFinite(parsedRate) || parsedRate <= 0) {
+      setError("Default exchange rate must be greater than zero.");
+      return;
+    }
+    if (!Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 1) {
+      setError("Corporate tax rate must be between 0 and 1 (e.g. 0.25 for 25%).");
+      return;
+    }
+    if (!Number.isFinite(parsedLevy) || parsedLevy < 0 || parsedLevy > 1) {
+      setError("AIDS levy rate must be between 0 and 1 (e.g. 0.03 for 3%).");
+      return;
+    }
     setSubmitting(true);
     try {
       await api.createBusiness({
-        name,
-        default_exchange_rate: parseFloat(rate),
-        default_tax_rate: parseFloat(taxRate),
-        default_aids_levy_rate: parseFloat(aidsLevy),
+        name: trimmedName,
+        default_exchange_rate: parsedRate,
+        default_tax_rate: parsedTax,
+        default_aids_levy_rate: parsedLevy,
       });
       setName("");
       setShowForm(false);
       await load(true);
-    } catch {
-      setError("Couldn't create that business. Check the values and try again.");
+    } catch (err) {
+      setError(
+        err instanceof ApiError && typeof err.detail === "string"
+          ? err.detail
+          : "Couldn't create that business. Check the values and try again."
+      );
     } finally {
       setSubmitting(false);
     }
