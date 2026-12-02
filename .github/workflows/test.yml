@@ -52,21 +52,20 @@ jobs:
   phase3-frontend:
     name: Phase 3 frontend logic and production build
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: phase3-frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: phase3-frontend/package-lock.json
       - name: Install dependencies
-        run: npm ci
+        working-directory: ./phase3-frontend
+        run: npm install --no-audit --no-fund
       - name: Run frontend unit tests
+        working-directory: ./phase3-frontend
         run: npx --yes tsx --test src/lib/*.test.ts src/lib/server/*.test.ts
       - name: Run ESLint
+        working-directory: ./phase3-frontend
         run: npm run lint
       - name: Run production build
+        working-directory: ./phase3-frontend
         run: npm run build
