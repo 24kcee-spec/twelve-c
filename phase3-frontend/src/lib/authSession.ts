@@ -58,12 +58,18 @@ export type SessionKindHint = "user" | "study" | "none" | null;
 export function resolveRefreshOrder(params: {
   hint: SessionKindHint;
   pathname: string | null | undefined;
+  hasPresenceCookie?: boolean;
 }): ("user" | "study")[] {
-  const { hint, pathname } = params;
+  const { hint, pathname, hasPresenceCookie } = params;
   const isProtected =
-    Boolean(pathname?.startsWith("/dashboard")) || Boolean(pathname?.startsWith("/account"));
+    Boolean(pathname?.startsWith("/dashboard")) ||
+    Boolean(pathname?.startsWith("/account")) ||
+    Boolean(pathname?.startsWith("/integrations"));
 
   if (hint === "none" && !isProtected) {
+    return [];
+  }
+  if (hint === null && !isProtected && hasPresenceCookie === false) {
     return [];
   }
   if (hint === "user") {

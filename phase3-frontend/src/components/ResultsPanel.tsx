@@ -9,6 +9,7 @@ import { useCountUp } from "@/lib/useCountUp";
 import { QpdResultJson } from "@/lib/types";
 import { getConfirmedPaidAmounts, QUARTER_DATES, startOfDay } from "@/lib/qpdStatus";
 
+const RETURN_DATES = ["20 Mar", "20 Jun", "20 Sep", "15 Dec"];
 const DATES = ["25 Mar", "25 Jun", "25 Sep", "20 Dec"];
 
 /** The schedule's other three rows are a flat-share, full-year PROJECTION,
@@ -132,17 +133,39 @@ export function ResultsPanel({
 
   const scheduleRows = result.schedule.map((inst, i) => {
     const isCurrentQuarter = i === currentQuarterIdx;
+    const taxRatio =
+      result.total_tax_usd > 0
+        ? result.tax_payable_usd / result.total_tax_usd
+        : result.total_tax_zig > 0
+          ? result.tax_payable_zig / result.total_tax_zig
+          : 1 / 1.03;
+    const incomeTaxUsd = inst.income_tax_usd ?? Math.round(inst.usd * taxRatio * 100) / 100;
+    const aidsLevyUsd = inst.aids_levy_usd ?? Math.max(0, Math.round((inst.usd - incomeTaxUsd) * 100) / 100);
+    const incomeTaxZig = inst.income_tax_zig ?? Math.round(inst.zig * taxRatio * 100) / 100;
+    const aidsLevyZig = inst.aids_levy_zig ?? Math.max(0, Math.round((inst.zig - incomeTaxZig) * 100) / 100);
     return {
       label: `Q${i + 1}`,
+      returnDate: inst.return_date ?? RETURN_DATES[i] ?? "",
       date: DATES[i] ?? inst.label,
       percentage: inst.percentage,
       amountUsd: inst.usd,
       amountZig: inst.zig,
+      incomeTaxUsd,
+      aidsLevyUsd,
+      incomeTaxZig,
+      aidsLevyZig,
       status: isCurrentQuarter ? currentStatus : ("projected" as ScheduleRowStatus),
     };
   });
 
   const isCapped = result.payment_ratio_usd === 0.5 && result.usd_ratio !== 0.5;
+  const ruleMode =
+    result.rule_mode ??
+    (result.usd_ratio === 0 && result.zig_ratio === 0
+      ? "zero_income"
+      : result.usd_ratio > 0.5
+        ? "50_50_basis"
+        : "currency_of_trade");
 
   // Effective rates, derived from the actual figures rather than
   // hardcoded - a business's tax_rate/aids_levy_rate are configurable, so
@@ -272,21 +295,24 @@ export function ResultsPanel({
                   <ol className="list-decimal space-y-2 pl-4 text-xs leading-relaxed text-ink-soft">
                     <li>
                       Sales split {percent(result.usd_ratio)} USD / {percent(result.zig_ratio)} ZiG.{" "}
-                      {isCapped
-                        ? "ZIMRA's 50% cap applied, so income and deductions were split evenly instead."
-                        : "That same ratio carries through to income and deductions."}
+                      {ruleMode === "50_50_basis"
+                        ? "Under ZIMRA Public Notices 17, 36 & 58 of 2026 (Par. 1A), because USD sales exceed 50%, pre-split taxable income (after any prior-year assessed losses b/f) is assessed on an even 50/50 USD and ZiG basis."
+                        : ruleMode === "currency_of_trade"
+                          ? "Under ZIMRA Public Notices 17, 36 & 58 of 2026 (Par. 1B), because USD sales are 50% or less, USD and ZiG revenues and allowable deductions stay in their independent Currency of Trade with no cross-currency expense pooling."
+                          : "No taxable sales were entered, so deductions remain in their original currencies without forced splitting."}
                     </li>
                     <li>
-                      Adjusted income = total income × applied ratio ={" "}
-                      {money(result.adjusted_income_usd, "USD")} / {money(result.adjusted_income_zig, "ZIG")}.
+                      Adjusted income = {money(result.adjusted_income_usd, "USD")} /{" "}
+                      {money(result.adjusted_income_zig, "ZIG")}.
                     </li>
                     <li>
-                      Adjusted deductions = allowable expenses (cost of sales, salaries, other expenses,
-                      capital allowances), converted to a common baseline and re-split the same way ={" "}
+                      Adjusted deductions (after TaRMS add-backs for non-deductible depreciation,
+                      entertainment, unapproved donations, and fines/penalties, plus allowable finance
+                      costs and scrapping allowances) ={" "}
                       {money(result.adjusted_deductions_usd, "USD")} / {money(result.adjusted_deductions_zig, "ZIG")}.
                     </li>
                     <li>
-                      Taxable profit = adjusted income − adjusted deductions (floored at zero) ={" "}
+                      Taxable profit (net of any assessed loss b/f) ={" "}
                       {money(result.taxable_profit_usd, "USD")} / {money(result.taxable_profit_zig, "ZIG")}.
                     </li>
                     <li>
@@ -304,7 +330,7 @@ export function ResultsPanel({
                       {money(result.total_tax_zig, "ZIG")}.
                     </li>
                     <li>
-                      By {result.quarter === 1 ? "Q1" : `Q${result.quarter}`}, ZIMRA's cumulative schedule
+                      By {result.quarter === 1 ? "Q1" : `Q${result.quarter}`}, ZIMRA&apos;s cumulative schedule
                       requires {percent(result.cumulative_percentage)} of that total to have been paid ={" "}
                       {money(result.cumulative_due_usd, "USD")} / {money(result.cumulative_due_zig, "ZIG")} due
                       cumulatively.
@@ -331,22 +357,25 @@ export function ResultsPanel({
                 paymentUsd={result.payment_ratio_usd}
                 paymentZig={result.payment_ratio_zig}
                 capped={isCapped}
+                ruleMode={ruleMode}
               />
             </div>
           )}
 
           {pane === "schedule" && (
             <div className="fade-in-up">
-              <div className="mb-2 text-xs text-ink-faint">Full-year projection, at today&apos;s estimate</div>
+              <div className="mb-2 text-xs text-ink-faint">
+                Full-year projection, showing TaRMS Return due date, Payment due date, and Income Tax (25%) + AIDS Levy (3%) split
+              </div>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[560px] border-collapse text-sm">
+                <table className="w-full min-w-[600px] border-collapse text-sm">
                   <thead>
                     <tr className="border-b border-ink/15 text-left text-xs text-ink-faint">
                       <th className="py-2 pr-3 font-medium">Qtr</th>
-                      <th className="py-2 pr-3 font-medium">Due</th>
+                      <th className="py-2 pr-3 font-medium">Return / Pay</th>
                       <th className="py-2 pr-3 font-medium">Cumulative</th>
-                      <th className="py-2 pr-3 text-right font-medium">USD</th>
-                      <th className="py-2 pr-3 text-right font-medium">ZiG</th>
+                      <th className="py-2 pr-3 text-right font-medium">USD (IT + AL)</th>
+                      <th className="py-2 pr-3 text-right font-medium">ZiG (IT + AL)</th>
                       <th className="py-2 pl-3 font-medium">Status</th>
                     </tr>
                   </thead>
@@ -355,9 +384,12 @@ export function ResultsPanel({
                       const meta = STATUS_META[row.status];
                       return (
                         <tr key={row.label} className="border-b border-line last:border-b-0">
-                          <td className="py-2.5 pr-3 text-ink">{row.label}</td>
-                          <td className="py-2.5 pr-3 text-ink-faint">{row.date}</td>
-                          <td className="py-2.5 pr-3">
+                          <td className="py-2.5 pr-3 align-top font-medium text-ink">{row.label}</td>
+                          <td className="py-2.5 pr-3 align-top text-xs text-ink-faint">
+                            <div className="text-ink-soft">Ret {row.returnDate}</div>
+                            <div>Pay {row.date}</div>
+                          </td>
+                          <td className="py-2.5 pr-3 align-top">
                             <span className="mr-2 inline-block h-[5px] w-12 overflow-hidden rounded-full bg-line align-middle">
                               <span
                                 className="block h-full bg-seal"
@@ -366,9 +398,19 @@ export function ResultsPanel({
                             </span>
                             <span className="tabular-nums text-ink-faint">{percent(row.percentage)}</span>
                           </td>
-                          <td className="py-2.5 pr-3 text-right tabular-nums text-brass">{money(row.amountUsd, "USD")}</td>
-                          <td className="py-2.5 pr-3 text-right tabular-nums text-zig">{money(row.amountZig, "ZIG")}</td>
-                          <td className={`py-2.5 pl-3 ${meta.className}`}>
+                          <td className="py-2.5 pr-3 text-right align-top tabular-nums">
+                            <div className="font-medium text-brass">{money(row.amountUsd, "USD")}</div>
+                            <div className="text-[11px] text-ink-faint">
+                              {money(row.incomeTaxUsd, "USD")} + {money(row.aidsLevyUsd, "USD")}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3 text-right align-top tabular-nums">
+                            <div className="font-medium text-zig">{money(row.amountZig, "ZIG")}</div>
+                            <div className="text-[11px] text-ink-faint">
+                              {money(row.incomeTaxZig, "ZIG")} + {money(row.aidsLevyZig, "ZIG")}
+                            </div>
+                          </td>
+                          <td className={`py-2.5 pl-3 align-top ${meta.className}`}>
                             <StatusIcon kind={meta.icon} /> <span className="align-middle">{meta.label}</span>
                           </td>
                         </tr>

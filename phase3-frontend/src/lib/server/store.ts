@@ -4,6 +4,9 @@ import {
   Business,
   CapitalAssetOut,
   MonthlyIncomeEntryOut,
+  PluginConfigFields,
+  PluginId,
+  PluginSyncSummary,
   QpdCalculationOut,
   QpdResultJson,
   QpdStoredInput,
@@ -52,6 +55,15 @@ export interface StoredAsset extends CapitalAssetOut {
 
 export interface StoredMonthlyEntry extends MonthlyIncomeEntryOut {}
 
+export interface StoredPluginLink {
+  userId: string;
+  pluginId: PluginId;
+  enabled: boolean;
+  config: PluginConfigFields;
+  lastSync: PluginSyncSummary | null;
+  updatedAt: string;
+}
+
 export interface TwelveCStore {
   users: Map<string, StoredUser>;
   refreshTokens: Map<string, StoredRefreshToken>;
@@ -59,6 +71,7 @@ export interface TwelveCStore {
   calculations: Map<string, StoredCalculation>;
   assets: Map<string, StoredAsset>;
   monthlyIncome: Map<string, StoredMonthlyEntry[]>; // key: `${businessId}:${taxYear}`
+  pluginLinks: Map<string, StoredPluginLink>; // key: `${userId}:${pluginId}`
 }
 
 const globalForStore = globalThis as unknown as { __twelveCStore?: TwelveCStore };
@@ -72,6 +85,7 @@ export function getStore(): TwelveCStore {
       calculations: new Map(),
       assets: new Map(),
       monthlyIncome: new Map(),
+      pluginLinks: new Map(),
     };
   }
   return globalForStore.__twelveCStore;

@@ -3,37 +3,43 @@ import {
   ComplianceCheck,
   ComplianceStatus,
   CurrencyExpensesIn,
+  CurrencyTaxAdjustmentsIn,
+  emptyAdjustments,
   QpdInstalmentOut,
   QpdResultJson,
-} from "@/lib/types";
+  QpdRuleMode,
+} from "./types";
 
 export interface QpdRule {
   quarter: number;
   installmentPercentage: number;
   paymentDate: string;
-  returnDate: string | null;
+  returnDate: string;
 }
 
 export interface TaxRuleSet {
   taxYear: number;
   corporateTaxRate: number;
   aidsLevyRate: number;
+  foreignCurrencyThreshold: number;
   qpdRules: Record<number, QpdRule>;
   qpdCumulativePercentages: Record<number, number>;
   qpdPaymentDates: Record<number, string>;
+  qpdReturnDates: Record<number, string>;
 }
 
-function makeRuleSet(taxYear: number, q2ReturnDate: string | null): TaxRuleSet {
+function makeRuleSet(taxYear: number): TaxRuleSet {
   const qpdRules: Record<number, QpdRule> = {
-    1: { quarter: 1, installmentPercentage: 0.1, paymentDate: "25 March", returnDate: null },
-    2: { quarter: 2, installmentPercentage: 0.25, paymentDate: "25 June", returnDate: q2ReturnDate },
-    3: { quarter: 3, installmentPercentage: 0.3, paymentDate: "25 September", returnDate: null },
-    4: { quarter: 4, installmentPercentage: 0.35, paymentDate: "20 December", returnDate: null },
+    1: { quarter: 1, installmentPercentage: 0.1, paymentDate: "25 March", returnDate: "20 March" },
+    2: { quarter: 2, installmentPercentage: 0.25, paymentDate: "25 June", returnDate: "20 June" },
+    3: { quarter: 3, installmentPercentage: 0.3, paymentDate: "25 September", returnDate: "20 September" },
+    4: { quarter: 4, installmentPercentage: 0.35, paymentDate: "20 December", returnDate: "15 December" },
   };
   return {
     taxYear,
     corporateTaxRate: 0.25,
     aidsLevyRate: 0.03,
+    foreignCurrencyThreshold: 0.5,
     qpdRules,
     qpdCumulativePercentages: { 1: 0.1, 2: 0.35, 3: 0.65, 4: 1.0 },
     qpdPaymentDates: {
@@ -42,18 +48,24 @@ function makeRuleSet(taxYear: number, q2ReturnDate: string | null): TaxRuleSet {
       3: "25 September",
       4: "20 December",
     },
+    qpdReturnDates: {
+      1: "20 March",
+      2: "20 June",
+      3: "20 September",
+      4: "15 December",
+    },
   };
 }
 
 const TAX_RULE_REGISTRY: Record<number, TaxRuleSet> = {
-  2025: makeRuleSet(2025, null),
-  2026: makeRuleSet(2026, "20 June"),
+  2025: makeRuleSet(2025),
+  2026: makeRuleSet(2026),
 };
 
 export function getTaxRules(taxYear: number): TaxRuleSet {
   if (TAX_RULE_REGISTRY[taxYear]) return TAX_RULE_REGISTRY[taxYear];
   if (Number.isInteger(taxYear) && taxYear >= 2000 && taxYear <= 2100) {
-    return makeRuleSet(taxYear, null);
+    return makeRuleSet(taxYear);
   }
   throw new Error(`No tax rule set is configured for tax year ${taxYear}.`);
 }
@@ -77,6 +89,8 @@ export interface EngineQpdInput {
   tax_year: number;
   usd_expenses: CurrencyExpensesIn;
   zig_expenses: CurrencyExpensesIn;
+  usd_adjustments?: CurrencyTaxAdjustmentsIn;
+  zig_adjustments?: CurrencyTaxAdjustmentsIn;
   exchange_rate: number;
   tax_rate: number;
   aids_levy_rate: number;
@@ -89,6 +103,51 @@ export interface EngineQpdInput {
   withholding_credits_zig: number;
 }
 
+function validateCurrencyAdjustments(
+  label: "USD" | "ZiG",
+  sales: number,
+  expenses: CurrencyExpensesIn,
+  adj: CurrencyTaxAdjustmentsIn
+): { rawIncome: number; rawDeductions: number } {
+  const fields = [
+    adj.depreciation,
+    adj.unapproved_donations,
+    adj.entertainment,
+    adj.fines_penalties,
+    adj.recoupments,
+    adj.exempt_income,
+    adj.finance_costs,
+    adj.scrapping_allowance,
+  ];
+  if (fields.some((v) => v < 0)) {
+    throw new Error(`${label} tax adjustment figures cannot be negative`);
+  }
+
+  const addbacks =
+    adj.depreciation + adj.unapproved_donations + adj.entertainment + adj.fines_penalties;
+  if (addbacks > expenses.other_expenses) {
+    throw new Error(
+      `${label} non-deductible add-backs (${addbacks.toFixed(2)}) cannot exceed other expenses entered (${expenses.other_expenses.toFixed(2)})`
+    );
+  }
+  if (adj.exempt_income > sales) {
+    throw new Error(
+      `${label} exempt income (${adj.exempt_income.toFixed(2)}) cannot exceed sales entered (${sales.toFixed(2)})`
+    );
+  }
+
+  const rawIncome = sales - adj.exempt_income + adj.recoupments;
+  const rawDeductions =
+    expenses.cost_of_sales +
+    expenses.salaries +
+    (expenses.other_expenses - addbacks) +
+    adj.finance_costs +
+    adj.scrapping_allowance +
+    expenses.capital_allowances;
+
+  return { rawIncome, rawDeductions };
+}
+
 export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   if (!(data.exchange_rate > 0)) {
     throw new Error("exchange_rate must be greater than zero");
@@ -96,6 +155,20 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   if (data.usd_sales < 0 || data.zig_sales < 0) {
     throw new Error("sales figures cannot be negative");
   }
+  const expValues = [
+    data.usd_expenses.cost_of_sales,
+    data.usd_expenses.salaries,
+    data.usd_expenses.other_expenses,
+    data.usd_expenses.capital_allowances,
+    data.zig_expenses.cost_of_sales,
+    data.zig_expenses.salaries,
+    data.zig_expenses.other_expenses,
+    data.zig_expenses.capital_allowances,
+  ];
+  if (expValues.some((v) => v < 0)) {
+    throw new Error("expense figures cannot be negative");
+  }
+
   const rules = getTaxRules(data.tax_year);
   if (!(data.quarter in rules.qpdCumulativePercentages)) {
     throw new Error("quarter must be 1, 2, 3, or 4");
@@ -111,46 +184,83 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     throw new Error("Deduction/credit/prior-paid inputs cannot be negative");
   }
 
+  const usdAdj = data.usd_adjustments ?? emptyAdjustments();
+  const zigAdj = data.zig_adjustments ?? emptyAdjustments();
+  const { rawIncome: rawIncomeUsd, rawDeductions: rawDedUsd } = validateCurrencyAdjustments(
+    "USD",
+    data.usd_sales,
+    data.usd_expenses,
+    usdAdj
+  );
+  const { rawIncome: rawIncomeZig, rawDeductions: rawDedZig } = validateCurrencyAdjustments(
+    "ZiG",
+    data.zig_sales,
+    data.zig_expenses,
+    zigAdj
+  );
+
   const exchangeRate = data.exchange_rate;
-  const zigSalesInUsd = data.zig_sales / exchangeRate;
-  const totalIncomeUsd = data.usd_sales + zigSalesInUsd;
+  const ownTaxableUsd = Math.max(0, rawIncomeUsd - rawDedUsd - data.assessed_loss_usd);
+  const ownTaxableZig = Math.max(0, rawIncomeZig - rawDedZig - data.assessed_loss_zig);
 
-  const usdRatio = totalIncomeUsd > 0 ? data.usd_sales / totalIncomeUsd : 0;
-  const zigRatio = totalIncomeUsd > 0 ? zigSalesInUsd / totalIncomeUsd : 0;
+  const zigIncomeInUsd = rawIncomeZig / exchangeRate;
+  const totalIncomeUsd = rawIncomeUsd + zigIncomeInUsd;
 
+  const usdRatio = totalIncomeUsd > 0 ? rawIncomeUsd / totalIncomeUsd : 0;
+  const zigRatio = totalIncomeUsd > 0 ? zigIncomeInUsd / totalIncomeUsd : 0;
+
+  let ruleMode: QpdRuleMode;
   let paymentRatioUsd: number;
   let paymentRatioZig: number;
+  let adjustedIncomeUsd: number;
+  let adjustedIncomeZig: number;
+  let adjustedDeductionsUsd: number;
+  let adjustedDeductionsZig: number;
+  let taxableProfitUsd: number;
+  let taxableProfitZig: number;
+
   if (totalIncomeUsd === 0) {
+    ruleMode = "zero_income";
+    paymentRatioUsd = 0;
+    paymentRatioZig = 0;
+    adjustedIncomeUsd = 0;
+    adjustedIncomeZig = 0;
+    adjustedDeductionsUsd = rawDedUsd;
+    adjustedDeductionsZig = rawDedZig;
+    taxableProfitUsd = 0;
+    taxableProfitZig = 0;
+  } else if (usdRatio > rules.foreignCurrencyThreshold) {
+    // Paragraph 1A (> 50% USD): apply 50:50 basis AFTER applying assessed losses
+    // to the pre-split taxable base.
+    ruleMode = "50_50_basis";
     paymentRatioUsd = 0.5;
     paymentRatioZig = 0.5;
-  } else if (usdRatio > zigRatio) {
-    paymentRatioUsd = 0.5;
-    paymentRatioZig = 0.5;
+
+    const totalDedEq = rawDedUsd + rawDedZig / exchangeRate;
+    const totalLossEq = data.assessed_loss_usd + data.assessed_loss_zig / exchangeRate;
+
+    adjustedIncomeUsd = 0.5 * totalIncomeUsd;
+    adjustedIncomeZig = 0.5 * totalIncomeUsd * exchangeRate;
+    adjustedDeductionsUsd = 0.5 * totalDedEq;
+    adjustedDeductionsZig = 0.5 * totalDedEq * exchangeRate;
+
+    const preLossProfitEq = Math.max(0, totalIncomeUsd - totalDedEq);
+    const netTaxableEq = Math.max(0, preLossProfitEq - totalLossEq);
+
+    taxableProfitUsd = 0.5 * netTaxableEq;
+    taxableProfitZig = 0.5 * netTaxableEq * exchangeRate;
   } else {
+    // Paragraph 1B (<= 50% USD): account independently in the currency of trade.
+    ruleMode = "currency_of_trade";
     paymentRatioUsd = usdRatio;
     paymentRatioZig = zigRatio;
+    adjustedIncomeUsd = rawIncomeUsd;
+    adjustedIncomeZig = rawIncomeZig;
+    adjustedDeductionsUsd = rawDedUsd;
+    adjustedDeductionsZig = rawDedZig;
+    taxableProfitUsd = ownTaxableUsd;
+    taxableProfitZig = ownTaxableZig;
   }
-
-  const usdEquiv = (u: number, z: number) => u + z / exchangeRate;
-  const cosEq = usdEquiv(data.usd_expenses.cost_of_sales, data.zig_expenses.cost_of_sales);
-  const salEq = usdEquiv(data.usd_expenses.salaries, data.zig_expenses.salaries);
-  const othEq = usdEquiv(data.usd_expenses.other_expenses, data.zig_expenses.other_expenses);
-  const capEq = usdEquiv(data.usd_expenses.capital_allowances, data.zig_expenses.capital_allowances);
-
-  const adjustedIncomeUsd = paymentRatioUsd * totalIncomeUsd;
-  const adjustedIncomeZig = paymentRatioZig * totalIncomeUsd * exchangeRate;
-
-  const splitUsd = (line: number) => paymentRatioUsd * line;
-  const splitZig = (line: number) => paymentRatioZig * line * exchangeRate;
-
-  const adjustedDeductionsUsd = splitUsd(cosEq) + splitUsd(salEq) + splitUsd(othEq) + splitUsd(capEq);
-  const adjustedDeductionsZig = splitZig(cosEq) + splitZig(salEq) + splitZig(othEq) + splitZig(capEq);
-
-  let taxableProfitUsd = Math.max(0, adjustedIncomeUsd - adjustedDeductionsUsd);
-  let taxableProfitZig = Math.max(0, adjustedIncomeZig - adjustedDeductionsZig);
-
-  taxableProfitUsd = Math.max(0, taxableProfitUsd - data.assessed_loss_usd);
-  taxableProfitZig = Math.max(0, taxableProfitZig - data.assessed_loss_zig);
 
   const taxPayableUsd = taxableProfitUsd * data.tax_rate;
   const taxPayableZig = taxableProfitZig * data.tax_rate;
@@ -172,6 +282,11 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
       zig_paid: 0,
       usd_balance: usd,
       zig_balance: zig,
+      income_tax_usd: roundHalfUpCents(taxPayableUsd * rule.installmentPercentage),
+      income_tax_zig: roundHalfUpCents(taxPayableZig * rule.installmentPercentage),
+      aids_levy_usd: roundHalfUpCents(aidsLevyUsd * rule.installmentPercentage),
+      aids_levy_zig: roundHalfUpCents(aidsLevyZig * rule.installmentPercentage),
+      return_date: rule.returnDate,
     };
   });
 
@@ -208,6 +323,10 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     previous_paid_zig: roundHalfUpCents(data.previous_qpds_paid_zig),
     net_payable_usd: roundHalfUpCents(netPayableUsd),
     net_payable_zig: roundHalfUpCents(netPayableZig),
+    rule_mode: ruleMode,
+    return_due_date: rules.qpdReturnDates[data.quarter],
+    own_taxable_profit_usd: ownTaxableUsd,
+    own_taxable_profit_zig: ownTaxableZig,
   };
 }
 

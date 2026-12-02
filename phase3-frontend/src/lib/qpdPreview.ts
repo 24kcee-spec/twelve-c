@@ -2,8 +2,11 @@ import { calculateQpd, roundHalfUpCents } from "./zimraMath";
 import {
   Business,
   CurrencyExpensesIn,
+  CurrencyTaxAdjustmentsIn,
+  emptyAdjustments,
   QpdCalculationOut,
   QpdResultJson,
+  QpdRuleMode,
 } from "./types";
 
 export interface PriorConfirmedSummary {
@@ -54,6 +57,8 @@ export interface LivePreviewInput {
   zigSales: number;
   usdExpenses: CurrencyExpensesIn;
   zigExpenses: CurrencyExpensesIn;
+  usdAdjustments?: CurrencyTaxAdjustmentsIn;
+  zigAdjustments?: CurrencyTaxAdjustmentsIn;
   exchangeRate: number | null;
   taxRatePct: number | null;
   aidsLevyPct: number | null;
@@ -69,6 +74,7 @@ export type LiveQpdPreviewResult =
       ok: true;
       result: QpdResultJson;
       capApplied: boolean;
+      ruleMode: QpdRuleMode;
       effectiveTaxRatePct: number;
       previousPaidUsd: number;
       previousPaidZig: number;
@@ -107,6 +113,9 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
 
   const prior = computePriorConfirmedPaid(input.calculations, input.taxYear, input.quarter);
 
+  const usdAdjustments = input.usdAdjustments ?? emptyAdjustments();
+  const zigAdjustments = input.zigAdjustments ?? emptyAdjustments();
+
   try {
     const result = calculateQpd({
       usd_sales: Math.max(0, input.usdSales || 0),
@@ -114,6 +123,8 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
       tax_year: input.taxYear,
       usd_expenses: input.usdExpenses,
       zig_expenses: input.zigExpenses,
+      usd_adjustments: usdAdjustments,
+      zig_adjustments: zigAdjustments,
       exchange_rate: input.exchangeRate,
       tax_rate: input.taxRatePct / 100,
       aids_levy_rate: input.aidsLevyPct / 100,
@@ -126,20 +137,32 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
       withholding_credits_zig: Math.max(0, input.withholdingCreditsZig || 0),
     });
 
-    const totalSalesUsdEq = Math.max(0, input.usdSales) + Math.max(0, input.zigSales) / input.exchangeRate;
-    const sumExp = (e: CurrencyExpensesIn) =>
-      Math.max(0, e.cost_of_sales) +
-      Math.max(0, e.salaries) +
-      Math.max(0, e.other_expenses) +
-      Math.max(0, e.capital_allowances);
-    const totalDeductionsUsdEq = sumExp(input.usdExpenses) + sumExp(input.zigExpenses) / input.exchangeRate;
+    const totalSalesUsdEq =
+      Math.max(0, input.usdSales - usdAdjustments.exempt_income + usdAdjustments.recoupments) +
+      Math.max(0, input.zigSales - zigAdjustments.exempt_income + zigAdjustments.recoupments) / input.exchangeRate;
+    const sumNetDed = (e: CurrencyExpensesIn, a: CurrencyTaxAdjustmentsIn) => {
+      const addbacks = a.depreciation + a.unapproved_donations + a.entertainment + a.fines_penalties;
+      return (
+        Math.max(0, e.cost_of_sales) +
+        Math.max(0, e.salaries) +
+        Math.max(0, e.other_expenses - addbacks) +
+        Math.max(0, a.finance_costs) +
+        Math.max(0, a.scrapping_allowance) +
+        Math.max(0, e.capital_allowances)
+      );
+    };
+    const totalDeductionsUsdEq =
+      sumNetDed(input.usdExpenses, usdAdjustments) +
+      sumNetDed(input.zigExpenses, zigAdjustments) / input.exchangeRate;
 
-    const capApplied = totalSalesUsdEq > 0 && result.usd_ratio > result.zig_ratio;
+    const ruleMode = result.rule_mode ?? (totalSalesUsdEq > 0 && result.usd_ratio > 0.5 ? "50_50_basis" : totalSalesUsdEq > 0 ? "currency_of_trade" : "zero_income");
+    const capApplied = ruleMode === "50_50_basis";
 
     return {
       ok: true,
       result,
       capApplied,
+      ruleMode,
       effectiveTaxRatePct: computeEffectiveTaxRatePct(input.taxRatePct, input.aidsLevyPct),
       previousPaidUsd: prior.previousPaidUsd,
       previousPaidZig: prior.previousPaidZig,
@@ -395,6 +418,8 @@ export interface RevisePrefill {
   zigSales: number;
   usdExpenses: CurrencyExpensesIn;
   zigExpenses: CurrencyExpensesIn;
+  usdAdjustments: CurrencyTaxAdjustmentsIn;
+  zigAdjustments: CurrencyTaxAdjustmentsIn;
   exchangeRate: number;
   taxRatePct: number;
   aidsLevyPct: number;
@@ -418,6 +443,8 @@ export function buildRevisePrefill(
     zigSales: inp.zig_sales,
     usdExpenses: { ...inp.usd_expenses },
     zigExpenses: { ...inp.zig_expenses },
+    usdAdjustments: inp.usd_adjustments ? { ...inp.usd_adjustments } : emptyAdjustments(),
+    zigAdjustments: inp.zig_adjustments ? { ...inp.zig_adjustments } : emptyAdjustments(),
     exchangeRate: inp.exchange_rate ?? business?.default_exchange_rate ?? 26.8,
     taxRatePct: (inp.tax_rate ?? business?.default_tax_rate ?? 0.25) * 100,
     aidsLevyPct: (inp.aids_levy_rate ?? business?.default_aids_levy_rate ?? 0.03) * 100,

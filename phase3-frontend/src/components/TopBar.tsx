@@ -58,6 +58,14 @@ function BookIcon() {
   );
 }
 
+function PlugIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+    </svg>
+  );
+}
+
 function SunIcon() {
   return (
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -321,6 +329,13 @@ function TopBarInner() {
               >
                 Tax guide
               </Link>
+              <Link
+                href="/integrations"
+                aria-current={isRouteActive(pathname, "/integrations") ? "page" : undefined}
+                className={desktopTopNavClass(isRouteActive(pathname, "/integrations"))}
+              >
+                Integrations
+              </Link>
               {!isStudyGuest && (
                 <Link
                   href="/account"
@@ -385,6 +400,12 @@ function TopBarInner() {
                     </span>
                   </DropdownItem>
                 )}
+                <DropdownItem href="/integrations">
+                  <span className="flex items-center gap-2.5">
+                    <PlugIcon />
+                    Plugins &amp; Integrations
+                  </span>
+                </DropdownItem>
                 <DropdownItem href="/tutorial">
                   <span className="flex items-center gap-2.5">
                     <HelpIcon />

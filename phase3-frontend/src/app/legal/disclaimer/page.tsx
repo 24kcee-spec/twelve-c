@@ -25,10 +25,10 @@ export default function DisclaimerPage() {
         />
         <p>
           The calculations produced by Twelve C are estimates based on our
-          understanding of the ZIMRA QPD rules, Public Notice 71 of 2024, and
-          the currently configured tax and AIDS levy rates at the time of
-          calculation. Tax law, rates, and ZIMRA's own interpretation of
-          the rules can change without notice.
+          understanding of the ZIMRA QPD rules, Public Notices 17, 36 &amp; 58
+          of 2026, Section 37AA of the Finance Act, and the currently configured
+          tax and AIDS levy rates at the time of calculation. Tax law, rates,
+          and ZIMRA's own interpretation of the rules can change without notice.
         </p>
       </LSection>
 
@@ -61,9 +61,9 @@ export default function DisclaimerPage() {
 
       <LSection title="4. Rate accuracy">
         <p>
-          Tax rate, AIDS levy rate, and the multi-currency 50/50 capping rule
-          applied by Twelve C are configured based on our best understanding
-          of current ZIMRA rules at the time shown in the App. We make
+          Tax rate, AIDS levy rate, and the multi-currency 50/50 / Currency-of-Trade
+          assessment rules applied by Twelve C are configured based on our best
+          understanding of current ZIMRA rules at the time shown in the App. We make
           reasonable efforts to keep these current but do not guarantee they
           reflect the most recent ZIMRA rate changes, budget announcements,
           or public notices at every moment.

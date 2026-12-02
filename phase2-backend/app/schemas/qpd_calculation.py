@@ -13,6 +13,17 @@ class CurrencyExpensesIn(BaseModel):
     capital_allowances: float = Field(default=0.0, ge=0)
 
 
+class CurrencyTaxAdjustmentsIn(BaseModel):
+    depreciation: float = Field(default=0.0, ge=0)
+    unapproved_donations: float = Field(default=0.0, ge=0)
+    entertainment: float = Field(default=0.0, ge=0)
+    fines_penalties: float = Field(default=0.0, ge=0)
+    recoupments: float = Field(default=0.0, ge=0)
+    exempt_income: float = Field(default=0.0, ge=0)
+    finance_costs: float = Field(default=0.0, ge=0)
+    scrapping_allowance: float = Field(default=0.0, ge=0)
+
+
 class QpdCalculationCreate(BaseModel):
     tax_year: int
     quarter_label: str = Field(min_length=1, max_length=64)
@@ -26,6 +37,8 @@ class QpdCalculationCreate(BaseModel):
     zig_sales: float = Field(ge=0)
     usd_expenses: CurrencyExpensesIn = Field(default_factory=CurrencyExpensesIn)
     zig_expenses: CurrencyExpensesIn = Field(default_factory=CurrencyExpensesIn)
+    usd_adjustments: CurrencyTaxAdjustmentsIn = Field(default_factory=CurrencyTaxAdjustmentsIn)
+    zig_adjustments: CurrencyTaxAdjustmentsIn = Field(default_factory=CurrencyTaxAdjustmentsIn)
 
     # None -> fall back to the business's saved defaults (see crud._build_engine_input).
     exchange_rate: float | None = Field(default=None, gt=0)
@@ -59,6 +72,11 @@ class QpdInstalmentOut(BaseModel):
     zig_paid: float
     usd_balance: float
     zig_balance: float
+    income_tax_usd: float = 0.0
+    income_tax_zig: float = 0.0
+    aids_levy_usd: float = 0.0
+    aids_levy_zig: float = 0.0
+    return_date: str | None = None
 
 
 class QpdResultJson(BaseModel):

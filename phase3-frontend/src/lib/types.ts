@@ -59,6 +59,28 @@ export const emptyExpenses = (): CurrencyExpensesIn => ({
   capital_allowances: 0,
 });
 
+export interface CurrencyTaxAdjustmentsIn {
+  depreciation: number;
+  unapproved_donations: number;
+  entertainment: number;
+  fines_penalties: number;
+  recoupments: number;
+  exempt_income: number;
+  finance_costs: number;
+  scrapping_allowance: number;
+}
+
+export const emptyAdjustments = (): CurrencyTaxAdjustmentsIn => ({
+  depreciation: 0,
+  unapproved_donations: 0,
+  entertainment: 0,
+  fines_penalties: 0,
+  recoupments: 0,
+  exempt_income: 0,
+  finance_costs: 0,
+  scrapping_allowance: 0,
+});
+
 export interface QpdCalculationCreate {
   tax_year: number;
   quarter_label: string;
@@ -67,6 +89,8 @@ export interface QpdCalculationCreate {
   zig_sales: number;
   usd_expenses: CurrencyExpensesIn;
   zig_expenses: CurrencyExpensesIn;
+  usd_adjustments?: CurrencyTaxAdjustmentsIn;
+  zig_adjustments?: CurrencyTaxAdjustmentsIn;
   exchange_rate?: number | null;
   tax_rate?: number | null;
   aids_levy_rate?: number | null;
@@ -96,7 +120,14 @@ export interface QpdInstalmentOut {
   zig_paid: number;
   usd_balance: number;
   zig_balance: number;
+  income_tax_usd?: number;
+  income_tax_zig?: number;
+  aids_levy_usd?: number;
+  aids_levy_zig?: number;
+  return_date?: string | null;
 }
+
+export type QpdRuleMode = "50_50_basis" | "currency_of_trade" | "zero_income";
 
 export interface QpdResultJson {
   usd_ratio: number;
@@ -116,9 +147,6 @@ export interface QpdResultJson {
   total_tax_usd: number;
   total_tax_zig: number;
   schedule: QpdInstalmentOut[];
-  // The actual amount owed THIS quarter - this is the headline figure,
-  // not `schedule`, which is a full-year projection at the current
-  // estimate and isn't netted against what's already been paid.
   quarter: number;
   due_date: string;
   cumulative_percentage: number;
@@ -128,20 +156,19 @@ export interface QpdResultJson {
   previous_paid_zig: number;
   net_payable_usd: number;
   net_payable_zig: number;
+  rule_mode?: QpdRuleMode;
+  return_due_date?: string | null;
+  own_taxable_profit_usd?: number;
+  own_taxable_profit_zig?: number;
 }
 
-// What the backend actually persists in QpdCalculationOut.input_json: the
-// resolved *engine* input (zimra_qpd.calculator.QpdInput), not the request
-// payload (QpdCalculationCreate) - tax_year/quarter_label aren't part of
-// it (they're already top-level fields on QpdCalculationOut), and
-// exchange_rate/tax_rate/aids_levy_rate are always concrete numbers here
-// (already resolved against the business's defaults server-side), not the
-// optional/nullable overrides QpdCalculationCreate accepts.
 export interface QpdStoredInput {
   usd_sales: number;
   zig_sales: number;
   usd_expenses: CurrencyExpensesIn;
   zig_expenses: CurrencyExpensesIn;
+  usd_adjustments?: CurrencyTaxAdjustmentsIn;
+  zig_adjustments?: CurrencyTaxAdjustmentsIn;
   exchange_rate: number;
   tax_rate: number;
   aids_levy_rate: number;
@@ -284,4 +311,59 @@ export class ApiError extends Error {
     this.status = status;
     this.detail = detail;
   }
+}
+
+// --- Platform connector plugins (Vercel, Render, Neon, TinyFish) ---
+
+export type PluginId = "vercel" | "render" | "neon" | "tinyfish";
+
+export interface PluginConfigFields {
+  project_id?: string;
+  team_id?: string;
+  service_id?: string;
+  branch_id?: string;
+  target_url?: string;
+  goal?: string;
+}
+
+export interface PluginSyncItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  state: string;
+  url?: string;
+  timestamp?: string;
+}
+
+export interface PluginSyncSummary {
+  synced_at: string;
+  ok: boolean;
+  headline: string;
+  details: { label: string; value: string }[];
+  items: PluginSyncItem[];
+  error?: string;
+}
+
+export interface PluginOut {
+  id: PluginId;
+  name: string;
+  category: string;
+  description: string;
+  docs_url: string;
+  env_configured: boolean;
+  required_env_vars: string[];
+  enabled: boolean;
+  config: PluginConfigFields;
+  last_sync: PluginSyncSummary | null;
+  updated_at: string | null;
+}
+
+export interface PluginLinkUpdate {
+  enabled?: boolean;
+  config?: PluginConfigFields;
+}
+
+export interface TinyFishRunRequest {
+  url: string;
+  goal: string;
 }

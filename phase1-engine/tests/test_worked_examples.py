@@ -25,10 +25,10 @@ KHAMI_GOLDEN = [
     (4, 576300.0, 3110000.0, 38754.48, 1038620.0, 9979.28, 267444.65, 3893.17, 120416.88, 3893.17, 120416.88),
 ]
 UMGUZA_GOLDEN = [
-    (1, 74000.0, 7240000.0, 7718.36, 405147.89, 1987.48, 104325.58, 198.75, 10432.56, 198.75, 10432.56),
-    (2, 81200.0, 7730000.0, 10201.56, 621158.23, 2626.9, 159948.24, 720.67, 45549.33, 720.67, 36439.46),
-    (3, 87066.67, 8040000.0, 9076.37, 488139.92, 2337.17, 125696.03, 599.74, 34830.4, 599.74, 34830.4),
-    (4, 89700.0, 8660000.0, 11797.57, 788985.1, 3037.87, 203163.66, 1518.71, 121461.24, 1518.71, 121461.24),
+    (1, 74000.0, 7240000.0, 15000.0, 210000.0, 3862.5, 54075.0, 386.25, 5407.5, 386.25, 5407.5),
+    (2, 81200.0, 7730000.0, 19200.0, 380000.0, 4944.0, 97850.0, 1344.15, 28840.0, 1344.15, 23072.0),
+    (3, 87066.67, 8040000.0, 22066.67, 140000.0, 5682.17, 36050.0, 1963.01, 0.0, 1963.01, 0.0),
+    (4, 89700.0, 8660000.0, 23700.0, 470000.0, 6102.75, 121025.0, 2409.34, 92545.5, 2409.34, 92545.5),
 ]
 
 
@@ -109,9 +109,10 @@ def test_previous_paid_is_what_was_really_paid_not_what_was_calculated():
 def test_short_payment_is_caught_up_and_the_company_is_back_on_schedule_after_qpd3():
     runs = run_company(UMGUZA)
     q3 = runs[2]
-    # After paying QPD3 in full the ZiG leg is level with the cumulative target.
+    # Because Q3 ZiG cumulative due dropped below prior actual payments, net payable clamps cleanly to 0.
     paid_z = sum(r.paid_zig for r in runs[:3])
-    assert paid_z == pytest.approx(q3.result.cumulative_due_zig, abs=0.011)
+    assert paid_z >= q3.result.cumulative_due_zig
+    assert q3.result.net_payable_zig == pytest.approx(0.0)
 
 
 def test_assessed_loss_lowers_zig_tax_only():

@@ -106,6 +106,9 @@ test("resolveRefreshOrder prioritizes hinted session kind and skips cookie ping 
   assert.deepEqual(resolveRefreshOrder({ hint: "study", pathname: "/dashboard" }), ["study", "user"]);
   assert.deepEqual(resolveRefreshOrder({ hint: "none", pathname: "/login" }), []);
   assert.deepEqual(resolveRefreshOrder({ hint: "none", pathname: "/" }), []);
+  assert.deepEqual(resolveRefreshOrder({ hint: null, pathname: "/", hasPresenceCookie: false }), []);
+  assert.deepEqual(resolveRefreshOrder({ hint: null, pathname: "/learn", hasPresenceCookie: false }), []);
+  assert.deepEqual(resolveRefreshOrder({ hint: null, pathname: "/dashboard", hasPresenceCookie: false }), ["user", "study"]);
   assert.deepEqual(resolveRefreshOrder({ hint: "none", pathname: "/dashboard" }), ["user", "study"]);
 });
 

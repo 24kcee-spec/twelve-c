@@ -37,7 +37,7 @@ export function LiveQpdPreview({
     );
   }
 
-  const { result, capApplied, effectiveTaxRatePct, previousPaidUsd, previousPaidZig, unconfirmedPriorQuarters } =
+  const { result, ruleMode, effectiveTaxRatePct, previousPaidUsd, previousPaidZig, unconfirmedPriorQuarters } =
     preview;
 
   if (compact) {
@@ -47,7 +47,8 @@ export function LiveQpdPreview({
           <div>
             <Eyebrow>Estimated QPD{result.quarter} due</Eyebrow>
             <p className="mt-0.5 text-xs text-ink-faint">
-              Due {result.due_date} &middot; {percent(result.cumulative_percentage)} cumulative
+              {result.return_due_date ? `Return ${result.return_due_date} · ` : ""}
+              Pay {result.due_date} &middot; {percent(result.cumulative_percentage)} cumulative
             </p>
           </div>
           <div className="text-right font-mono tabular-nums">
@@ -67,10 +68,12 @@ export function LiveQpdPreview({
 
   return (
     <Card letterhead className="space-y-4">
-      <div className="flex items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
         <Eyebrow>Live estimate</Eyebrow>
-        <span className="font-mono text-xs text-ink-faint tabular-nums">
-          QPD{result.quarter} &middot; Due {result.due_date}
+        <span className="whitespace-nowrap font-mono text-[11px] text-ink-faint tabular-nums">
+          QPD{result.quarter} &middot;{" "}
+          {result.return_due_date ? `Ret ${result.return_due_date.slice(0, 6)} / ` : ""}
+          Pay {result.due_date.slice(0, 6)}
         </span>
       </div>
 
@@ -144,9 +147,11 @@ export function LiveQpdPreview({
       </div>
 
       <p className="text-xs leading-relaxed text-ink-faint">
-        {capApplied
-          ? "Public Notice 71 cap active: USD share capped at 50% because USD sales exceed 50% of turnover."
-          : "Using actual currency trade split (ZiG share is 50% or higher)."}
+        {ruleMode === "50_50_basis"
+          ? "Public Notices 17, 36 & 58 of 2026 (Par. 1A): USD sales exceed 50%, so taxable base (after pre-split assessed losses b/f) is assessed 50% USD / 50% ZiG."
+          : ruleMode === "currency_of_trade"
+            ? "Public Notices 17, 36 & 58 of 2026 (Par. 1B): USD sales are 50% or less, so USD and ZiG are assessed independently in their Currency of Trade."
+            : "Zero income entered: deductions remain separated in their original currency without forced splitting."}
       </p>
 
       {unconfirmedPriorQuarters.length > 0 && (

@@ -11,8 +11,12 @@ import {
   MfaSetupResponse,
   MonthlyIncomeEntry,
   MonthlyIncomeEntryOut,
+  PluginId,
+  PluginLinkUpdate,
+  PluginOut,
   QpdCalculationCreate,
   QpdCalculationOut,
+  TinyFishRunRequest,
   TokenPair,
   UserOut,
   ApiError,
@@ -505,5 +509,66 @@ export const api = {
   downloadWorkingPapersPdf: async (businessId: string, taxYear: number) => {
     const { blob, filename } = await downloadFile(`/businesses/${businessId}/export/pdf?tax_year=${taxYear}`);
     triggerBrowserDownload(blob, filename);
+  },
+
+  // --- Platform Connector Plugins ---
+  peekPlugins: () => readCache<PluginOut[]>(cacheKeys.plugins()),
+  listPlugins: (opts?: { force?: boolean }) =>
+    cachedFetch(cacheKeys.plugins(), () => request<PluginOut[]>("/plugins"), {
+      force: opts?.force,
+    }),
+  updatePlugin: async (provider: PluginId, payload: PluginLinkUpdate) => {
+    const updated = await request<PluginOut>(`/plugins/${provider}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    const prev = readCache<PluginOut[]>(cacheKeys.plugins());
+    if (prev) {
+      writeCache(
+        cacheKeys.plugins(),
+        prev.map((p) => (p.id === updated.id ? updated : p))
+      );
+    }
+    return updated;
+  },
+  syncPlugin: async (provider: PluginId) => {
+    const updated = await request<PluginOut>(`/plugins/${provider}/sync`, {
+      method: "POST",
+    });
+    const prev = readCache<PluginOut[]>(cacheKeys.plugins());
+    if (prev) {
+      writeCache(
+        cacheKeys.plugins(),
+        prev.map((p) => (p.id === updated.id ? updated : p))
+      );
+    }
+    return updated;
+  },
+  triggerRenderDeploy: async () => {
+    const updated = await request<PluginOut>("/plugins/render/deploy", {
+      method: "POST",
+    });
+    const prev = readCache<PluginOut[]>(cacheKeys.plugins());
+    if (prev) {
+      writeCache(
+        cacheKeys.plugins(),
+        prev.map((p) => (p.id === updated.id ? updated : p))
+      );
+    }
+    return updated;
+  },
+  runTinyFishAgent: async (payload: TinyFishRunRequest) => {
+    const updated = await request<PluginOut>("/plugins/tinyfish/run", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    const prev = readCache<PluginOut[]>(cacheKeys.plugins());
+    if (prev) {
+      writeCache(
+        cacheKeys.plugins(),
+        prev.map((p) => (p.id === updated.id ? updated : p))
+      );
+    }
+    return updated;
   },
 };

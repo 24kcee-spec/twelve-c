@@ -61,7 +61,7 @@ export function Button({
   const variants: Record<string, string> = {
     // Warms to seal gold on hover instead of glowing - a stamp being
     // pressed, not a light turning on.
-    primary: "bg-ink text-paper hover:bg-seal hover:text-ink",
+    primary: "bg-ink text-paper hover:bg-seal hover:text-paper",
     secondary: "border border-ink text-ink hover:bg-ink hover:text-paper",
     ghost: "text-ink-soft hover:text-ink",
   };
@@ -147,7 +147,7 @@ export function TabBar<T extends string>({
           onClick={() => onChange(tab.id)}
           className={`shrink-0 whitespace-nowrap rounded px-3 py-1.5 text-sm font-medium transition duration-150 ease-snap ${
             active === tab.id
-              ? "bg-seal text-ink"
+              ? "bg-seal text-paper"
               : "text-ink-faint hover:bg-surface hover:text-ink-soft"
           }`}
         >
@@ -194,7 +194,7 @@ export function Stepper({
                   active
                     ? "bg-ink text-paper"
                     : done
-                    ? "bg-seal text-ink"
+                    ? "bg-seal text-paper"
                     : reachable
                     ? "border border-line text-ink-soft"
                     : "border border-line text-ink-faint/50"
@@ -480,7 +480,7 @@ export function Badge({
 }) {
   const className =
     variant === "solid"
-      ? "rounded-full bg-seal px-2.5 py-0.5 text-xs font-medium text-ink"
+      ? "rounded-full bg-seal px-2.5 py-0.5 text-xs font-medium text-paper"
       : "rounded-full border border-usd/60 px-2.5 py-0.5 text-xs font-medium text-usd";
   return <span className={className}>{children}</span>;
 }

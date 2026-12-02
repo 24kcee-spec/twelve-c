@@ -239,7 +239,7 @@ export function AnimatedScheduleReveal() {
             className="font-mono text-[9px] uppercase tracking-[0.12em] text-ink-faint"
             style={{ opacity: 0 }}
           >
-            50 / 50 cap · Public Notice 71
+            50 / 50 basis · PN 17/36/58 of 2026
           </span>
           <div className="relative mt-1.5 h-2 w-20">
             <div className="absolute inset-x-1 top-1/2 h-px -translate-y-1/2 bg-line" />

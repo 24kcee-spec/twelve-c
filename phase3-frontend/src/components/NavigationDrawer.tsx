@@ -148,7 +148,7 @@ function DrawerThemeSelector() {
             onClick={() => setTheme(opt.value)}
             className={`rounded px-2 py-1.5 text-xs font-medium transition duration-150 ${
               theme === opt.value
-                ? "bg-seal text-ink"
+                ? "bg-seal text-paper"
                 : "text-ink-soft hover:text-ink"
             }`}
           >
@@ -250,7 +250,7 @@ export function NavigationDrawer({
         <div className="scrollbar-thin flex-1 overflow-y-auto px-3 py-4">
           {user && (
             <div className="mb-4 flex items-center gap-3 rounded-md border border-line bg-paper/60 px-3.5 py-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-ink">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-paper">
                 {isStudyGuest ? "ST" : initialsFromEmail(user.email)}
               </span>
               <div className="min-w-0">
@@ -291,6 +291,13 @@ export function NavigationDrawer({
                 label="All businesses"
                 description="Portfolio overview & due dates"
                 active={pathname === "/dashboard"}
+                onNavigate={onClose}
+              />
+              <DrawerNavLink
+                href="/integrations"
+                label="Plugins & Integrations"
+                description="Vercel, Render, Neon & TinyFish"
+                active={isRouteActive(pathname, "/integrations")}
                 onNavigate={onClose}
               />
 

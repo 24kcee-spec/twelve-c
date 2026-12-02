@@ -150,36 +150,28 @@ def test_project_annual_rejects_zero_quarters():
 
 def test_zero_income_with_real_expenses_does_not_zero_out_deductions():
     """
-    Regression test for the handover bug: a brand-new business with $0
-    sales but real entered expenses (e.g. spent money before making any
-    sales) must NOT show 'Adjusted deductions' as silently $0. Without the
-    total_income_usd==0 guard, usd_ratio/zig_ratio both default to 0.0
-    (0.0 > 0.0 is False), so payment_ratio would also default to 0.0/0.0
-    and multiply every real expense down to nothing. Final tax is
-    correctly 0 either way (taxable profit clamps at 0), but the
-    intermediate figure must stay honest.
+    A brand-new business with $0 sales but real entered expenses keeps its
+    deductions honestly in their own currency, sets rule_mode='zero_income',
+    and sets payment_ratio to 0.0/0.0 without throwing or zeroing deductions.
     """
     result = calculate_qpd(QpdInput(
         usd_sales=0, zig_sales=0, exchange_rate=26.8,
         usd_expenses=CurrencyExpenses(salaries=1200, other_expenses=800),
     ))
-    assert result.payment_ratio_usd == pytest.approx(0.5)
-    assert result.payment_ratio_zig == pytest.approx(0.5)
-    assert result.adjusted_deductions_usd == pytest.approx(1000.0)  # 0.5 * 2000
-    assert result.adjusted_deductions_zig == pytest.approx(0.5 * 2000 * 26.8)
-    # Tax owed is still correctly zero - there's no income to tax.
+    assert result.rule_mode == "zero_income"
+    assert result.payment_ratio_usd == pytest.approx(0.0)
+    assert result.payment_ratio_zig == pytest.approx(0.0)
+    assert result.adjusted_deductions_usd == pytest.approx(2000.0)
+    assert result.adjusted_deductions_zig == pytest.approx(0.0)
     assert result.total_tax_usd == pytest.approx(0.0)
     assert result.total_tax_zig == pytest.approx(0.0)
+
 
 def test_decimal_precision_exact_reconciliation_at_repeating_rate():
     """
     Regression test for the float -> Decimal migration. Exchange rate 3.0
     with sales/expenses chosen so several intermediate ratios are repeating
-    binary fractions (thirds) - exactly the kind of number that used to
-    accumulate silent float drift across the ratio -> split -> adjusted
-    income/deductions -> tax -> AIDS levy chain. With Decimal at 50-digit
-    precision this must reconcile EXACTLY (tight tolerance), not just
-    "close enough".
+    binary fractions (thirds).
     """
     data = QpdInput(
         usd_sales=10000,
@@ -192,23 +184,80 @@ def test_decimal_precision_exact_reconciliation_at_repeating_rate():
     )
     result = calculate_qpd(data)
 
-    # Tight tolerance (1e-9) - float drift on this scenario would show up
-    # well before this threshold; Decimal-based math clears it easily.
     assert result.usd_ratio + result.zig_ratio == pytest.approx(1.0, abs=1e-9)
     assert result.payment_ratio_usd + result.payment_ratio_zig == pytest.approx(1.0, abs=1e-9)
     assert result.aids_levy_usd == pytest.approx(
         result.tax_payable_usd * data.aids_levy_rate, abs=1e-9
     )
 
-    # The 4 instalments must reconcile to the cent against total_tax, using
-    # the SAME rounding convention production uses (ROUND_HALF_UP), not
-    # Python's round() - this is the check that would catch a mismatch
-    # between the engine's rounding and a naive test-side round().
     from decimal import ROUND_HALF_UP, Decimal
-    def half_up(x: float) -> float:
-        return float(Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-
     total_usd = Decimal(str(result.total_tax_usd))
     for instalment, pct in zip(result.schedule, [Decimal("0.10"), Decimal("0.25"), Decimal("0.30"), Decimal("0.35")]):
         expected = float((total_usd * pct).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
         assert instalment.usd == pytest.approx(expected, abs=1e-9)
+
+
+def test_assessed_loss_applied_before_50_50_split():
+    """Public Notice 17/36/58 of 2026: assessed losses reduce taxable base BEFORE the 50:50 split."""
+    result = calculate_qpd(
+        QpdInput(
+            usd_sales=500_000,
+            zig_sales=0,
+            usd_expenses=CurrencyExpenses(cost_of_sales=400_000),
+            exchange_rate=26.8,
+            quarter=1,
+            assessed_loss_usd=80_000,
+            assessed_loss_zig=0,
+        )
+    )
+    assert result.rule_mode == "50_50_basis"
+    assert result.taxable_profit_usd == pytest.approx(10_000.0)
+    assert result.taxable_profit_zig == pytest.approx(268_000.0)
+    assert result.total_tax_usd == pytest.approx(2_575.0)
+    assert result.total_tax_zig == pytest.approx(69_010.0)
+
+
+def test_paragraph_1b_currency_of_trade_uses_own_currency_expenses():
+    """When usd_ratio <= 0.50, Paragraph 1B assesses each currency leg independently."""
+    result = calculate_qpd(QpdInput(
+        usd_sales=10_000,
+        zig_sales=804_000,  # 30,000 USD eq -> 25% USD / 75% ZiG
+        usd_expenses=CurrencyExpenses(cost_of_sales=4_000),
+        zig_expenses=CurrencyExpenses(cost_of_sales=200_000),
+        exchange_rate=26.8,
+    ))
+    assert result.rule_mode == "currency_of_trade"
+    assert result.adjusted_income_usd == pytest.approx(10_000.0)
+    assert result.adjusted_deductions_usd == pytest.approx(4_000.0)
+    assert result.taxable_profit_usd == pytest.approx(6_000.0)
+    assert result.adjusted_income_zig == pytest.approx(804_000.0)
+    assert result.adjusted_deductions_zig == pytest.approx(200_000.0)
+    assert result.taxable_profit_zig == pytest.approx(604_000.0)
+
+
+def test_tax_adjustments_addbacks_recoupments_and_2026_dates():
+    from zimra_qpd.calculator import CurrencyTaxAdjustments
+    result = calculate_qpd(QpdInput(
+        usd_sales=100_000,
+        zig_sales=0,
+        usd_expenses=CurrencyExpenses(other_expenses=20_000),
+        usd_adjustments=CurrencyTaxAdjustments(
+            depreciation=2_000,
+            fines_penalties=1_000,
+            recoupments=5_000,
+            exempt_income=3_000,
+            finance_costs=1_000,
+            scrapping_allowance=500,
+        ),
+        exchange_rate=26.8,
+    ))
+    # Net income = 100k - 3k + 5k = 102k -> 50% = 51k
+    # Deductible expenses = 20k - (2k + 1k) + 1k + 0.5k = 18.5k -> 50% = 9.25k
+    assert result.adjusted_income_usd == pytest.approx(51_000.0)
+    assert result.adjusted_deductions_usd == pytest.approx(9_250.0)
+    assert [i.return_date for i in result.schedule] == [
+        "20 March", "20 June", "20 September", "15 December"
+    ]
+    assert result.schedule[0].income_tax_usd > 0
+    assert result.schedule[0].aids_levy_usd > 0
+

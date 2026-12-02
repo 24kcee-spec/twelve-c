@@ -45,7 +45,7 @@ def _check_invariants(data: QpdInput):
     total_income = data.usd_sales + data.zig_sales / data.exchange_rate
     if total_income > 0:
         assert result.usd_ratio + result.zig_ratio == pytest.approx(1.0, abs=1e-9)
-    assert result.payment_ratio_usd + result.payment_ratio_zig == pytest.approx(1.0, abs=1e-9)
+        assert result.payment_ratio_usd + result.payment_ratio_zig == pytest.approx(1.0, abs=1e-9)
 
     # 3: nothing negative
     for val in (
@@ -67,10 +67,10 @@ def _check_invariants(data: QpdInput):
     assert result.aids_levy_usd == pytest.approx(data.aids_levy_rate * result.tax_payable_usd, abs=1e-6)
     assert result.aids_levy_zig == pytest.approx(data.aids_levy_rate * result.tax_payable_zig, abs=1e-6)
 
-    # 7: cap triggers exactly when USD strictly dominates, or income is zero
+    # 7: cap triggers exactly when USD strictly dominates, 0/0 when zero income, else currency of trade
     if total_income == 0:
-        assert result.payment_ratio_usd == pytest.approx(0.5)
-        assert result.payment_ratio_zig == pytest.approx(0.5)
+        assert result.payment_ratio_usd == pytest.approx(0.0)
+        assert result.payment_ratio_zig == pytest.approx(0.0)
     elif result.usd_ratio > result.zig_ratio:
         assert result.payment_ratio_usd == pytest.approx(0.5)
         assert result.payment_ratio_zig == pytest.approx(0.5)

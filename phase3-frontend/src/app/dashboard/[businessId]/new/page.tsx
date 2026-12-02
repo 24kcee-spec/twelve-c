@@ -11,7 +11,8 @@ import { CurrencyPairInput } from "@/components/CurrencyPairInput";
 import { LiveQpdPreview } from "@/components/LiveQpdPreview";
 import { MonthlyIncomeCalculator, MonthlyIncomeHandle } from "@/components/MonthlyIncomeCalculator";
 import { Button, Card, ErrorNote, Eyebrow, Field } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, setAccessToken } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import { useBusinessData } from "@/lib/useBusinessData";
 import { formatDateTime, money } from "@/lib/format";
 import {
@@ -19,13 +20,20 @@ import {
   computeEffectiveTaxRatePct,
   computeLiveQpdPreview,
 } from "@/lib/qpdPreview";
-import { emptyExpenses, ApiError, CurrencyExpensesIn, QpdCalculationOut } from "@/lib/types";
+import {
+  emptyAdjustments,
+  emptyExpenses,
+  ApiError,
+  CurrencyExpensesIn,
+  CurrencyTaxAdjustmentsIn,
+  QpdCalculationOut,
+} from "@/lib/types";
 
 const QUARTER_OPTIONS = [
-  { value: 1, label: "QPD1 - due 25 March (10% cumulative)" },
-  { value: 2, label: "QPD2 - due 25 June (35% cumulative)" },
-  { value: 3, label: "QPD3 - due 25 September (65% cumulative)" },
-  { value: 4, label: "QPD4 - due 20 December (100% cumulative)" },
+  { value: 1, label: "QPD1 - Return 20 Mar / Pay 25 Mar (10% cumulative)" },
+  { value: 2, label: "QPD2 - Return 20 Jun / Pay 25 Jun (35% cumulative)" },
+  { value: 3, label: "QPD3 - Return 20 Sep / Pay 25 Sep (65% cumulative)" },
+  { value: 4, label: "QPD4 - Return 15 Dec / Pay 20 Dec (100% cumulative)" },
 ];
 
 function SectionCard({
@@ -45,6 +53,7 @@ function SectionCard({
 
 function NewCalculationContent({ businessId }: { businessId: string }) {
   const router = useRouter();
+  const { user } = useAuth();
   const { business, error: loadError } = useBusinessData(businessId);
 
   const searchParams = useSearchParams();
@@ -65,12 +74,15 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [zigSales, setZigSales] = useState(0);
   const [usdExpenses, setUsdExpenses] = useState<CurrencyExpensesIn>(emptyExpenses());
   const [zigExpenses, setZigExpenses] = useState<CurrencyExpensesIn>(emptyExpenses());
+  const [usdAdjustments, setUsdAdjustments] = useState<CurrencyTaxAdjustmentsIn>(emptyAdjustments());
+  const [zigAdjustments, setZigAdjustments] = useState<CurrencyTaxAdjustmentsIn>(emptyAdjustments());
   const [calculating, setCalculating] = useState(false);
   const [incomeBlocked, setIncomeBlocked] = useState(true);
   const incomeRef = useRef<MonthlyIncomeHandle>(null);
   const [error, setError] = useState("");
 
   const [showAdjustments, setShowAdjustments] = useState(false);
+  const [showTaxComputeAdj, setShowTaxComputeAdj] = useState(false);
   const [assessedLossUsd, setAssessedLossUsd] = useState(0);
   const [assessedLossZig, setAssessedLossZig] = useState(0);
   const [withholdingCreditsUsd, setWithholdingCreditsUsd] = useState(0);
@@ -103,6 +115,8 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     setZigSales(prefill.zigSales);
     setUsdExpenses(prefill.usdExpenses);
     setZigExpenses(prefill.zigExpenses);
+    setUsdAdjustments(prefill.usdAdjustments);
+    setZigAdjustments(prefill.zigAdjustments);
     setExchangeRate(prefill.exchangeRate);
     setTaxRatePct(prefill.taxRatePct);
     setAidsLevyPct(prefill.aidsLevyPct);
@@ -110,14 +124,19 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     setAssessedLossZig(prefill.assessedLossZig);
     setWithholdingCreditsUsd(prefill.withholdingCreditsUsd);
     setWithholdingCreditsZig(prefill.withholdingCreditsZig);
+    const hasComputeAdj =
+      Object.values(prefill.usdAdjustments).some((v) => v > 0) ||
+      Object.values(prefill.zigAdjustments).some((v) => v > 0);
     if (
       prefill.assessedLossUsd ||
       prefill.assessedLossZig ||
       prefill.withholdingCreditsUsd ||
-      prefill.withholdingCreditsZig
+      prefill.withholdingCreditsZig ||
+      hasComputeAdj
     ) {
       setShowAdjustments(true);
     }
+    if (hasComputeAdj) setShowTaxComputeAdj(true);
     setCarryConfirmedPayment(prefill.confirmedPayment !== null);
     setRatesInitialized(true);
     setInputsInitialized(true);
@@ -176,18 +195,27 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       const latest = calculations[0].input_json;
       setUsdExpenses(latest.usd_expenses);
       setZigExpenses(latest.zig_expenses);
+      const latestUsdAdj = latest.usd_adjustments ? { ...latest.usd_adjustments } : emptyAdjustments();
+      const latestZigAdj = latest.zig_adjustments ? { ...latest.zig_adjustments } : emptyAdjustments();
+      setUsdAdjustments(latestUsdAdj);
+      setZigAdjustments(latestZigAdj);
       setAssessedLossUsd(latest.assessed_loss_usd);
       setAssessedLossZig(latest.assessed_loss_zig);
       setWithholdingCreditsUsd(latest.withholding_credits_usd);
       setWithholdingCreditsZig(latest.withholding_credits_zig);
+      const hasComputeAdj =
+        Object.values(latestUsdAdj).some((v) => v > 0) ||
+        Object.values(latestZigAdj).some((v) => v > 0);
       if (
         latest.assessed_loss_usd ||
         latest.assessed_loss_zig ||
         latest.withholding_credits_usd ||
-        latest.withholding_credits_zig
+        latest.withholding_credits_zig ||
+        hasComputeAdj
       ) {
         setShowAdjustments(true);
       }
+      if (hasComputeAdj) setShowTaxComputeAdj(true);
       setInputsInitialized(true);
     }
   }, [calculations, inputsInitialized, reviseInitialized]);
@@ -236,6 +264,15 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     else setZigExpenses((prev) => ({ ...prev, [field]: value }));
   }
 
+  function updateAdjustment(
+    which: "usd" | "zig",
+    field: keyof CurrencyTaxAdjustmentsIn,
+    value: number
+  ) {
+    if (which === "usd") setUsdAdjustments((prev) => ({ ...prev, [field]: value }));
+    else setZigAdjustments((prev) => ({ ...prev, [field]: value }));
+  }
+
   function resetRatesToBusinessDefault() {
     if (!business) return;
     setExchangeRate(business.default_exchange_rate);
@@ -272,6 +309,8 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         zigSales,
         usdExpenses,
         zigExpenses,
+        usdAdjustments,
+        zigAdjustments,
         exchangeRate,
         taxRatePct,
         aidsLevyPct,
@@ -288,6 +327,8 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       zigSales,
       usdExpenses,
       zigExpenses,
+      usdAdjustments,
+      zigAdjustments,
       exchangeRate,
       taxRatePct,
       aidsLevyPct,
@@ -325,14 +366,16 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     setCalculating(true);
     try {
       await incomeRef.current?.flush();
-      const created = await api.createCalculation(businessId, {
+      const payload = {
         tax_year: taxYear,
-        quarter_label: quarterLabel.trim() || QUARTER_OPTIONS[quarter - 1].label.split(" - ")[0],
+        quarter_label: quarterLabel.trim() || `QPD${quarter}`,
         quarter,
         usd_sales: usdSales,
         zig_sales: zigSales,
         usd_expenses: usdExpenses,
         zig_expenses: zigExpenses,
+        usd_adjustments: usdAdjustments,
+        zig_adjustments: zigAdjustments,
         exchange_rate: exchangeRate,
         tax_rate: taxRatePct !== null ? taxRatePct / 100 : null,
         aids_levy_rate: aidsLevyPct !== null ? aidsLevyPct / 100 : null,
@@ -340,7 +383,20 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         assessed_loss_zig: assessedLossZig,
         withholding_credits_usd: withholdingCreditsUsd,
         withholding_credits_zig: withholdingCreditsZig,
-      });
+      };
+
+      let created: QpdCalculationOut;
+      try {
+        created = await api.createCalculation(businessId, payload);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401 && user?.is_study_guest) {
+          const refreshedTokens = await api.createStudySession();
+          setAccessToken(refreshedTokens.access_token);
+          created = await api.createCalculation(businessId, payload);
+        } else {
+          throw err;
+        }
+      }
 
       if (revisingCalc) {
         if (revisingCalc.payment_confirmed_at !== null && carryConfirmedPayment) {
@@ -359,8 +415,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       }
 
       router.push(`/dashboard/${businessId}`);
-    } catch {
-      setError("Couldn't run that calculation. Check the figures and try again.");
+    } catch (err) {
+      setError(
+        err instanceof ApiError && typeof err.detail === "string"
+          ? err.detail
+          : "Couldn't run that calculation. Check the figures and try again."
+      );
       setCalculating(false);
     }
   }
@@ -483,7 +543,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                     <button
                       type="button"
                       onClick={() => enterReviseMode(blockingDuplicate)}
-                      className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-paper transition hover:bg-seal hover:text-ink"
+                      className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-paper transition hover:bg-seal hover:text-paper"
                     >
                       Load values to revise
                     </button>
@@ -657,7 +717,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                 onClick={() => setShowAdjustments((v) => !v)}
                 className="flex w-full items-center justify-between text-left text-sm"
               >
-                <span className="text-ink-faint">Assessed loss b/f &middot; withholding credits</span>
+                <span className="text-ink-faint">
+                  Assessed loss b/f &middot; withholding credits &middot; TaRMS add-backs
+                </span>
                 <span className="text-usd">{showAdjustments ? "Hide" : "Edit"}</span>
               </button>
               {showAdjustments && (
@@ -677,11 +739,87 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                     onUsdChange={setWithholdingCreditsUsd}
                     onZigChange={setWithholdingCreditsZig}
                   />
-                  <p className="pt-2 text-xs text-ink-faint">
-                    Assessed loss reduces the taxable base before tax is computed. Withholding
-                    credits (e.g. 30% withheld by a client for lack of an ITF263 clearance) are
-                    netted off the amount still due this quarter, same as a confirmed payment.
+                  <p className="pt-1 text-xs text-ink-faint">
+                    Assessed loss reduces the taxable base before tax (and before the 50:50 split under
+                    Par. 1A). Withholding credits (e.g. 30% withheld without an ITF263 clearance) net off
+                    the amount still due this quarter.
                   </p>
+
+                  <div className="border-t border-line pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowTaxComputeAdj((v) => !v)}
+                      className="flex w-full items-center justify-between text-left text-xs font-medium text-ink-soft hover:text-ink"
+                    >
+                      <span>Tax computation adjustments (optional add-backs &amp; reliefs)</span>
+                      <span className="text-usd">{showTaxComputeAdj ? "Hide" : "Show"}</span>
+                    </button>
+                    {showTaxComputeAdj && (
+                      <div className="mt-3 space-y-1 rounded-md border border-line bg-paper/30 px-3 py-2">
+                        <p className="pb-2 text-xs text-ink-faint">
+                          Non-deductible add-backs (depreciation, unapproved donations, entertainment,
+                          fines/penalties) are added back from your entered &ldquo;Other expenses&rdquo;, so
+                          their sum must be &le; Other expenses in that currency.
+                        </p>
+                        <CurrencyPairInput
+                          label="Non-deductible depreciation"
+                          usdValue={usdAdjustments.depreciation}
+                          zigValue={zigAdjustments.depreciation}
+                          onUsdChange={(v) => updateAdjustment("usd", "depreciation", v)}
+                          onZigChange={(v) => updateAdjustment("zig", "depreciation", v)}
+                        />
+                        <CurrencyPairInput
+                          label="Unapproved donations"
+                          usdValue={usdAdjustments.unapproved_donations}
+                          zigValue={zigAdjustments.unapproved_donations}
+                          onUsdChange={(v) => updateAdjustment("usd", "unapproved_donations", v)}
+                          onZigChange={(v) => updateAdjustment("zig", "unapproved_donations", v)}
+                        />
+                        <CurrencyPairInput
+                          label="Entertainment expenses"
+                          usdValue={usdAdjustments.entertainment}
+                          zigValue={zigAdjustments.entertainment}
+                          onUsdChange={(v) => updateAdjustment("usd", "entertainment", v)}
+                          onZigChange={(v) => updateAdjustment("zig", "entertainment", v)}
+                        />
+                        <CurrencyPairInput
+                          label="Fines & penalties"
+                          usdValue={usdAdjustments.fines_penalties}
+                          zigValue={zigAdjustments.fines_penalties}
+                          onUsdChange={(v) => updateAdjustment("usd", "fines_penalties", v)}
+                          onZigChange={(v) => updateAdjustment("zig", "fines_penalties", v)}
+                        />
+                        <CurrencyPairInput
+                          label="Taxable asset recoupments"
+                          usdValue={usdAdjustments.recoupments}
+                          zigValue={zigAdjustments.recoupments}
+                          onUsdChange={(v) => updateAdjustment("usd", "recoupments", v)}
+                          onZigChange={(v) => updateAdjustment("zig", "recoupments", v)}
+                        />
+                        <CurrencyPairInput
+                          label="Exempt / non-taxable income"
+                          usdValue={usdAdjustments.exempt_income}
+                          zigValue={zigAdjustments.exempt_income}
+                          onUsdChange={(v) => updateAdjustment("usd", "exempt_income", v)}
+                          onZigChange={(v) => updateAdjustment("zig", "exempt_income", v)}
+                        />
+                        <CurrencyPairInput
+                          label="Allowable finance costs"
+                          usdValue={usdAdjustments.finance_costs}
+                          zigValue={zigAdjustments.finance_costs}
+                          onUsdChange={(v) => updateAdjustment("usd", "finance_costs", v)}
+                          onZigChange={(v) => updateAdjustment("zig", "finance_costs", v)}
+                        />
+                        <CurrencyPairInput
+                          label="Scrapping allowance"
+                          usdValue={usdAdjustments.scrapping_allowance}
+                          zigValue={zigAdjustments.scrapping_allowance}
+                          onUsdChange={(v) => updateAdjustment("usd", "scrapping_allowance", v)}
+                          onZigChange={(v) => updateAdjustment("zig", "scrapping_allowance", v)}
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </SectionCard>

@@ -7,6 +7,7 @@ import { getTaxRules } from "./zimraEngine";
 export interface QuarterExportData {
   quarter: number;
   quarterLabel: string;
+  returnDate: string;
   dueDate: string;
   hasCalculation: boolean;
   calc?: StoredCalculation;
@@ -23,6 +24,7 @@ export function buildQuarterExportData(
       return {
         quarter: q,
         quarterLabel: `Q${q}`,
+        returnDate: rules.qpdReturnDates[q],
         dueDate: rules.qpdPaymentDates[q],
         hasCalculation: false,
       };
@@ -30,6 +32,7 @@ export function buildQuarterExportData(
     return {
       quarter: q,
       quarterLabel: calc.quarter_label || `Q${q}`,
+      returnDate: calc.result_json.return_due_date || rules.qpdReturnDates[q],
       dueDate: calc.result_json.due_date || rules.qpdPaymentDates[q],
       hasCalculation: true,
       calc,
@@ -89,11 +92,21 @@ export function buildWorkingPapersPdf(
 
   const rows = quarters.map((q) => {
     const r = q.calc?.result_json;
+    const basis =
+      r?.rule_mode === "50_50_basis"
+        ? "Par. 1A 50:50"
+        : r?.rule_mode === "currency_of_trade"
+          ? "Par. 1B Trade"
+          : r?.rule_mode === "zero_income"
+            ? "Zero income"
+            : "—";
     return [
-      q.quarterLabel,
-      q.dueDate,
+      `${q.quarterLabel}${basis !== "—" ? `\n(${basis})` : ""}`,
+      `Ret ${q.returnDate}\nPay ${q.dueDate}`,
       r ? `${Math.round(r.cumulative_percentage * 100)}%` : "—",
-      r ? `${fmtMoney(r.total_tax_usd, "USD")}\n${fmtMoney(r.total_tax_zig, "ZIG")}` : "—",
+      r
+        ? `${fmtMoney(r.total_tax_usd, "USD")} (IT ${fmtMoney(r.tax_payable_usd, "USD")})\n${fmtMoney(r.total_tax_zig, "ZIG")} (IT ${fmtMoney(r.tax_payable_zig, "ZIG")})`
+        : "—",
       r ? `${fmtMoney(r.cumulative_due_usd, "USD")}\n${fmtMoney(r.cumulative_due_zig, "ZIG")}` : "—",
       q.calc
         ? `${fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_usd_paid : null, "USD")}\n${fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_zig_paid : null, "ZIG")}`
@@ -105,7 +118,7 @@ export function buildWorkingPapersPdf(
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
-    head: [["Quarter", "Due", "Cum %", "Est. Annual Tax", "Required Cum.", "Paid", "Net Due"]],
+    head: [["Quarter", "Return / Pay", "Cum %", "Est. Annual Tax", "Required Cum.", "Paid", "Net Due"]],
     body: rows,
     theme: "plain",
     styles: {
@@ -279,50 +292,130 @@ export function buildWorkingPapersWorkbook(
   ];
 
   const inputsRows: CellValue[][] = [
-    ["Quarter", "Due Date", "Exchange Rate", "Tax Rate", "AIDS Levy Rate", "USD Sales", "ZiG Sales", "USD Expenses", "ZiG Expenses", "Actual USD Paid", "Actual ZiG Paid"],
+    [
+      "Quarter",
+      "Return Due",
+      "Payment Due",
+      "Exchange Rate",
+      "Tax Rate",
+      "AIDS Levy Rate",
+      "Adj. USD Income",
+      "Adj. ZiG Income",
+      "Adj. USD Deductions",
+      "Adj. ZiG Deductions",
+      "Assessed Loss USD",
+      "Assessed Loss ZiG",
+      "Withholding USD",
+      "Withholding ZiG",
+      "Prior Confirmed USD",
+      "Prior Confirmed ZiG",
+    ],
   ];
   const wpRows: CellValue[][] = [
-    ["Quarter", "Due Date", "Cum %", "USD Total Tax", "ZiG Total Tax", "Cum. Due USD", "Cum. Due ZiG", "Paid USD", "Paid ZiG", "Net Due USD", "Net Due ZiG"],
+    [
+      "Quarter",
+      "Return Due",
+      "Payment Due",
+      "Cum %",
+      "USD Share",
+      "Rule Basis",
+      "Taxable Profit USD",
+      "Taxable Profit ZiG",
+      "Income Tax USD",
+      "AIDS Levy USD",
+      "Total Tax USD",
+      "Income Tax ZiG",
+      "AIDS Levy ZiG",
+      "Total Tax ZiG",
+      "Cum. Due USD",
+      "Cum. Due ZiG",
+      "Net Due USD",
+      "Net Due ZiG",
+    ],
   ];
 
   quarters.forEach((q, idx) => {
     const rNum = idx + 2;
     const inp = q.calc?.input_json;
     const res = q.calc?.result_json;
-    const usdExp = inp
-      ? inp.usd_expenses.cost_of_sales + inp.usd_expenses.salaries + inp.usd_expenses.other_expenses + inp.usd_expenses.capital_allowances
+    const uAdj = inp?.usd_adjustments;
+    const zAdj = inp?.zig_adjustments;
+    const adjIncomeUsd = inp
+      ? Math.max(0, inp.usd_sales - (uAdj?.exempt_income ?? 0) + (uAdj?.recoupments ?? 0))
       : 0;
-    const zigExp = inp
-      ? inp.zig_expenses.cost_of_sales + inp.zig_expenses.salaries + inp.zig_expenses.other_expenses + inp.zig_expenses.capital_allowances
+    const adjIncomeZig = inp
+      ? Math.max(0, inp.zig_sales - (zAdj?.exempt_income ?? 0) + (zAdj?.recoupments ?? 0))
+      : 0;
+    const usdAddbacks = uAdj
+      ? uAdj.depreciation + uAdj.unapproved_donations + uAdj.entertainment + uAdj.fines_penalties
+      : 0;
+    const zigAddbacks = zAdj
+      ? zAdj.depreciation + zAdj.unapproved_donations + zAdj.entertainment + zAdj.fines_penalties
+      : 0;
+    const adjDedUsd = inp
+      ? Math.max(0, inp.usd_expenses.cost_of_sales) +
+        Math.max(0, inp.usd_expenses.salaries) +
+        Math.max(0, inp.usd_expenses.other_expenses - usdAddbacks) +
+        Math.max(0, uAdj?.finance_costs ?? 0) +
+        Math.max(0, uAdj?.scrapping_allowance ?? 0) +
+        Math.max(0, inp.usd_expenses.capital_allowances)
+      : 0;
+    const adjDedZig = inp
+      ? Math.max(0, inp.zig_expenses.cost_of_sales) +
+        Math.max(0, inp.zig_expenses.salaries) +
+        Math.max(0, inp.zig_expenses.other_expenses - zigAddbacks) +
+        Math.max(0, zAdj?.finance_costs ?? 0) +
+        Math.max(0, zAdj?.scrapping_allowance ?? 0) +
+        Math.max(0, inp.zig_expenses.capital_allowances)
       : 0;
 
     inputsRows.push([
       q.quarterLabel,
+      q.returnDate,
       q.dueDate,
       inp?.exchange_rate ?? 26.8,
       inp?.tax_rate ?? 0.25,
       inp?.aids_levy_rate ?? 0.03,
-      inp?.usd_sales ?? 0,
-      inp?.zig_sales ?? 0,
-      usdExp,
-      zigExp,
-      q.calc?.payment_confirmed_at ? (q.calc.actual_usd_paid ?? 0) : 0,
-      q.calc?.payment_confirmed_at ? (q.calc.actual_zig_paid ?? 0) : 0,
+      adjIncomeUsd,
+      adjIncomeZig,
+      adjDedUsd,
+      adjDedZig,
+      inp?.assessed_loss_usd ?? 0,
+      inp?.assessed_loss_zig ?? 0,
+      inp?.withholding_credits_usd ?? 0,
+      inp?.withholding_credits_zig ?? 0,
+      inp?.previous_qpds_paid_usd ?? 0,
+      inp?.previous_qpds_paid_zig ?? 0,
     ]);
 
     const cumPct = res?.cumulative_percentage ?? [0.1, 0.35, 0.65, 1.0][idx];
+    const totalUsdEq = `Inputs!G${rNum}+Inputs!H${rNum}/Inputs!D${rNum}`;
+    const preSplitLossUsdEq = `Inputs!K${rNum}+Inputs!L${rNum}/Inputs!D${rNum}`;
+    const preSplitProfitUsdEq = `MAX(0,(Inputs!G${rNum}-Inputs!I${rNum})+(Inputs!H${rNum}-Inputs!J${rNum})/Inputs!D${rNum}-(${preSplitLossUsdEq}))`;
+
     wpRows.push([
       q.quarterLabel,
+      q.returnDate,
       q.dueDate,
       cumPct,
-      res?.total_tax_usd ?? 0,
-      res?.total_tax_zig ?? 0,
-      { formula: `D${rNum}*C${rNum}` },
-      { formula: `E${rNum}*C${rNum}` },
-      { formula: `Inputs!J${rNum}` },
-      { formula: `Inputs!K${rNum}` },
-      res?.net_payable_usd ?? 0,
-      res?.net_payable_zig ?? 0,
+      { formula: `IF((${totalUsdEq})=0,0,Inputs!G${rNum}/(${totalUsdEq}))` },
+      { formula: `IF((${totalUsdEq})=0,"zero_income",IF(E${rNum}>0.5,"Par. 1A 50:50 basis","Par. 1B Currency of trade"))` },
+      {
+        formula: `IF((${totalUsdEq})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEq}),MAX(0,Inputs!G${rNum}-Inputs!I${rNum}-Inputs!K${rNum})))`,
+      },
+      {
+        formula: `IF((${totalUsdEq})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEq})*Inputs!D${rNum},MAX(0,Inputs!H${rNum}-Inputs!J${rNum}-Inputs!L${rNum})))`,
+      },
+      { formula: `G${rNum}*Inputs!E${rNum}` },
+      { formula: `I${rNum}*Inputs!F${rNum}` },
+      { formula: `I${rNum}+J${rNum}` },
+      { formula: `H${rNum}*Inputs!E${rNum}` },
+      { formula: `L${rNum}*Inputs!F${rNum}` },
+      { formula: `L${rNum}+M${rNum}` },
+      { formula: `K${rNum}*D${rNum}` },
+      { formula: `N${rNum}*D${rNum}` },
+      { formula: `MAX(0,O${rNum}-Inputs!O${rNum}-Inputs!M${rNum})` },
+      { formula: `MAX(0,P${rNum}-Inputs!P${rNum}-Inputs!N${rNum})` },
     ]);
   });
 

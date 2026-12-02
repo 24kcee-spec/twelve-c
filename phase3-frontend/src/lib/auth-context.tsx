@@ -21,9 +21,23 @@ import { AccessTokenResponse, MfaRequiredResponse, TokenPair, UserOut } from "./
 
 const MFA_PENDING_KEY = "twelvec_mfa_pending";
 const SESSION_KIND_KEY = "twelvec_session_kind";
+const SESSION_PRESENCE_COOKIE = "twelvec_session_presence";
+
+function readPresenceCookie(): "user" | "study" | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie
+    .split(";")
+    .map((c) => c.trim())
+    .find((c) => c.startsWith(`${SESSION_PRESENCE_COOKIE}=`));
+  if (!match) return null;
+  const val = decodeURIComponent(match.slice(SESSION_PRESENCE_COOKIE.length + 1));
+  return val === "user" || val === "study" ? val : null;
+}
 
 function readSessionHint(): SessionKindHint {
   if (typeof window === "undefined") return null;
+  const cookiePresence = readPresenceCookie();
+  if (cookiePresence) return cookiePresence;
   try {
     const raw = window.sessionStorage.getItem(SESSION_KIND_KEY);
     if (raw === "user" || raw === "study" || raw === "none") return raw;
@@ -177,7 +191,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const epoch = authEpochRef.current;
 
     (async () => {
-      const order = resolveRefreshOrder({ hint: readSessionHint(), pathname });
+      const presenceCookie = readPresenceCookie();
+      const order = resolveRefreshOrder({
+        hint: readSessionHint(),
+        pathname,
+        hasPresenceCookie: presenceCookie !== null,
+      });
       if (order.length === 0) {
         if (authEpochRef.current === epoch) {
           bootstrapInFlightRef.current = false;

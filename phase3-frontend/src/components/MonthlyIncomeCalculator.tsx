@@ -633,7 +633,7 @@ export const MonthlyIncomeCalculator = forwardRef<
                   type="button"
                   disabled={!csvPreview || !csvPreview.ok || inWindowRows.length === 0}
                   onClick={applyCsvImport}
-                  className="rounded bg-ink px-3 py-1.5 text-xs font-semibold text-paper transition hover:bg-seal hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded bg-ink px-3 py-1.5 text-xs font-semibold text-paper transition hover:bg-seal hover:text-paper disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Apply to monthly fields
                 </button>

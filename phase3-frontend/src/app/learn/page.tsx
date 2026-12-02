@@ -54,9 +54,9 @@ type TaxType = {
 const TAX_TYPES: TaxType[] = [
   {
     name: "Income Tax — QPDs",
-    appliesTo: "Every registered company, PBC, and any individual with business or investment income outside formal employment. This is the tax Twelve C calculates.",
+    appliesTo: "Every registered company, PBC, and any individual with business or investment income outside formal employment — including transport/professional categories migrated from Presumptive Tax on 1 January 2026. This is the tax Twelve C calculates.",
     rate: "25.75% effective for companies/PBCs (25% + 3% AIDS levy). Individuals use the progressive personal bands instead, also plus the 3% AIDS levy.",
-    due: "Cumulative instalments: 10% of your annual estimate by 25 March, 35% by 25 June, 65% by 25 September, 100% by 20 December.",
+    due: "TaRMS returns due 20 March, 20 June, 20 September, and 15 December; cumulative payments due 10% by 25 March, 35% by 25 June, 65% by 25 September, and 100% by 20 December.",
   },
   {
     name: "VAT (Value Added Tax)",
@@ -72,14 +72,14 @@ const TAX_TYPES: TaxType[] = [
   },
   {
     name: "Presumptive Tax",
-    appliesTo: "A simplified flat-fee alternative to full self-assessment for specific informal or small-scale operators — transport operators, hairdressing salons, informal traders, cross-border traders, and certain unregistered merchandising categories (spare parts, hardware, clothing, groceries, car dealers, lodges).",
-    rate: "Fixed amounts per period rather than a percentage of profit — for example a set quarterly figure per category, not calculated from your books.",
-    due: "Varies by category — commonly monthly or quarterly.",
+    appliesTo: "A simplified flat-fee regime for small informal traders and 7 quarterly unregistered trader categories (retail/groceries, clothing, hardware, spares, car dealers, lodges, salons) with quarterly turnover between US$5,000 and US$15,000. Effective 1 January 2026, omnibuses (25+ passengers), heavy goods vehicles (>10t), waterborne vessels, architects, engineers, legal/health practitioners, and real estate agents moved into QPD self-assessment.",
+    rate: "Fixed amounts per period by category rather than a percentage of net profit.",
+    due: "Varies by category — commonly monthly or quarterly (10th of following month / end of quarter).",
   },
   {
     name: "Withholding Taxes",
-    appliesTo: "Specific payment types — contract payments to unregistered suppliers, non-resident fees, royalties, and shareholder distributions.",
-    rate: "Typically 10%–15% depending on the payment type.",
+    appliesTo: "Contracts/supplies where the payee lacks a valid ITF263 Tax Clearance Certificate, plus non-resident fees, royalties, interest, and dividends.",
+    rate: "30% on contracts/supplies ≥ statutory thresholds without a valid ITF263 clearance certificate (creditable against QPD/Income Tax); 10%–15% for non-resident fees, royalties, and dividends.",
     due: "Usually within 10–30 days of the payment being made.",
   },
 ];

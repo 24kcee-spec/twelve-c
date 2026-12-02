@@ -28,13 +28,13 @@ const INPUTS = [
   },
   {
     n: "03",
-    title: "Deductions & capital assets",
-    detail: "Cost of sales, salaries, other expenses, entered in whichever currency they occurred in. Capital assets feed automatic wear-and-tear.",
+    title: "Deductions, add-backs & capital assets",
+    detail: "Cost of sales, salaries, other expenses, plus TaRMS tax computation adjustments (depreciation, entertainment, donations, recoupments, assessed losses b/f) and wear-and-tear.",
   },
   {
     n: "04",
-    title: "Currency split",
-    detail: "Computed, not entered — Twelve C works out the USD/ZiG trade ratio and applies the Public Notice 71 cap where it fires.",
+    title: "Currency split (PN 17/36/58 of 2026)",
+    detail: "Computed automatically — Twelve C checks whether USD turnover exceeds 50% (Par. 1A 50:50 basis) or is 50% or less (Par. 1B independent Currency of Trade).",
   },
   {
     n: "05",
@@ -46,35 +46,35 @@ const INPUTS = [
 const METHOD_STEPS = [
   {
     n: "01",
-    title: "Currency ratio and the 50/50 cap",
-    body: "Twelve C splits total trade into USD share and ZiG share. Section 37AA requires each currency's tax to be assessed on its own — nothing is netted between them.",
-    why: "Public Notice 71: if USD is dominant, the payment ratio is capped at an even 50/50 rather than the raw percentage. If ZiG is dominant, the real ratio applies uncapped. Twelve C applies whichever branch fires and shows you which one it used.",
+    title: "Paragraph 1A (50:50 basis) vs Paragraph 1B (Currency of Trade)",
+    body: "Twelve C computes your USD vs ZiG sales ratio under ZIMRA Public Notices 17, 36 & 58 of 2026 and Finance Act Section 37AA.",
+    why: "If USD turnover is strictly greater than 50% (Par. 1A), prior-year assessed losses b/f are subtracted from the pre-split taxable base first, then taxable profit is assessed on a 50% USD / 50% ZiG basis. If USD turnover is 50% or less (Par. 1B), USD and ZiG revenues and allowable expenses remain in their independent Currency of Trade with zero cross-currency expense pooling.",
   },
   {
     n: "02",
-    title: "Adjusted income and deductions",
-    body: "Annual income and each deduction line are re-split by that payment ratio, in both currencies, to get an adjusted income and adjusted deduction figure per currency.",
-    why: "This is the step most likely to be silently wrong in a manual spreadsheet — a currency conversion done in the wrong direction, or a deduction left un-split, changes the taxable profit directly.",
+    title: "Adjusted income, add-backs and deductions",
+    body: "Non-deductible accounting charges (depreciation, unapproved donations, entertainment, fines) are added back, exempt income is excluded, and statutory capital/scrapping allowances and finance costs are applied.",
+    why: "Only deductible expenses in the active basis reduce taxable income — preventing accounting depreciation or mismatched currency conversions from distorting TaRMS returns.",
   },
   {
     n: "03",
-    title: "Taxable profit, tax payable, AIDS levy",
-    body: "Taxable profit = adjusted income − adjusted deductions (floored at zero). Tax payable = taxable profit × 25%. AIDS levy = tax payable × 3%.",
-    why: "25.75% effective is the tax on tax payable, not on income directly — a common source of hand-calculation error.",
+    title: "Taxable profit, Income Tax (25%), AIDS Levy (3%)",
+    body: "Taxable profit = adjusted income − adjusted deductions (floored at zero). Income Tax = taxable profit × 25%. AIDS levy = Income Tax × 3%.",
+    why: "25.75% effective is 25% Income Tax plus 3% AIDS Levy calculated on the tax payable, reported as separate lines per instalment on TaRMS.",
   },
   {
     n: "04",
-    title: "Cumulative QPD schedule",
-    body: "ZIMRA's provisional tax is a running cumulative target, not four equal chunks: 10% by 25 March, 35% by 25 June, 65% by 25 September, 100% by 20 December.",
+    title: "2026 return dates & cumulative payment schedule",
+    body: "TaRMS QPD returns are due on 20 March, 20 June, 20 September, and 15 December; cumulative payments are due on 25 March (10%), 25 June (35%), 25 September (65%), and 20 December (100%).",
     why: "Each instalment due is that quarter's cumulative target minus what you've already confirmed paying — so a mid-year revision adjusts only what's still ahead, never what's already settled.",
   },
 ];
 
 const QPD_SCHEDULE = [
-  { q: "QPD1", date: "25 March", cumulative: 0.1 },
-  { q: "QPD2", date: "25 June", cumulative: 0.35 },
-  { q: "QPD3", date: "25 September", cumulative: 0.65 },
-  { q: "QPD4", date: "20 December", cumulative: 1.0 },
+  { q: "QPD1", returnDate: "20 March", date: "25 March", cumulative: 0.1 },
+  { q: "QPD2", returnDate: "20 June", date: "25 June", cumulative: 0.35 },
+  { q: "QPD3", returnDate: "20 September", date: "25 September", cumulative: 0.65 },
+  { q: "QPD4", returnDate: "15 December", date: "20 December", cumulative: 1.0 },
 ];
 
 // Figures below match the verified fixture in phase1-engine's test suite
@@ -88,7 +88,7 @@ const EXAMPLE_ROWS = [
   { label: "Exchange rate", usd: "26.8 ZiG / USD" },
 ];
 const EXAMPLE_RESULTS = [
-  { label: "Trade currency split", usd: "100% USD", zig: "0% ZiG", note: "USD dominant \u2192 50/50 cap applies" },
+  { label: "Trade currency split", usd: "100% USD", zig: "0% ZiG", note: "USD > 50% \u2192 Par. 1A 50:50 basis applies" },
   { label: "Adjusted income", usd: "6,000.00", zig: "160,800.00" },
   { label: "Adjusted deductions", usd: "5,950.00", zig: "159,460.00" },
   { label: "Taxable profit", usd: "50.00", zig: "1,340.00" },
@@ -97,18 +97,18 @@ const EXAMPLE_RESULTS = [
   { label: "Total tax due", usd: "12.875", zig: "345.05" },
 ];
 const EXAMPLE_SCHEDULE = [
-  { q: "QPD1 \u00b7 25 Mar", pct: "10%", usd: "1.29", zig: "34.51" },
-  { q: "QPD2 \u00b7 25 Jun", pct: "25%", usd: "3.22", zig: "86.26" },
-  { q: "QPD3 \u00b7 25 Sep", pct: "30%", usd: "3.86", zig: "103.52" },
-  { q: "QPD4 \u00b7 20 Dec", pct: "35%", usd: "4.51", zig: "120.77" },
+  { q: "QPD1 \u00b7 Ret 20 Mar / Pay 25 Mar", pct: "10%", usd: "1.29", zig: "34.51" },
+  { q: "QPD2 \u00b7 Ret 20 Jun / Pay 25 Jun", pct: "25%", usd: "3.22", zig: "86.26" },
+  { q: "QPD3 \u00b7 Ret 20 Sep / Pay 25 Sep", pct: "30%", usd: "3.86", zig: "103.52" },
+  { q: "QPD4 \u00b7 Ret 15 Dec / Pay 20 Dec", pct: "35%", usd: "4.51", zig: "120.77" },
 ];
 
 const MISTAKES = [
-  "Converting a ZiG figure to USD (or vice-versa) before entering it — enter each amount in the currency it actually occurred in and let the engine split it.",
-  "Treating the 50/50 rule as always applying — it only fires when USD is the dominant trading currency; ZiG-dominant businesses use the real ratio.",
+  "Converting a ZiG figure to USD (or vice-versa) before entering it — enter each amount in the currency it actually occurred in and let the engine apply Par. 1A or Par. 1B.",
+  "Treating the 50/50 rule as always applying — under Public Notices 17, 36 & 58 of 2026 it only fires when USD turnover exceeds 50%; at 50% or below, Par. 1B keeps each currency separate.",
   "Reading the QPD percentages as four equal instalments instead of a cumulative target — QPD3's 30% is on top of the 35% already targeted by QPD2.",
-  "Forgetting to confirm actual payments each quarter — the next quarter's instalment nets against what you confirmed, not against the original estimate.",
-  "Leaving a capital asset out of the register — wear-and-tear only reaches taxable profit if the asset has been recorded.",
+  "Missing the TaRMS return deadline (20 Mar / 20 Jun / 20 Sep / 15 Dec), which falls 5 days before the payment due date.",
+  "Leaving a capital asset out of the register or leaving accounting depreciation in Other Expenses without an add-back.",
 ];
 
 const FAQ = [
@@ -117,8 +117,8 @@ const FAQ = [
     a: "No. Twelve C calculates and records your QPD figures and produces working papers and PDF summaries for your own records or for your accountant — it does not submit anything to ZIMRA directly.",
   },
   {
-    q: "What if my USD and ZiG trade shares are close to equal?",
-    a: "The 50/50 cap only applies when USD trade share is strictly greater than ZiG trade share. If they're equal, or ZiG is greater, the actual ratio is used uncapped.",
+    q: "What if my USD and ZiG trade shares are exactly 50% / 50%?",
+    a: "Under Public Notices 17, 36 & 58 of 2026, the Paragraph 1A 50:50 basis applies only when USD sales are strictly greater than 50%. At 50% or lower USD share, Paragraph 1B assesses each Currency of Trade independently without cross-currency expense pooling.",
   },
   {
     q: "Can I revise an earlier quarter's estimate?",
@@ -245,11 +245,12 @@ export default function TutorialPage() {
             already confirmed paying.
           </p>
           <div className="mt-4 overflow-x-auto rounded-md border border-line bg-surface shadow-card">
-            <table className="w-full min-w-[420px] border-collapse text-sm">
+            <table className="w-full min-w-[520px] border-collapse text-sm">
               <thead>
                 <tr className="border-b border-line text-left">
                   <th className="px-4 py-3 font-mono text-[11px] uppercase tracking-[0.1em] text-ink-faint">Instalment</th>
-                  <th className="px-4 py-3 font-mono text-[11px] uppercase tracking-[0.1em] text-ink-faint">Due date</th>
+                  <th className="px-4 py-3 font-mono text-[11px] uppercase tracking-[0.1em] text-ink-faint">Return due</th>
+                  <th className="px-4 py-3 font-mono text-[11px] uppercase tracking-[0.1em] text-ink-faint">Payment due</th>
                   <th className="px-4 py-3 text-right font-mono text-[11px] uppercase tracking-[0.1em] text-ink-faint">Cumulative</th>
                 </tr>
               </thead>
@@ -257,6 +258,7 @@ export default function TutorialPage() {
                 {QPD_SCHEDULE.map((row, i) => (
                   <tr key={row.q} className={i < QPD_SCHEDULE.length - 1 ? "border-b border-line" : ""}>
                     <td className="px-4 py-3 font-medium text-ink">{row.q}</td>
+                    <td className="px-4 py-3 text-ink-soft">{row.returnDate}</td>
                     <td className="px-4 py-3 text-ink-soft">{row.date}</td>
                     <td className="px-4 py-3 text-right font-mono tabular-nums text-ink">
                       {(row.cumulative * 100).toFixed(0)}%

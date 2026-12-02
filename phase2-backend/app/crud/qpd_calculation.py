@@ -15,6 +15,7 @@ from app.schemas.qpd_calculation import (
 )
 from zimra_qpd.calculator import (
     CurrencyExpenses,
+    CurrencyTaxAdjustments,
     QpdInput,
     QpdInstalment,
     QpdResult,
@@ -73,6 +74,8 @@ async def _build_engine_input(
         zig_sales=data.zig_sales,
         usd_expenses=CurrencyExpenses(**data.usd_expenses.model_dump()),
         zig_expenses=CurrencyExpenses(**data.zig_expenses.model_dump()),
+        usd_adjustments=CurrencyTaxAdjustments(**data.usd_adjustments.model_dump()),
+        zig_adjustments=CurrencyTaxAdjustments(**data.zig_adjustments.model_dump()),
         tax_year=data.tax_year,
         exchange_rate=data.exchange_rate or business.default_exchange_rate,
         tax_rate=data.tax_rate if data.tax_rate is not None else business.default_tax_rate,
@@ -107,6 +110,11 @@ def _schedule_to_dicts(schedule: list[QpdInstalment]) -> list[dict]:
             "zig_paid": i.zig_paid,
             "usd_balance": i.usd_balance,
             "zig_balance": i.zig_balance,
+            "income_tax_usd": i.income_tax_usd,
+            "income_tax_zig": i.income_tax_zig,
+            "aids_levy_usd": i.aids_levy_usd,
+            "aids_levy_zig": i.aids_levy_zig,
+            "return_date": i.return_date,
         }
         for i in schedule
     ]

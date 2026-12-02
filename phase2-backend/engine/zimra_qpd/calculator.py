@@ -1,105 +1,25 @@
 """
-ZIMRA QPD calculation engine.
+ZIMRA QPD calculation engine (Public Notices 17, 36 & 58 of 2026).
 
-This is a direct port of the logic in the "ITF12C 2025" master sheet of the
-source workbook (2026 QPD Calculator.xlsx), with known bugs fixed along
-the way:
-
-1. The original QPD schedule's column E (`E36:E39`) referenced an empty
-   cell (`E33`) and silently evaluated to zero. That dead reference doesn't
-   exist here - the schedule is computed straight from total_tax.
-2. The "QPD Payments Made" section (rows 41-46) referenced blank cells the
-   same way and never actually tracked payments. `apply_payments()` below
-   is a working replacement.
-3. Zero-income-with-real-expenses: when both currencies show $0 sales but
-   real expenses were entered, the raw ratio math defaults to 0.0/0.0
-   (which is not >, so it silently fell into the uncapped branch as 0/0),
-   zeroing out "adjusted deductions" even though real numbers were
-   entered. Fixed with an explicit total_income_usd==0 branch below. Final
-   tax owed is unaffected (taxable profit clamps at 0 regardless) - this
-   only fixes a misleading intermediate figure.
-4. Float precision: every step from here to the final instalment used to
-   run on Python's native `float` (IEEE-754 binary double). Doubles are
-   individually accurate to ~15-17 significant digits, which is normally
-   plenty - but this engine chains 6+ multiplications/divisions per figure
-   (ratio -> split -> adjusted income/deductions -> taxable profit -> tax
-   -> AIDS levy -> instalment), and ratios/exchange rates are frequently
-   repeating binary fractions (e.g. anything that isn't a power of two
-   denominator). Each step's tiny representation error can compound, and
-   the *rounding itself* (Python's builtin `round()` uses round-half-to-
-   even / "banker's rounding", not the round-half-up that ZIMRA and every
-   accounting convention expects) was a second, independent source of
-   off-by-a-cent risk. Both are fixed below: all arithmetic from the raw
-   inputs through to taxable profit / tax / AIDS levy runs on `Decimal` at
-   50 significant digits (see `getcontext().prec` below), and the only two
-   places a value is ever rounded to the cent - the quarterly instalments
-   and the payment balances - use explicit ROUND_HALF_UP. Every other
-   returned figure (ratios, adjusted income/deductions, taxable profit,
-   tax payable, AIDS levy, total tax) is still returned as a plain
-   `float`, unrounded, exactly as before - this change only affects how
-   precisely it gets there and how the final cents are rounded, not the
-   public shape of anything.
-
-Every formula below is commented with the ITF12C cell it replicates, so the
-logic can be checked line-by-line against the original workbook.
-
-Current ZIMRA rates: corporate tax 25%, AIDS levy 3% of the tax payable
-(not of income) -> 25.75% effective. CONFIRMED against ZIMRA's own official
-site (zimra.co.zw/domestic-taxes/corporate/tax-rates, "Income of company or
-trust: 25%" + "Aids Levy: Rate is based on tax chargeable: 3%") as of
-August 2026 - this resolves an earlier discrepancy against some third-party
-sites quoting a stale 24%+3%=24.72% figure. Re-verify on ZIMRA's site (or
-the TaRMS portal) at the start of each tax year, since rates change via
-annual budget/public notice. Both rates are exposed as parameters, not
-hardcoded, so a rate change is a one-line default update, not a rebuild.
-
-5. CUMULATIVE QPD LOGIC (added - this is the actual bug the workbook had):
-
-   The workbook (and this engine, until now) computed one annual tax
-   estimate and sliced it into four INDEPENDENT flat shares (10/25/30/35%
-   of ONE number, entered once). That's only correct if a business's
-   estimate never changes all year. It's not how ZIMRA actually requires
-   QPDs to work.
-
-   ZIMRA's own guidance (FAQ "How do you calculate amounts paid on QPD",
-   public-notice 19/2023, and multiple 2025/2026 practitioner writeups)
-   is explicit: "The annual estimated tax due should be revised to update
-   the estimate every quarter... the actual amount due at the quarter must
-   be arrived at after deducting the QPDs already paid from the amount
-   due." That's a CUMULATIVE calculation against your CURRENT best
-   estimate, netted against what was actually remitted in prior quarters -
-   not four independent slices of a number frozen at Q1.
-
-   Concretely, for quarter N with cumulative percentage C(N):
-     C(1)=10%, C(2)=35%, C(3)=65%, C(4)=100%
-     net_payable(N) = max(0, total_tax(current estimate) * C(N) - sum of
-                              QPDs ACTUALLY PAID in quarters 1..N-1)
-
-   `calculate_qpd()` now takes `quarter` and `previous_qpds_paid_usd/zig`
-   and returns `net_payable_usd/zig` - the one number that's actually owed
-   right now - alongside the existing `schedule`, which is kept as a
-   full-year PROJECTION ("if this estimate holds for the rest of the
-   year, here's roughly how the remaining quarters would land") and must
-   never be presented as a bill for a future quarter.
-
-   Backward compatibility: when an estimate never changes between
-   quarters and every quarter is paid in full and on time,
-   net_payable(N) equals the old flat-share table exactly (verified: with
-   total_tax=12.875, feeding each quarter's own cumulative due back in as
-   "previous paid" reproduces 1.2875 / 3.21875 / 3.8625 / 4.50625 to the
-   last decimal). The new fields default to quarter=1 and zero prior
-   payments, so every existing caller that doesn't pass them gets
-   identical output to before.
-
-6. ASSESSED LOSSES + WITHHOLDING TAX CREDITS (new):
-   `assessed_loss_usd/zig` reduces taxable profit (the base tax is
-   computed on) before tax_payable/aids_levy are calculated, so a loss
-   correctly shrinks both. `withholding_credits_usd/zig` is netted off
-   the cumulative amount due at every quarter checkpoint, the same way
-   previous_qpds_paid already is - it represents tax ZIMRA already holds
-   against this business (e.g. clients withheld 30% for lack of an
-   ITF263 clearance), not a percentage-scaled discount. Both default to
-   0.0, so every existing caller is unaffected.
+Key statutory mechanics:
+1. Paragraph 1A (Foreign currency > 50% of estimated total income):
+   - Apply the 50:50 basis in accounting for tax separately in foreign and local currency.
+   - Prior-year assessed losses b/f and tax computation adjustments reduce the
+     pre-split taxable base BEFORE applying the 50:50 split so assessed losses
+     are not half-discarded by an artificial post-split floor.
+2. Paragraph 1B (Foreign currency <= 50% of estimated total income):
+   - Account for tax independently in the currency of trade: USD revenues,
+     USD deductions, and USD assessed losses produce USD taxable profit; ZiG
+     revenues, ZiG deductions, and ZiG assessed losses produce ZiG taxable profit.
+   - Cross-currency expense pooling is NOT applied under Paragraph 1B.
+3. Zero-income edge case:
+   - When sales and recoupments are zero in both currencies, entered deductions
+     remain in their own actual currency without artificial cross-currency splitting,
+     and taxable profit/tax due equal zero.
+4. Corporate tax = 25% of taxable profit; AIDS levy = 3% of tax payable (25.75%
+   effective). Schedule instalments expose both components explicitly.
+5. Cumulative QPD method (10% / 35% / 65% / 100%) netted against actual prior
+   QPDs confirmed paid and withholding tax credits.
 """
 
 from __future__ import annotations
@@ -109,39 +29,20 @@ from decimal import Decimal, ROUND_HALF_UP, getcontext
 
 from .tax_rules import get_tax_rules
 
-# 50 significant digits is far beyond anything a tax figure needs - it only
-# has to be "large enough that binary/rounding error never surfaces even
-# after several chained operations", and 50 clears that with huge margin.
-# This is set once, at import time, for this module's own calculations.
 getcontext().prec = 50
 
 _CENTS = Decimal("0.01")
 
 
 def _d(value: float | int | str | Decimal) -> Decimal:
-    """
-    Converts any incoming number to Decimal safely.
-
-    Always goes through str() first - NEVER Decimal(some_float) directly.
-    Decimal(0.1) reproduces the float's actual stored binary value
-    (0.1000000000000000055511151231257827021181583404541015625), which
-    defeats the entire purpose of switching to Decimal. str(0.1) gives
-    "0.1", which Decimal parses exactly as the person actually typed it.
-    """
+    """Convert any incoming number to Decimal via str() to avoid binary float drift."""
     if isinstance(value, Decimal):
         return value
     return Decimal(str(value))
 
 
 def _money(value: Decimal) -> float:
-    """
-    Rounds a Decimal to the cent using ROUND_HALF_UP - what ZIMRA and every
-    accounting convention expects, unlike Python's builtin round(), which
-    uses round-half-to-even and can round e.g. 0.125 down instead of up -
-    then converts to a plain float for the public dataclasses, so every
-    existing downstream consumer (Pydantic schemas, JSONB storage, the
-    frontend) keeps working with ordinary numbers exactly as before.
-    """
+    """Round a Decimal to 2 decimal places using ROUND_HALF_UP and return float."""
     return float(value.quantize(_CENTS, rounding=ROUND_HALF_UP))
 
 
@@ -164,53 +65,57 @@ class CurrencyExpenses:
 
 
 @dataclass
-class QpdInput:
+class CurrencyTaxAdjustments:
     """
-    Annual estimates for one business, in both trading currencies.
+    Optional TaRMS / Income Tax Act tax-computation adjustments for one currency.
 
-    Fields stay typed as `float` for backward compatibility with every
-    existing caller (FastAPI/Pydantic passes floats in from JSON) - they
-    are converted to Decimal internally the moment calculate_qpd() runs.
-    Passing a `str` (e.g. "12000.50") or a `Decimal` directly also works
-    and is slightly preferable if a caller ever has the exact string a
-    user typed, since it skips a redundant float round-trip.
+    - `depreciation`, `unapproved_donations`, `entertainment`, `fines_penalties`:
+      non-deductible items already booked inside `other_expenses`. They are
+      removed from deductible expenses (added back to profit).
+    - `recoupments`: taxable asset disposal recoveries added to taxable income.
+    - `exempt_income`: non-taxable receipts included in turnover (deducted).
+    - `finance_costs`, `scrapping_allowance`: additional allowable tax deductions.
     """
+
+    depreciation: float = 0.0
+    unapproved_donations: float = 0.0
+    entertainment: float = 0.0
+    fines_penalties: float = 0.0
+    recoupments: float = 0.0
+    exempt_income: float = 0.0
+    finance_costs: float = 0.0
+    scrapping_allowance: float = 0.0
+
+    def addbacks_total(self) -> Decimal:
+        return (
+            _d(self.depreciation)
+            + _d(self.unapproved_donations)
+            + _d(self.entertainment)
+            + _d(self.fines_penalties)
+        )
+
+
+@dataclass
+class QpdInput:
+    """Annual estimates for one business, in both trading currencies."""
 
     usd_sales: float
     zig_sales: float
-
-    # Tax-year selector for the versioned TaxRuleSet. Defaults to 2026 for
-    # backward compatibility with existing callers; backend callers pass the
-    # persisted request tax_year explicitly.
     tax_year: int = 2026
-
     usd_expenses: CurrencyExpenses = field(default_factory=CurrencyExpenses)
     zig_expenses: CurrencyExpenses = field(default_factory=CurrencyExpenses)
-    exchange_rate: float = 26.8  # ZIG per 1 USD - update to the current interbank rate
-    tax_rate: float = 0.25       # ZIMRA corporate tax rate
-    aids_levy_rate: float = 0.03  # charged on tax payable, not on income
-
-    # Which QPD this calculation is FOR (1=March, 2=June, 3=September,
-    # 4=December). Drives the cumulative-percentage lookup below.
+    exchange_rate: float = 26.8
+    tax_rate: float = 0.25
+    aids_levy_rate: float = 0.03
     quarter: int = 1
-
-    # What was ACTUALLY remitted to ZIMRA for this business/tax year in
-    # every quarter BEFORE this one, combined. Use real payment amounts,
-    # not the previously-calculated theoretical figures - if a business
-    # revised its estimate or under/overpaid, those are what ZIMRA
-    # actually holds on account, and that's what this quarter's payment
-    # must net against.
     previous_qpds_paid_usd: float = 0.0
     previous_qpds_paid_zig: float = 0.0
-
-    # Optional annual adjustments (all default to 0.0 -> byte-for-byte
-    # identical behaviour to every existing caller; only affects output
-    # when a business actually has one of these). New in this revision -
-    # see calculate_qpd() for exactly where each is applied.
-    assessed_loss_usd: float = 0.0        # prior-year assessed tax loss b/f, USD
-    assessed_loss_zig: float = 0.0        # prior-year assessed tax loss b/f, ZIG
-    withholding_credits_usd: float = 0.0  # WHT already suffered (e.g. no ITF263), USD
-    withholding_credits_zig: float = 0.0  # WHT already suffered (e.g. no ITF263), ZIG
+    assessed_loss_usd: float = 0.0
+    assessed_loss_zig: float = 0.0
+    withholding_credits_usd: float = 0.0
+    withholding_credits_zig: float = 0.0
+    usd_adjustments: CurrencyTaxAdjustments = field(default_factory=CurrencyTaxAdjustments)
+    zig_adjustments: CurrencyTaxAdjustments = field(default_factory=CurrencyTaxAdjustments)
 
 
 @dataclass
@@ -221,6 +126,11 @@ class QpdInstalment:
     zig: float
     usd_paid: float = 0.0
     zig_paid: float = 0.0
+    income_tax_usd: float = 0.0
+    income_tax_zig: float = 0.0
+    aids_levy_usd: float = 0.0
+    aids_levy_zig: float = 0.0
+    return_date: str | None = None
 
     @property
     def usd_balance(self) -> float:
@@ -251,7 +161,6 @@ class QpdResult:
     total_tax_zig: float
     schedule: list[QpdInstalment]
 
-    # --- The actual amount owed THIS quarter (the headline figure) ---
     quarter: int
     due_date: str
     cumulative_percentage: float
@@ -261,6 +170,55 @@ class QpdResult:
     previous_paid_zig: float
     net_payable_usd: float
     net_payable_zig: float
+    rule_mode: str = "50_50_basis"
+    return_due_date: str | None = None
+    own_taxable_profit_usd: float = 0.0
+    own_taxable_profit_zig: float = 0.0
+
+
+def _validate_adjustments(
+    label: str,
+    sales: Decimal,
+    expenses: CurrencyExpenses,
+    adj: CurrencyTaxAdjustments,
+) -> tuple[Decimal, Decimal]:
+    fields = (
+        adj.depreciation,
+        adj.unapproved_donations,
+        adj.entertainment,
+        adj.fines_penalties,
+        adj.recoupments,
+        adj.exempt_income,
+        adj.finance_costs,
+        adj.scrapping_allowance,
+    )
+    if any(_d(v) < 0 for v in fields):
+        raise ValueError(f"{label} tax adjustment figures cannot be negative")
+
+    addbacks = adj.addbacks_total()
+    other_exp = _d(expenses.other_expenses)
+    if addbacks > other_exp:
+        raise ValueError(
+            f"{label} non-deductible add-backs ({float(addbacks):,.2f}) cannot exceed "
+            f"other expenses entered ({float(other_exp):,.2f})"
+        )
+
+    exempt = _d(adj.exempt_income)
+    if exempt > sales:
+        raise ValueError(
+            f"{label} exempt income ({float(exempt):,.2f}) cannot exceed sales entered ({float(sales):,.2f})"
+        )
+
+    raw_income = sales - exempt + _d(adj.recoupments)
+    raw_deductions = (
+        _d(expenses.cost_of_sales)
+        + _d(expenses.salaries)
+        + (other_exp - addbacks)
+        + _d(adj.finance_costs)
+        + _d(adj.scrapping_allowance)
+        + _d(expenses.capital_allowances)
+    )
+    return raw_income, raw_deductions
 
 
 def calculate_qpd(data: QpdInput) -> QpdResult:
@@ -273,11 +231,23 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
     if usd_sales < 0 or zig_sales < 0:
         raise ValueError("sales figures cannot be negative")
 
+    if any(
+        _d(v) < 0
+        for v in (
+            data.usd_expenses.cost_of_sales,
+            data.usd_expenses.salaries,
+            data.usd_expenses.other_expenses,
+            data.usd_expenses.capital_allowances,
+            data.zig_expenses.cost_of_sales,
+            data.zig_expenses.salaries,
+            data.zig_expenses.other_expenses,
+            data.zig_expenses.capital_allowances,
+        )
+    ):
+        raise ValueError("expense figures cannot be negative")
+
     rules = get_tax_rules(data.tax_year)
 
-    # User-supplied rates remain supported for backward compatibility and
-    # deliberate overrides. When the caller uses the registry defaults, the
-    # values are identical to the selected tax year's verified rule set.
     tax_rate = _d(data.tax_rate)
     aids_levy_rate = _d(data.aids_levy_rate)
 
@@ -301,86 +271,69 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
     if previous_paid_usd < 0 or previous_paid_zig < 0:
         raise ValueError("previous_qpds_paid_usd/zig cannot be negative")
 
+    raw_income_usd, raw_ded_usd = _validate_adjustments(
+        "USD", usd_sales, data.usd_expenses, data.usd_adjustments
+    )
+    raw_income_zig, raw_ded_zig = _validate_adjustments(
+        "ZiG", zig_sales, data.zig_expenses, data.zig_adjustments
+    )
+
     ZERO = Decimal(0)
     HALF = Decimal("0.5")
 
-    # --- Currency normalisation (ITF12C rows 6-7) ---
-    zig_sales_in_usd = zig_sales / exchange_rate
-    total_income_usd = usd_sales + zig_sales_in_usd  # ITF12C H7
+    own_taxable_usd = max(ZERO, raw_income_usd - raw_ded_usd - assessed_loss_usd_in)
+    own_taxable_zig = max(ZERO, raw_income_zig - raw_ded_zig - assessed_loss_zig_in)
 
-    # --- Currency ratios (ITF12C row 8) ---
-    usd_ratio = usd_sales / total_income_usd if total_income_usd > ZERO else ZERO
-    zig_ratio = zig_sales_in_usd / total_income_usd if total_income_usd > ZERO else ZERO
+    # --- Currency normalisation (Public Notices 17, 36 & 58 of 2026) ---
+    zig_income_in_usd = raw_income_zig / exchange_rate
+    total_income_usd = raw_income_usd + zig_income_in_usd
 
-    # --- Public Notice 71 50/50 capping rule (ITF12C row 9) ---
-    # Cap applies ONLY when USD is the dominant trading currency
-    # (D9: =IF(D8>F8, 0.5, D8)  /  F9: =IF(D8>F8, 0.5, F8)).
-    # If ZIG is dominant or equal, tax uses the real currency-of-trade ratio, uncapped.
-    #
-    # Zero-income edge case (fix, not present in the raw workbook - the raw
-    # sheet would show #DIV/0! here since D8/F8 = D7/H7 with H7=0): when a
-    # business has $0 sales in BOTH currencies but has real entered expenses
-    # (e.g. a new business's first quarter, spent before selling anything),
-    # usd_ratio and zig_ratio both default to 0, and 0 > 0 is False, so
-    # without this branch the code would fall into the "else" and set
-    # payment_ratio_usd/zig to 0 as well - silently zeroing out
-    # adjusted_deductions even though real expenses were entered. The final
-    # tax is 0 either way (taxable profit is clamped at 0 below regardless
-    # of how the ratio splits), but the *displayed* "Adjusted deductions"
-    # figure would misleadingly show $0, which looks like data loss to the
-    # user. Defaulting to 50/50 here keeps that figure honest without
-    # changing the tax outcome.
+    usd_ratio = raw_income_usd / total_income_usd if total_income_usd > ZERO else ZERO
+    zig_ratio = zig_income_in_usd / total_income_usd if total_income_usd > ZERO else ZERO
+
     if total_income_usd == ZERO:
+        rule_mode = "zero_income"
+        payment_ratio_usd = ZERO
+        payment_ratio_zig = ZERO
+        adjusted_income_usd = ZERO
+        adjusted_income_zig = ZERO
+        adjusted_deductions_usd = raw_ded_usd
+        adjusted_deductions_zig = raw_ded_zig
+        taxable_profit_usd = ZERO
+        taxable_profit_zig = ZERO
+    elif usd_ratio > rules.foreign_currency_threshold:
+        # Paragraph 1A (> 50% USD): apply 50:50 basis AFTER applying assessed losses
+        # to the pre-split taxable base.
+        rule_mode = "50_50_basis"
         payment_ratio_usd = HALF
         payment_ratio_zig = HALF
-    elif usd_ratio > zig_ratio:
-        payment_ratio_usd = HALF
-        payment_ratio_zig = HALF
+
+        total_ded_eq = raw_ded_usd + raw_ded_zig / exchange_rate
+        total_loss_eq = assessed_loss_usd_in + assessed_loss_zig_in / exchange_rate
+
+        adjusted_income_usd = HALF * total_income_usd
+        adjusted_income_zig = HALF * total_income_usd * exchange_rate
+        adjusted_deductions_usd = HALF * total_ded_eq
+        adjusted_deductions_zig = HALF * total_ded_eq * exchange_rate
+
+        pre_loss_profit_eq = max(ZERO, total_income_usd - total_ded_eq)
+        net_taxable_eq = max(ZERO, pre_loss_profit_eq - total_loss_eq)
+
+        taxable_profit_usd = HALF * net_taxable_eq
+        taxable_profit_zig = HALF * net_taxable_eq * exchange_rate
     else:
+        # Paragraph 1B (<= 50% USD): account independently in the currency of trade.
+        rule_mode = "currency_of_trade"
         payment_ratio_usd = usd_ratio
         payment_ratio_zig = zig_ratio
+        adjusted_income_usd = raw_income_usd
+        adjusted_income_zig = raw_income_zig
+        adjusted_deductions_usd = raw_ded_usd
+        adjusted_deductions_zig = raw_ded_zig
+        taxable_profit_usd = own_taxable_usd
+        taxable_profit_zig = own_taxable_zig
 
-    # --- Expense lines, converted to a USD-equivalent baseline (ITF12C column H) ---
-    def usd_equiv(usd_amount: float, zig_amount: float) -> Decimal:
-        return _d(usd_amount) + _d(zig_amount) / exchange_rate
-
-    cos_usd_equiv = usd_equiv(data.usd_expenses.cost_of_sales, data.zig_expenses.cost_of_sales)
-    sal_usd_equiv = usd_equiv(data.usd_expenses.salaries, data.zig_expenses.salaries)
-    oth_usd_equiv = usd_equiv(data.usd_expenses.other_expenses, data.zig_expenses.other_expenses)
-    cap_usd_equiv = usd_equiv(data.usd_expenses.capital_allowances, data.zig_expenses.capital_allowances)
-
-    # --- Adjusted income (ITF12C row 20: D20 =D9*H7 / F20 =F9*H7*G6) ---
-    adjusted_income_usd = payment_ratio_usd * total_income_usd
-    adjusted_income_zig = payment_ratio_zig * total_income_usd * exchange_rate
-
-    # --- Adjusted deductions (ITF12C rows 22-29, each re-split by the payment ratio) ---
-    def split(line_usd_equiv: Decimal) -> tuple[Decimal, Decimal]:
-        return (
-            payment_ratio_usd * line_usd_equiv,
-            payment_ratio_zig * line_usd_equiv * exchange_rate,
-        )
-
-    cos_u, cos_z = split(cos_usd_equiv)
-    sal_u, sal_z = split(sal_usd_equiv)
-    oth_u, oth_z = split(oth_usd_equiv)
-    cap_u, cap_z = split(cap_usd_equiv)
-
-    adjusted_deductions_usd = cos_u + sal_u + oth_u + cap_u  # ITF12C D21
-    adjusted_deductions_zig = cos_z + sal_z + oth_z + cap_z  # ITF12C F21
-
-    # --- Taxable profit (ITF12C row 30) ---
-    taxable_profit_usd = max(ZERO, adjusted_income_usd - adjusted_deductions_usd)
-    taxable_profit_zig = max(ZERO, adjusted_income_zig - adjusted_deductions_zig)
-
-    # --- Assessed losses b/f (new) ---
-    # Reduces the taxable BASE before tax is computed on it, not a credit
-    # bolted onto the tax figure afterward - so it correctly flows through
-    # into a smaller AIDS levy too (3% of a smaller tax_payable), exactly
-    # as ZIMRA's own ITF12C treats a loss carried forward.
-    taxable_profit_usd = max(ZERO, taxable_profit_usd - assessed_loss_usd_in)
-    taxable_profit_zig = max(ZERO, taxable_profit_zig - assessed_loss_zig_in)
-
-    # --- Tax payable + AIDS levy (ITF12C rows 31-33) ---
+    # --- Tax payable + AIDS levy ---
     tax_payable_usd = taxable_profit_usd * tax_rate
     tax_payable_zig = taxable_profit_zig * tax_rate
     aids_levy_usd = tax_payable_usd * aids_levy_rate
@@ -388,33 +341,24 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
     total_tax_usd = tax_payable_usd + aids_levy_usd
     total_tax_zig = tax_payable_zig + aids_levy_zig
 
-    # --- QPD schedule (ITF12C rows 36-39, fixed: no dead E-column reference) ---
-    # This is the ONE place money gets rounded to the cent - via _money()
-    # (Decimal ROUND_HALF_UP), replacing the old round(x, 2) (banker's
-    # rounding). Everything above stays at full Decimal precision right up
-    # until this point.
     schedule = [
         QpdInstalment(
             f"Q{q} - {rules.qpd_rules[q].payment_date}",
             float(rules.qpd_rules[q].installment_percentage),
             _money(total_tax_usd * rules.qpd_rules[q].installment_percentage),
             _money(total_tax_zig * rules.qpd_rules[q].installment_percentage),
+            income_tax_usd=_money(tax_payable_usd * rules.qpd_rules[q].installment_percentage),
+            income_tax_zig=_money(tax_payable_zig * rules.qpd_rules[q].installment_percentage),
+            aids_levy_usd=_money(aids_levy_usd * rules.qpd_rules[q].installment_percentage),
+            aids_levy_zig=_money(aids_levy_zig * rules.qpd_rules[q].installment_percentage),
+            return_date=rules.qpd_rules[q].return_date,
         )
         for q in (1, 2, 3, 4)
     ]
 
-    # --- Cumulative amount actually due THIS quarter (fixes the workbook's
-    # flat-share bug: see module docstring section 5). Uses the CURRENT
-    # estimate's total_tax, cumulative-to-date, minus what was genuinely
-    # paid in prior quarters - not a fixed slice of a number frozen at Q1. ---
     cumulative_pct = cumulative_percentages[data.quarter]
     cumulative_due_usd = total_tax_usd * cumulative_pct
     cumulative_due_zig = total_tax_zig * cumulative_pct
-    # Withholding tax credits (new): WHT already suffered this tax year
-    # (e.g. a client withheld 30% for lack of an ITF263 tax clearance) is
-    # tax ZIMRA already holds on your account, so it's netted off exactly
-    # like previous_qpds_paid - a flat reduction against the cumulative
-    # due at every checkpoint, not prorated by the quarter's percentage.
     net_payable_usd = max(ZERO, cumulative_due_usd - previous_paid_usd - withholding_credits_usd_in)
     net_payable_zig = max(ZERO, cumulative_due_zig - previous_paid_zig - withholding_credits_zig_in)
 
@@ -445,20 +389,16 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
         previous_paid_zig=_money(previous_paid_zig),
         net_payable_usd=_money(net_payable_usd),
         net_payable_zig=_money(net_payable_zig),
+        rule_mode=rule_mode,
+        return_due_date=rules.qpd_return_dates[data.quarter],
+        own_taxable_profit_usd=float(own_taxable_usd),
+        own_taxable_profit_zig=float(own_taxable_zig),
     )
 
 
 def apply_payments(
     schedule: list[QpdInstalment], usd_paid: list[float], zig_paid: list[float]
 ) -> list[QpdInstalment]:
-    """
-    Working replacement for the original 'QPD Payments Made' section, which
-    never actually computed anything (rows 41-46 referenced blank cells).
-
-    usd_paid / zig_paid: amounts actually paid for Q1..Q4, in order. Pass 0
-    for any quarter not yet paid. Returns the same instalments with
-    usd_paid/zig_paid/usd_balance/zig_balance filled in.
-    """
     if len(usd_paid) != len(schedule) or len(zig_paid) != len(schedule):
         raise ValueError("usd_paid and zig_paid must have one entry per instalment")
 
@@ -470,18 +410,6 @@ def apply_payments(
 
 
 def project_annual_from_quarter(quarter_value: float, quarters_elapsed: int = 1) -> float:
-    """
-    Reproduces the workbook's annualisation shortcut (USD/ZIG sheets, column H):
-    assume the remaining quarters mirror the quarter(s) already observed.
-
-    This is a provisional *estimate* aid, not a ZIMRA rule, and never feeds
-    into the tax-critical calculation chain above - it stays on plain
-    float arithmetic intentionally, since a single divide-then-multiply
-    has no meaningful precision risk on its own.
-
-    Swap in real quarterly figures as the year progresses instead of relying
-    on this projection past Q1.
-    """
     if quarters_elapsed <= 0:
         raise ValueError("quarters_elapsed must be at least 1")
     return (quarter_value / quarters_elapsed) * 4

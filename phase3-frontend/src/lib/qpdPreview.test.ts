@@ -7,7 +7,7 @@ import {
   computePriorConfirmedPaid,
   parseMonthlySalesCsv,
 } from "./qpdPreview";
-import { emptyExpenses, QpdCalculationOut } from "./types";
+import { emptyAdjustments, emptyExpenses, QpdCalculationOut } from "./types";
 import { calculateQpd } from "./zimraMath";
 
 function makeCalc(overrides: Partial<QpdCalculationOut> = {}): QpdCalculationOut {
@@ -214,3 +214,119 @@ test("buildRevisePrefill preserves all inputs and confirmed payment status", () 
 test("computeEffectiveTaxRatePct computes corporate + AIDS levy correctly", () => {
   assert.equal(Number(computeEffectiveTaxRatePct(25, 3).toFixed(4)), 25.75);
 });
+
+test("assessed loss under 50:50 rule reduces taxable profit BEFORE the split", () => {
+  const preview = computeLiveQpdPreview({
+    taxYear: 2026,
+    quarter: 1,
+    usdSales: 500000,
+    zigSales: 0,
+    usdExpenses: { cost_of_sales: 400000, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+    zigExpenses: emptyExpenses(),
+    exchangeRate: 26.8,
+    taxRatePct: 25,
+    aidsLevyPct: 3,
+    assessedLossUsd: 80000,
+    assessedLossZig: 0,
+    withholdingCreditsUsd: 0,
+    withholdingCreditsZig: 0,
+    calculations: [],
+  });
+  assert.equal(preview.ok, true);
+  if (!preview.ok) return;
+  assert.equal(preview.ruleMode, "50_50_basis");
+  assert.equal(preview.result.taxable_profit_usd, 10000);
+  assert.equal(preview.result.taxable_profit_zig, 268000);
+  assert.equal(preview.result.total_tax_usd, 2575);
+  assert.equal(preview.result.total_tax_zig, 69010);
+});
+
+test("Paragraph 1B (USD <= 50%) isolates USD and ZiG revenues and expenses independently", () => {
+  const preview = computeLiveQpdPreview({
+    taxYear: 2026,
+    quarter: 1,
+    usdSales: 10000,
+    zigSales: 804000, // 25% USD / 75% ZiG at 26.8
+    usdExpenses: { cost_of_sales: 4000, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+    zigExpenses: { cost_of_sales: 200000, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+    exchangeRate: 26.8,
+    taxRatePct: 25,
+    aidsLevyPct: 3,
+    assessedLossUsd: 0,
+    assessedLossZig: 0,
+    withholdingCreditsUsd: 0,
+    withholdingCreditsZig: 0,
+    calculations: [],
+  });
+  assert.equal(preview.ok, true);
+  if (!preview.ok) return;
+  assert.equal(preview.ruleMode, "currency_of_trade");
+  assert.equal(preview.result.adjusted_income_usd, 10000);
+  assert.equal(preview.result.adjusted_deductions_usd, 4000);
+  assert.equal(preview.result.taxable_profit_usd, 6000);
+  assert.equal(preview.result.adjusted_income_zig, 804000);
+  assert.equal(preview.result.adjusted_deductions_zig, 200000);
+  assert.equal(preview.result.taxable_profit_zig, 604000);
+});
+
+test("tax computation add-backs, recoupments, 2026 return dates, and IT/AL breakdown work accurately", () => {
+  const preview = computeLiveQpdPreview({
+    taxYear: 2026,
+    quarter: 1,
+    usdSales: 100000,
+    zigSales: 0,
+    usdExpenses: { cost_of_sales: 0, salaries: 0, other_expenses: 20000, capital_allowances: 0 },
+    zigExpenses: emptyExpenses(),
+    usdAdjustments: {
+      ...emptyAdjustments(),
+      depreciation: 2000,
+      fines_penalties: 1000,
+      recoupments: 5000,
+      exempt_income: 3000,
+      finance_costs: 1000,
+      scrapping_allowance: 500,
+    },
+    exchangeRate: 26.8,
+    taxRatePct: 25,
+    aidsLevyPct: 3,
+    assessedLossUsd: 0,
+    assessedLossZig: 0,
+    withholdingCreditsUsd: 0,
+    withholdingCreditsZig: 0,
+    calculations: [],
+  });
+  assert.equal(preview.ok, true);
+  if (!preview.ok) return;
+  assert.equal(preview.result.adjusted_income_usd, 51000);
+  assert.equal(preview.result.adjusted_deductions_usd, 9250);
+  assert.deepEqual(
+    preview.result.schedule.map((s) => s.return_date),
+    ["20 March", "20 June", "20 September", "15 December"]
+  );
+  assert.ok((preview.result.schedule[0].income_tax_usd ?? 0) > 0);
+  assert.ok((preview.result.schedule[0].aids_levy_usd ?? 0) > 0);
+});
+
+test("preview rejects add-backs exceeding other expenses entered", () => {
+  const preview = computeLiveQpdPreview({
+    taxYear: 2026,
+    quarter: 1,
+    usdSales: 10000,
+    zigSales: 0,
+    usdExpenses: { cost_of_sales: 0, salaries: 0, other_expenses: 500, capital_allowances: 0 },
+    zigExpenses: emptyExpenses(),
+    usdAdjustments: { ...emptyAdjustments(), depreciation: 600 },
+    exchangeRate: 26.8,
+    taxRatePct: 25,
+    aidsLevyPct: 3,
+    assessedLossUsd: 0,
+    assessedLossZig: 0,
+    withholdingCreditsUsd: 0,
+    withholdingCreditsZig: 0,
+    calculations: [],
+  });
+  assert.equal(preview.ok, false);
+  if (preview.ok) return;
+  assert.match(preview.reason, /exceed other expenses/i);
+});
+

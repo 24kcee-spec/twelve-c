@@ -21,6 +21,7 @@ export const cacheKeys = {
   monthlyIncome: (businessId: string, taxYear: number) => `business:${businessId}:monthly:${taxYear}`,
   assets: (businessId: string) => `business:${businessId}:assets`,
   allowance: (businessId: string, taxYear: number) => `business:${businessId}:allowance:${taxYear}`,
+  plugins: () => "plugins",
 };
 
 function notifyListeners(changedKey: string) {

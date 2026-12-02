@@ -3,6 +3,7 @@ import autoTable from "jspdf-autotable";
 import { Business, QpdCalculationOut } from "@/lib/types";
 import { money, percent } from "@/lib/format";
 
+const RETURN_DATES = ["20 March", "20 June", "20 September", "15 December"];
 const DUE_DATES = ["25 March", "25 June", "25 September", "20 December"];
 const IS_USD = "USD" as const;
 const IS_ZIG = "ZIG" as const;
@@ -104,12 +105,20 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   const bodyStyles = { fontSize: 10, cellPadding: 5, textColor: INK, lineColor: LINE, lineWidth: 0.4 };
   const alternateRowStyles = { fillColor: PAPER };
 
+  const ruleModeLabel =
+    r.rule_mode === "50_50_basis"
+      ? "Par. 1A (50:50 basis · PN 17/36/58 of 2026)"
+      : r.rule_mode === "currency_of_trade"
+        ? "Par. 1B (Currency of trade · PN 17/36/58 of 2026)"
+        : "Zero income (separated by currency)";
+
   // --- Rates applied ---
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
-    head: [["Rates applied", "Value"]],
+    head: [["Rates & basis applied", "Value"]],
     body: [
+      ["Assessment basis", ruleModeLabel],
       ["Exchange rate (ZiG per USD)", String(exchangeRate)],
       ["Corporate tax rate", percent(taxRate)],
       ["AIDS levy (on tax payable)", percent(aidsLevyRate)],
@@ -150,16 +159,29 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   y = doc.lastAutoTable.finalY + 24;
 
   // --- QPD schedule ---
+  const taxRatio =
+    r.total_tax_usd > 0
+      ? r.tax_payable_usd / r.total_tax_usd
+      : r.total_tax_zig > 0
+        ? r.tax_payable_zig / r.total_tax_zig
+        : 1 / 1.03;
+
   const scheduleRows = r.schedule.map((inst, i) => {
     const usdBalance = inst.usd_balance ?? inst.usd - (inst.usd_paid ?? 0);
     const zigBalance = inst.zig_balance ?? inst.zig - (inst.zig_paid ?? 0);
     const paid = usdBalance <= 0.01 && zigBalance <= 0.01;
+    const retDate = inst.return_date ?? RETURN_DATES[i] ?? "";
+    const payDate = DUE_DATES[i] ?? inst.label;
+    const itUsd = inst.income_tax_usd ?? Math.round(inst.usd * taxRatio * 100) / 100;
+    const alUsd = inst.aids_levy_usd ?? Math.max(0, Math.round((inst.usd - itUsd) * 100) / 100);
+    const itZig = inst.income_tax_zig ?? Math.round(inst.zig * taxRatio * 100) / 100;
+    const alZig = inst.aids_levy_zig ?? Math.max(0, Math.round((inst.zig - itZig) * 100) / 100);
     return [
       `Q${i + 1}`,
-      DUE_DATES[i] ?? inst.label,
+      `Ret ${retDate}\nPay ${payDate}`,
       `${Math.round(inst.percentage * 100)}%`,
-      money(inst.usd, IS_USD),
-      money(inst.zig, IS_ZIG),
+      `${money(inst.usd, IS_USD)}\n(IT ${money(itUsd, IS_USD)} + AL ${money(alUsd, IS_USD)})`,
+      `${money(inst.zig, IS_ZIG)}\n(IT ${money(itZig, IS_ZIG)} + AL ${money(alZig, IS_ZIG)})`,
       paid ? "Paid" : `${money(usdBalance, IS_USD)} / ${money(zigBalance, IS_ZIG)}`,
     ];
   });
@@ -167,10 +189,10 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
-    head: [["QPD schedule", "Due date", "%", "USD", "ZiG", "Balance"]],
+    head: [["QPD", "Return / Pay", "%", "USD (IT + AL)", "ZiG (IT + AL)", "Balance"]],
     body: scheduleRows,
     theme: "plain",
-    styles: bodyStyles,
+    styles: { ...bodyStyles, fontSize: 8.5 },
     headStyles: sectionHeadStyles,
     alternateRowStyles,
     columnStyles: {

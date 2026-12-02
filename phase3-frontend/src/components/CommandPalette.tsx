@@ -230,6 +230,11 @@ export function CommandPalette({
           router.push("/learn");
           return;
         }
+        if (keyLower === "p") {
+          event.preventDefault();
+          router.push("/integrations");
+          return;
+        }
         if (keyLower === "a" && !isStudyGuest) {
           event.preventDefault();
           router.push("/account");

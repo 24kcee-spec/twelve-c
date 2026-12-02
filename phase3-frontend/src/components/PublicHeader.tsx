@@ -124,7 +124,7 @@ export function PublicHeader() {
             {user ? (
               <Link
                 href="/dashboard"
-                className="inline-flex h-10 items-center whitespace-nowrap rounded-md bg-ink px-3.5 text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
+                className="inline-flex h-10 items-center whitespace-nowrap rounded-md bg-ink px-3.5 text-sm font-semibold text-paper transition hover:bg-seal hover:text-paper"
               >
                 <span className="hidden sm:inline">Back to dashboard</span>
                 <span className="sm:hidden">Dashboard</span>
@@ -139,7 +139,7 @@ export function PublicHeader() {
                 </Link>
                 <Link
                   href="/register"
-                  className="inline-flex h-10 items-center whitespace-nowrap rounded-md bg-ink px-3.5 text-sm font-semibold text-paper transition hover:bg-seal hover:text-ink"
+                  className="inline-flex h-10 items-center whitespace-nowrap rounded-md bg-ink px-3.5 text-sm font-semibold text-paper transition hover:bg-seal hover:text-paper"
                 >
                   Get started
                 </Link>

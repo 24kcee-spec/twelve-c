@@ -4,10 +4,12 @@ function moneyInput({
   value,
   onChange,
   accent,
+  ariaLabel,
 }: {
   value: number;
   onChange: (v: number) => void;
   accent: "usd" | "zig";
+  ariaLabel: string;
 }) {
   const display = value === 0 ? "" : String(value);
   return (
@@ -15,6 +17,7 @@ function moneyInput({
       type="number"
       step="0.01"
       min={0}
+      aria-label={ariaLabel}
       value={display}
       placeholder="0.00"
       onChange={(e) => onChange(parseFloat(e.target.value) || 0)}
@@ -39,15 +42,17 @@ export function CurrencyPairInput({
   onZigChange: (v: number) => void;
 }) {
   return (
-    <div className="grid grid-cols-[1fr_auto_auto] items-center gap-3 border-b border-line py-2 last:border-b-0">
+    <div className="grid grid-cols-1 gap-2 border-b border-line py-2.5 last:border-b-0 sm:grid-cols-[1fr_auto_auto] sm:items-center sm:gap-3 sm:py-2">
       <span className="text-sm text-ink-soft">{label}</span>
-      <div className="flex items-center gap-1">
-        <span className="font-mono text-xs text-usd">USD</span>
-        {moneyInput({ value: usdValue, onChange: onUsdChange, accent: "usd" })}
-      </div>
-      <div className="flex items-center gap-1">
-        <span className="font-mono text-xs text-zig">ZiG</span>
-        {moneyInput({ value: zigValue, onChange: onZigChange, accent: "zig" })}
+      <div className="flex flex-wrap items-center gap-3 sm:contents">
+        <div className="flex items-center gap-1">
+          <span className="font-mono text-xs text-usd">USD</span>
+          {moneyInput({ value: usdValue, onChange: onUsdChange, accent: "usd", ariaLabel: `${label} USD` })}
+        </div>
+        <div className="flex items-center gap-1">
+          <span className="font-mono text-xs text-zig">ZiG</span>
+          {moneyInput({ value: zigValue, onChange: onZigChange, accent: "zig", ariaLabel: `${label} ZiG` })}
+        </div>
       </div>
     </div>
   );
