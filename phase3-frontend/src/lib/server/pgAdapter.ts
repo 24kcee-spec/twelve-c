@@ -15,7 +15,6 @@ const PLACEHOLDER_HOSTS = new Set(["host", "your-host", "db_host", "placeholder"
 const globalForPg = globalThis as unknown as {
   __twelveCPgPool?: Pool;
   __twelveCPgSchemaReady?: Promise<boolean>;
-  __twelveCPgFailed?: boolean;
 };
 
 export function normalizePgConnectionString(raw: string | undefined): string | null {
@@ -35,9 +34,7 @@ export function normalizePgConnectionString(raw: string | undefined): string | n
 }
 
 export function isPgEnabled(): boolean {
-  return Boolean(
-    !globalForPg.__twelveCPgFailed && normalizePgConnectionString(process.env.DATABASE_URL)
-  );
+  return Boolean(normalizePgConnectionString(process.env.DATABASE_URL));
 }
 
 function getPool(): Pool {
@@ -159,8 +156,12 @@ export async function ensurePgSchema(): Promise<boolean> {
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        console.warn("[Twelve C] PostgreSQL unavailable; using in-memory store:", msg);
-        globalForPg.__twelveCPgFailed = true;
+        console.error(
+          "[Twelve C] PostgreSQL unavailable; persistent API requests will be rejected until storage recovers:",
+          msg
+        );
+        // Do not poison this warm serverless instance after one transient
+        // connection failure. The next request should be allowed to retry.
         globalForPg.__twelveCPgSchemaReady = undefined;
         return false;
       }
