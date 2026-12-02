@@ -45,6 +45,11 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
   text = "continue_with",
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const onSuccessRef = useRef(onSuccess);
+  const onErrorRef = useRef(onError);
+  onSuccessRef.current = onSuccess;
+  onErrorRef.current = onError;
+
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
   const { resolvedTheme } = useTheme();
 
@@ -55,11 +60,9 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
 
     const handleCredential = (response: GoogleCredentialResponse) => {
       if (response?.credential) {
-        if (onSuccess) {
-          onSuccess(response.credential);
-        }
-      } else if (onError) {
-        onError(new Error("No credential returned from Google Sign-In"));
+        onSuccessRef.current?.(response.credential);
+      } else {
+        onErrorRef.current?.(new Error("No credential returned from Google Sign-In"));
       }
     };
 
@@ -73,18 +76,28 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
         return false;
       }
 
-      window.google.accounts.id.initialize({
-        client_id: clientId,
-        callback: handleCredential,
-      });
+      try {
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: handleCredential,
+        });
 
-      containerRef.current.innerHTML = "";
-      window.google.accounts.id.renderButton(containerRef.current, {
-        theme: resolvedTheme === "dark" ? "filled_black" : "outline",
-        size: "large",
-        text,
-        width: "100%",
-      });
+        const width = Math.min(
+          400,
+          Math.max(240, Math.floor(containerRef.current.clientWidth || 320))
+        );
+        containerRef.current.innerHTML = "";
+        window.google.accounts.id.renderButton(containerRef.current, {
+          theme: resolvedTheme === "dark" ? "filled_black" : "outline",
+          size: "large",
+          text,
+          width,
+        });
+      } catch (err) {
+        onErrorRef.current?.(
+          err instanceof Error ? err : new Error("Failed to render Google Sign-In button")
+        );
+      }
 
       return true;
     }
@@ -105,7 +118,7 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [clientId, onSuccess, onError, text, resolvedTheme]);
+  }, [clientId, text, resolvedTheme]);
 
   if (!clientId) {
     return (
