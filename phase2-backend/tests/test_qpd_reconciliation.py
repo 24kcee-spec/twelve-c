@@ -248,3 +248,101 @@ async def test_confirmed_payment_propagates_into_next_quarters_calculation(clien
     # The year breakdown view must agree with what the engine actually used.
     breakdown = await get_tax_year_breakdown(db_session, business_id, 2026)
     assert breakdown.quarters[0].actual_usd_paid == pytest.approx(confirmed_q1_usd)
+
+
+async def _set_calculation_created_at(db_session, calculation_id: str, seconds_ahead: int) -> None:
+    # SQLite's CURRENT_TIMESTAMP has second-level resolution in tests. Give
+    # each revised row a deterministic later timestamp so "latest run wins"
+    # is independent of timing on the test machine.
+    result = await db_session.execute(
+        select(QpdCalculation).where(QpdCalculation.id == uuid.UUID(calculation_id))
+    )
+    record = result.scalar_one()
+    record.created_at = datetime.now(timezone.utc) + timedelta(seconds=seconds_ahead)
+    await db_session.commit()
+
+
+async def test_revised_quarter_only_carries_latest_confirmed_payment(client, db_session):
+    headers = await _auth_headers(client, "revision-paid@example.com")
+    created = await client.post("/businesses", headers=headers, json={"name": "Revision Paid Co"})
+    business_id = uuid.UUID(created.json()["id"])
+
+    original = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json=_calc_payload(1, "Q1", usd_sales=100_000),
+    )
+    assert original.status_code == 201, original.text
+    old_paid = 400.0
+    old_confirmation = await client.post(
+        f"/businesses/{business_id}/qpd-calculations/{original.json()['id']}/confirm-payment",
+        headers=headers,
+        json={"actual_usd_paid": old_paid, "actual_zig_paid": 0},
+    )
+    assert old_confirmation.status_code == 200, old_confirmation.text
+
+    revised = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json=_calc_payload(1, "Q1", usd_sales=150_000),
+    )
+    assert revised.status_code == 201, revised.text
+    await _set_calculation_created_at(db_session, revised.json()["id"], 10)
+
+    revised_paid = 650.0
+    revised_confirmation = await client.post(
+        f"/businesses/{business_id}/qpd-calculations/{revised.json()['id']}/confirm-payment",
+        headers=headers,
+        json={"actual_usd_paid": revised_paid, "actual_zig_paid": 0},
+    )
+    assert revised_confirmation.status_code == 200, revised_confirmation.text
+
+    q2 = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json=_calc_payload(2, "Q2", usd_sales=150_000),
+    )
+    assert q2.status_code == 201, q2.text
+    assert q2.json()["result_json"]["previous_paid_usd"] == pytest.approx(revised_paid)
+    assert q2.json()["result_json"]["previous_paid_usd"] != pytest.approx(old_paid + revised_paid)
+
+
+async def test_unconfirmed_latest_revision_does_not_carry_superseded_payment(client, db_session):
+    headers = await _auth_headers(client, "revision-cleared@example.com")
+    created = await client.post("/businesses", headers=headers, json={"name": "Revision Cleared Co"})
+    business_id = uuid.UUID(created.json()["id"])
+
+    original = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json=_calc_payload(1, "Q1", usd_sales=100_000),
+    )
+    assert original.status_code == 201, original.text
+    old_confirmation = await client.post(
+        f"/businesses/{business_id}/qpd-calculations/{original.json()['id']}/confirm-payment",
+        headers=headers,
+        json={"actual_usd_paid": 400.0, "actual_zig_paid": 0},
+    )
+    assert old_confirmation.status_code == 200, old_confirmation.text
+
+    # This represents revising a QPD and explicitly clearing its previous
+    # payment confirmation so the user can re-enter the amount actually paid.
+    revised = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json=_calc_payload(1, "Q1", usd_sales=125_000),
+    )
+    assert revised.status_code == 201, revised.text
+    await _set_calculation_created_at(db_session, revised.json()["id"], 10)
+
+    q2 = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json=_calc_payload(2, "Q2", usd_sales=125_000),
+    )
+    assert q2.status_code == 201, q2.text
+    assert q2.json()["result_json"]["previous_paid_usd"] == 0.0
+
+    breakdown = await get_tax_year_breakdown(db_session, business_id, 2026)
+    assert breakdown.quarters_unconfirmed == [1, 2]
+    assert breakdown.total_remitted_usd == 0.0

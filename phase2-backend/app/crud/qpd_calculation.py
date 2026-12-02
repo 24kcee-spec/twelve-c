@@ -40,15 +40,18 @@ async def _sum_actual_paid_before_quarter(
     quarter(s) - previous paid may be incomplete" rather than the backend
     guessing.
     """
-    result = await db.execute(
-        select(QpdCalculation).where(
-            QpdCalculation.business_id == business_id,
-            QpdCalculation.tax_year == tax_year,
-            QpdCalculation.quarter < quarter,
-            QpdCalculation.payment_confirmed_at.is_not(None),
-        )
-    )
-    records = result.scalars().all()
+    # A business may create several revisions of one quarter. The latest
+    # calculation is the authoritative version used by the reconciliation
+    # view and exports, so carry-forward must use that SAME version only.
+    # Summing every historical confirmed row can double-count a payment when
+    # a revised record is saved but the old record's deletion fails, or when
+    # a caller uses the API without the frontend's replace-old-record flow.
+    latest_by_quarter = await get_latest_calculations_by_quarter(db, business_id, tax_year)
+    records = [
+        record
+        for prior_quarter, record in latest_by_quarter.items()
+        if prior_quarter < quarter and record.payment_confirmed_at is not None
+    ]
     usd_total = sum(r.actual_usd_paid for r in records if r.actual_usd_paid is not None)
     zig_total = sum(r.actual_zig_paid for r in records if r.actual_zig_paid is not None)
     return float(usd_total), float(zig_total)
@@ -374,7 +377,7 @@ async def get_latest_calculations_by_quarter(
             QpdCalculation.business_id == business_id,
             QpdCalculation.tax_year == tax_year,
         )
-        .order_by(QpdCalculation.quarter.asc(), QpdCalculation.created_at.desc())
+        .order_by(QpdCalculation.quarter.asc(), QpdCalculation.created_at.desc(), QpdCalculation.id.desc())
     )
     records = result.scalars().all()
 
