@@ -7,10 +7,11 @@ const globalForAuth = globalThis as unknown as {
 };
 
 function getSyncFallbackSecret(): string {
-  return (
-    process.env.JWT_SECRET_KEY ||
-    (globalForAuth.__twelveCJwtSecret ??= crypto.randomBytes(32).toString("hex"))
-  );
+  if (process.env.JWT_SECRET_KEY) return process.env.JWT_SECRET_KEY;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Production JWT signing requires JWT_SECRET_KEY or a persistent PostgreSQL DATABASE_URL.");
+  }
+  return (globalForAuth.__twelveCJwtSecret ??= crypto.randomBytes(32).toString("hex"));
 }
 
 export async function getJwtSecret(): Promise<string> {
@@ -30,11 +31,14 @@ export async function getJwtSecret(): Promise<string> {
           globalForAuth.__twelveCJwtSecret = persisted;
           return persisted;
         }
-      } catch {
-        // Fall through to in-memory CSPRNG secret when DB is unavailable
+      } catch (err) {
+        if (process.env.NODE_ENV === "production") throw err;
+        // Local development may use an in-memory secret when PostgreSQL is absent.
       }
-      const fallback = (globalForAuth.__twelveCJwtSecret ??= crypto.randomBytes(32).toString("hex"));
-      return fallback;
+      if (process.env.NODE_ENV === "production") {
+        throw new Error("Production JWT signing requires JWT_SECRET_KEY or a persistent PostgreSQL DATABASE_URL.");
+      }
+      return (globalForAuth.__twelveCJwtSecret ??= crypto.randomBytes(32).toString("hex"));
     })().finally(() => {
       globalForAuth.__twelveCJwtSecretPromise = undefined;
     });

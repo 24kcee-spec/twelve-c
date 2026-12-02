@@ -105,3 +105,17 @@ This is temporary research access. Remove the `/study` entry point and the
 three `/auth/study-*` API routes after the study, and then clean up guest
 identities and associated records in accordance with the approved data
 retention plan.
+
+
+## Production storage and session reliability
+
+The Next.js API has two supported production modes:
+
+1. **External Phase 2 API (recommended when already deployed):** set `BACKEND_URL` in the Vercel project to the reachable HTTPS URL of the FastAPI service. The Next.js `/api/*` route proxies API requests and forwards auth cookies. The backend itself must have a persistent PostgreSQL `DATABASE_URL` and a stable `JWT_SECRET_KEY`.
+2. **Built-in Next.js API:** leave `BACKEND_URL` unset and set `DATABASE_URL` in Vercel to a shared PostgreSQL database. The app creates its required tables on first use. When `JWT_SECRET_KEY` is not supplied, the built-in API stores a stable signing key in PostgreSQL.
+
+The browser uses same-origin `/api` requests. `NEXT_PUBLIC_API_URL` is accepted only as a backward-compatible server-side proxy alias; it is not read directly by the browser.
+
+**Do not run the production API on the in-memory fallback.** Vercel Functions can serve consecutive requests from different instances. A `globalThis` Map or a random JWT secret held in one instance is not shared with another. That makes a session appear to start successfully and then fail on a later business lookup or refresh, while data written in memory can disappear. In-memory storage remains available for local development only; production API requests now return HTTP 503 when neither a working backend nor PostgreSQL is available.
+
+After setting the Vercel environment variables, redeploy and verify `/api/health`. The built-in API should return `{"status":"ok","storage":"postgres"}`. If using the external API proxy, its `/health` response is passed through.

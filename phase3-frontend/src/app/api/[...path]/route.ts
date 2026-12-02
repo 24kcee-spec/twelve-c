@@ -492,7 +492,12 @@ async function tryProxyToBackend(
   req: NextRequest,
   segments: string[]
 ): Promise<NextResponse | null> {
-  const rawBase = (process.env.BACKEND_URL || process.env.API_INTERNAL_URL || "").trim();
+  const rawBase = (
+    process.env.BACKEND_URL ||
+    process.env.API_INTERNAL_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    ""
+  ).trim();
   if (!rawBase) return null;
   if (segments[0] === "plugins") return null;
 
@@ -571,6 +576,33 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
   const method = req.method.toUpperCase();
   const route = "/" + segments.join("/");
+
+  // A lightweight readiness check for the API's persistence dependency.
+  // If an external FastAPI backend is configured, tryProxyToBackend handles
+  // /health before this local handler is reached.
+  if (route === "/health" && method === "GET") {
+    const pgReady = await ensurePgSchema();
+    const isProduction = process.env.NODE_ENV === "production";
+    const ready = pgReady || !isProduction;
+    return NextResponse.json(
+      {
+        status: ready ? "ok" : "unavailable",
+        storage: pgReady ? "postgres" : isProduction ? "unavailable" : "memory",
+      },
+      { status: ready ? 200 : 503 }
+    );
+  }
+
+  // Vercel Functions are stateless and can run on different instances.
+  // Their globalThis memory store and random per-instance JWT secret are
+  // development fallbacks only; accepting production writes without shared
+  // persistence causes intermittent 401s and silent loss of saved work.
+  if (process.env.NODE_ENV === "production" && !(await ensurePgSchema())) {
+    return jsonError(
+      503,
+      "Persistent storage is unavailable. Configure DATABASE_URL for PostgreSQL or BACKEND_URL for the Phase 2 API. Production requests cannot use per-instance memory because sessions and saved data would be lost between requests."
+    );
+  }
 
   // --- Health ---
   if (route === "/" && method === "GET") {
