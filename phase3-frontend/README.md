@@ -118,4 +118,4 @@ The browser uses same-origin `/api` requests. `NEXT_PUBLIC_API_URL` is accepted 
 
 **Do not run the production API on the in-memory fallback.** Vercel Functions can serve consecutive requests from different instances. A `globalThis` Map or a random JWT secret held in one instance is not shared with another. That makes a session appear to start successfully and then fail on a later business lookup or refresh, while data written in memory can disappear. In-memory storage remains available for local development only; production API requests now return HTTP 503 when neither a working backend nor PostgreSQL is available.
 
-After setting the Vercel environment variables, redeploy and verify `/api/health`. The built-in API should return `{"status":"ok","storage":"postgres"}`. If using the external API proxy, its `/health` response is passed through.
+After setting the Vercel environment variables, redeploy and verify `/api/health`. The built-in API should return `{"status":"ok","storage":"postgres"}`. When the external FastAPI proxy is used, `/api/health` maps to its implemented `GET /` readiness route.

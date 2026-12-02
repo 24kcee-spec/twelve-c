@@ -70,3 +70,16 @@ export function rewriteUpstreamSetCookie(headerValue: string, isSecure: boolean)
 
   return [nameValue, ...attrs].join("; ");
 }
+
+
+/**
+ * Resolve the API path sent to the external Phase 2 service.
+ * Its FastAPI root (GET /) is the health endpoint; the browser-facing
+ * GET /api/health endpoint is translated to that root response.
+ */
+export function getBackendTargetPath(segments: string[], method: string): string {
+  if (method.toUpperCase() === "GET" && segments.length === 1 && segments[0] === "health") {
+    return "/";
+  }
+  return "/" + segments.join("/");
+}

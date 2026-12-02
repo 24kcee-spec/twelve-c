@@ -31,3 +31,11 @@ test("rewriteUpstreamSetCookie adds default Path=/api/auth, Secure, and SameSite
   assert.match(rewritten, /\bSecure\b/);
   assert.match(rewritten, /\bSameSite=None\b/);
 });
+
+
+test("getBackendTargetPath maps the frontend health endpoint to the FastAPI root", async () => {
+  const { getBackendTargetPath } = await import("./proxyCookies");
+  assert.equal(getBackendTargetPath(["health"], "GET"), "/");
+  assert.equal(getBackendTargetPath(["auth", "study-refresh"], "POST"), "/auth/study-refresh");
+  assert.equal(getBackendTargetPath(["businesses"], "GET"), "/businesses");
+});
