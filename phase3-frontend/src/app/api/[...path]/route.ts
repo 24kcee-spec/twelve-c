@@ -15,6 +15,7 @@ import {
   verifyTotpCode,
 } from "@/lib/server/auth";
 import { getBackendTargetPath, rewriteUpstreamSetCookie } from "@/lib/server/proxyCookies";
+import { isStatelessPluginRequest } from "@/lib/server/persistencePolicy";
 import {
   buildQuarterExportData,
   buildWorkingPapersPdf,
@@ -599,7 +600,11 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   // Their globalThis memory store and random per-instance JWT secret are
   // development fallbacks only; accepting production writes without shared
   // persistence causes intermittent 401s and silent loss of saved work.
-  if (process.env.NODE_ENV === "production" && !(await ensurePgSchema())) {
+  if (
+    process.env.NODE_ENV === "production" &&
+    !(await ensurePgSchema()) &&
+    !isStatelessPluginRequest(segments, method)
+  ) {
     return jsonError(
       503,
       "Persistent storage is unavailable. Configure DATABASE_URL for PostgreSQL or BACKEND_URL for the Phase 2 API. Production requests cannot use per-instance memory because sessions and saved data would be lost between requests."

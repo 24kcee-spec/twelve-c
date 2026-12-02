@@ -356,6 +356,8 @@ export interface PluginOut {
   config: PluginConfigFields;
   last_sync: PluginSyncSummary | null;
   updated_at: string | null;
+  /** False when connector settings/history are held only in function memory. */
+  state_persistent: boolean;
 }
 
 export interface PluginLinkUpdate {

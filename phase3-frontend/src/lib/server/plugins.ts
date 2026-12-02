@@ -201,7 +201,7 @@ async function saveLink(link: StoredPluginLink): Promise<void> {
   }
 }
 
-function toPluginOut(link: StoredPluginLink): PluginOut {
+function toPluginOut(link: StoredPluginLink, statePersistent: boolean): PluginOut {
   const meta = PLUGIN_CATALOG[link.pluginId];
   return {
     id: meta.id,
@@ -215,12 +215,14 @@ function toPluginOut(link: StoredPluginLink): PluginOut {
     config: { ...link.config },
     last_sync: link.lastSync,
     updated_at: link.updatedAt,
+    state_persistent: statePersistent,
   };
 }
 
 export async function listPluginsForUser(userId: string): Promise<PluginOut[]> {
+  const statePersistent = await ensurePgSchema();
   const links = await Promise.all(PLUGIN_IDS.map((id) => getOrCreateLink(userId, id)));
-  return links.map(toPluginOut);
+  return links.map((link) => toPluginOut(link, statePersistent));
 }
 
 export async function updatePluginForUser(
@@ -267,7 +269,7 @@ export async function updatePluginForUser(
   link.config = nextConfig;
   link.updatedAt = new Date().toISOString();
   await saveLink(link);
-  return toPluginOut(link);
+  return toPluginOut(link, await ensurePgSchema());
 }
 
 async function fetchJsonSafe(
@@ -610,7 +612,7 @@ export async function syncPluginForUser(userId: string, pluginId: PluginId): Pro
   link.lastSync = summary;
   link.updatedAt = new Date().toISOString();
   await saveLink(link);
-  return toPluginOut(link);
+  return toPluginOut(link, await ensurePgSchema());
 }
 
 export async function triggerRenderDeployForUser(userId: string): Promise<PluginOut> {
@@ -661,7 +663,7 @@ export async function triggerRenderDeployForUser(userId: string): Promise<Plugin
   link.lastSync = refreshed;
   link.updatedAt = now;
   await saveLink(link);
-  return toPluginOut(link);
+  return toPluginOut(link, await ensurePgSchema());
 }
 
 export async function runTinyFishForUser(
@@ -760,5 +762,5 @@ export async function runTinyFishForUser(
   };
   link.updatedAt = now;
   await saveLink(link);
-  return toPluginOut(link);
+  return toPluginOut(link, await ensurePgSchema());
 }
