@@ -14,7 +14,7 @@ import {
   verifyPassword,
   verifyTotpCode,
 } from "@/lib/server/auth";
-import { rewriteUpstreamSetCookie } from "@/lib/server/proxyCookies";
+import { getBackendTargetPath, rewriteUpstreamSetCookie } from "@/lib/server/proxyCookies";
 import {
   buildQuarterExportData,
   buildWorkingPapersPdf,
@@ -509,7 +509,9 @@ async function tryProxyToBackend(
     return null;
   }
 
-  const targetPath = "/" + segments.join("/");
+  // The Phase 2 FastAPI service exposes its health response at "/", not
+  // "/health". Keep the frontend health URL stable and map it at the proxy.
+  const targetPath = getBackendTargetPath(segments, req.method);
   const upstreamUrl = new URL(targetPath + req.nextUrl.search, baseUrl);
   const headers = new Headers();
   const authHeader = req.headers.get("authorization");
