@@ -83,7 +83,7 @@ test("computeAnnual ignores non-finite months/oneOff/bufferPct safely", () => {
   assert.equal(res.buffered, 12000);
 });
 
-test("computeCapitalAllowance guards against non-finite inputs and caps wear-and-tear at asset cost", () => {
+test("computeCapitalAllowance calculates SIA only; non-SIA W&T is not guessed", () => {
   assert.equal(
     computeCapitalAllowance({ category: "motor_vehicle", cost: NaN, year_acquired: 2024, elect_sia: false }, 2026),
     0
@@ -97,16 +97,21 @@ test("computeCapitalAllowance guards against non-finite inputs and caps wear-and
     0
   );
   assert.equal(
-    computeCapitalAllowance({ category: "motor_vehicle", cost: 10000, year_acquired: 2021, elect_sia: false }, 2026),
+    computeCapitalAllowance({ category: "motor_vehicle", cost: 10000, year_acquired: 2025, elect_sia: false }, 2026),
     0
   );
 });
 
 test("assessAccuracyDual and getTaxRules handle boundary inputs cleanly", () => {
   assert.throws(() => getTaxRules(1999), /tax year/i);
-  assert.equal(getTaxRules(2027).taxYear, 2027);
+  assert.throws(() => getTaxRules(2027), /does not yet support tax year/i);
   const comp = assessAccuracyDual(1000, 26800, 850, 26800, true);
-  assert.equal(comp.overall_status, "under_estimated");
-  assert.equal(comp.usd.shortfall_to_90pct, 50);
-  assert.equal(comp.zig.status, "fully_compliant");
+  assert.equal(comp.overall_status, "review_required");
+  assert.equal(comp.usd.status, "review_required");
+  assert.equal(comp.usd.accuracy_ratio, null);
+  assert.equal(comp.usd.shortfall_to_90pct, null);
+  assert.equal(comp.usd.shortfall_to_95pct, null);
+  assert.equal(comp.usd.max_penalty_exposure, null);
+  assert.match(comp.usd.message, /not a statutory compliance or penalty assessment/i);
+  assert.equal(comp.zig.status, "review_required");
 });
