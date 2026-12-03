@@ -17,7 +17,6 @@ import { formatDateTime, money } from "@/lib/format";
 import { getTaxRules } from "@/lib/zimraMath";
 import {
   buildRevisePrefill,
-  computeEffectiveTaxRatePct,
   computeLiveQpdPreview,
 } from "@/lib/qpdPreview";
 import {
@@ -95,8 +94,6 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [taxRatePct, setTaxRatePct] = useState<number | null>(null);
   const [aidsLevyPct, setAidsLevyPct] = useState<number | null>(null);
   const [exchangeRateInput, setExchangeRateInput] = useState("");
-  const [taxRateInput, setTaxRateInput] = useState("");
-  const [aidsLevyInput, setAidsLevyInput] = useState("");
   const [showRateSettings, setShowRateSettings] = useState(false);
   const [ratesInitialized, setRatesInitialized] = useState(false);
 
@@ -111,23 +108,21 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [carryConfirmedPayment, setCarryConfirmedPayment] = useState(true);
   const [deletingDuplicate, setDeletingDuplicate] = useState(false);
 
-  function syncRateDrafts(rate: number, _taxPct: number, _aidsPct: number, year = taxYear) {
-    setExchangeRate(rate);
-    setExchangeRateInput(String(rate));
+  function syncTaxRules(year: number) {
     try {
       const rules = getTaxRules(year);
-      const taxPct = rules.corporateTaxRate * 100;
-      const aidsPct = rules.aidsLevyRate * 100;
-      setTaxRatePct(taxPct);
-      setAidsLevyPct(aidsPct);
-      setTaxRateInput(String(Number(taxPct.toFixed(4))));
-      setAidsLevyInput(String(Number(aidsPct.toFixed(4))));
+      setTaxRatePct(rules.corporateTaxRate * 100);
+      setAidsLevyPct(rules.aidsLevyRate * 100);
     } catch {
       setTaxRatePct(null);
       setAidsLevyPct(null);
-      setTaxRateInput("");
-      setAidsLevyInput("");
     }
+  }
+
+  function syncRateDrafts(rate: number, year = taxYear) {
+    setExchangeRate(rate);
+    setExchangeRateInput(String(rate));
+    syncTaxRules(year);
   }
 
   function enterReviseMode(calc: QpdCalculationOut) {
@@ -143,7 +138,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     setZigExpenses(prefill.zigExpenses);
     setUsdAdjustments(prefill.usdAdjustments);
     setZigAdjustments(prefill.zigAdjustments);
-    syncRateDrafts(prefill.exchangeRate, prefill.taxRatePct, prefill.aidsLevyPct, prefill.taxYear);
+    syncRateDrafts(prefill.exchangeRate, prefill.taxYear);
     setAssessedLossUsd(prefill.assessedLossUsd);
     setAssessedLossZig(prefill.assessedLossZig);
     setWithholdingCreditsUsd(prefill.withholdingCreditsUsd);
@@ -174,12 +169,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
 
   useEffect(() => {
     if (business && !ratesInitialized) {
-      syncRateDrafts(
-        business.default_exchange_rate,
-        business.default_tax_rate * 100,
-        business.default_aids_levy_rate * 100,
-        taxYear
-      );
+      syncRateDrafts(business.default_exchange_rate, taxYear);
       setRatesInitialized(true);
     }
   }, [business, ratesInitialized]);
@@ -308,28 +298,6 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     else setZigAdjustments((prev) => ({ ...prev, [field]: value }));
   }
 
-  function resetRatesToBusinessDefault() {
-    if (!business) return;
-    syncRateDrafts(
-      business.default_exchange_rate,
-      business.default_tax_rate * 100,
-      business.default_aids_levy_rate * 100,
-      taxYear
-    );
-  }
-
-  const ratesDifferFromDefault = Boolean(
-    business &&
-      ratesInitialized &&
-      (exchangeRate === null ||
-        Math.abs(exchangeRate - business.default_exchange_rate) > 1e-4)
-  );
-
-  const effectiveRatePct =
-    taxRatePct !== null && aidsLevyPct !== null
-      ? computeEffectiveTaxRatePct(taxRatePct, aidsLevyPct)
-      : null;
-
   const totalDeductionsUsd =
     usdExpenses.cost_of_sales + usdExpenses.salaries + usdExpenses.other_expenses + usdExpenses.capital_allowances;
   const totalDeductionsZig =
@@ -432,6 +400,15 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     if (zigAdjustments.exempt_income > zigSales + 1e-9) {
       return `ZiG exempt income (${money(zigAdjustments.exempt_income, "ZIG")}) cannot exceed ZiG sales (${money(zigSales, "ZIG")}).`;
     }
+    if (taxYear < 2026 && (sportsCreditUsd > 0 || sportsCreditZig > 0)) {
+      return "The section 13C sports expenditure credit is only available from tax year 2026.";
+    }
+    if (
+      exchangeRate !== null &&
+      sportsCreditUsd + sportsCreditZig / exchangeRate > 10000 + 1e-9
+    ) {
+      return "The section 13C sports expenditure credit cannot exceed USD 10,000 equivalent.";
+    }
     return null;
   })();
 
@@ -482,8 +459,8 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         assessed_loss_zig: assessedLossZig,
         withholding_credits_usd: withholdingCreditsUsd,
         withholding_credits_zig: withholdingCreditsZig,
-        sports_expenditure_credit_usd: sportsCreditUsd,
-        sports_expenditure_credit_zig: sportsCreditZig,
+        sports_expenditure_credit_usd: taxYear >= 2026 ? sportsCreditUsd : 0,
+        sports_expenditure_credit_zig: taxYear >= 2026 ? sportsCreditZig : 0,
       };
 
       const created = await api.createCalculation(businessId, payload);
@@ -605,7 +582,11 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                           if (revisingCalc && nextYear !== revisingCalc.tax_year) {
                             setRevisingCalc(null);
                           }
-                          syncRateDrafts(exchangeRate ?? business?.default_exchange_rate ?? 1, 0, 0, nextYear);
+                          syncTaxRules(nextYear);
+                          if (nextYear < 2026) {
+                            setSportsCreditUsd(0);
+                            setSportsCreditZig(0);
+                          }
                         } catch {
                           // Keep the last supported calculation state; the inline
                           // validation message explains which tax years are available.
