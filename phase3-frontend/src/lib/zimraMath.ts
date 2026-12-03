@@ -186,6 +186,12 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   }
 
   const rules = getTaxRules(data.tax_year);
+  if (Math.abs(data.tax_rate - rules.corporateTaxRate) > 1e-9) {
+    throw new Error("Corporate tax rate is controlled by the configured tax-year rules.");
+  }
+  if (Math.abs(data.aids_levy_rate - rules.aidsLevyRate) > 1e-9) {
+    throw new Error("AIDS levy rate is controlled by the configured tax-year rules.");
+  }
   const sportsCreditUsd = data.sports_expenditure_credit_usd ?? 0;
   const sportsCreditZig = data.sports_expenditure_credit_zig ?? 0;
   if (!Number.isFinite(sportsCreditUsd) || !Number.isFinite(sportsCreditZig) || sportsCreditUsd < 0 || sportsCreditZig < 0) {
