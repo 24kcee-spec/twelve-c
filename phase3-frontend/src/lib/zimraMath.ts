@@ -307,10 +307,14 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
 
   const incomeTaxBeforeCreditUsd = taxableProfitUsd * data.tax_rate;
   const incomeTaxBeforeCreditZig = taxableProfitZig * data.tax_rate;
-  const sportsCreditAppliedUsd = Math.min(incomeTaxBeforeCreditUsd, sportsCreditUsd);
-  const sportsCreditAppliedZig = Math.min(incomeTaxBeforeCreditZig, sportsCreditZig);
-  const sportsCreditCarriedForwardUsd = sportsCreditUsd - sportsCreditAppliedUsd;
-  const sportsCreditCarriedForwardZig = sportsCreditZig - sportsCreditAppliedZig;
+  const sportsCreditAddedToLossUsd = taxableProfitUsd <= 0 ? sportsCreditUsd : 0;
+  const sportsCreditAddedToLossZig = taxableProfitZig <= 0 ? sportsCreditZig : 0;
+  const eligibleSportsCreditUsd = taxableProfitUsd <= 0 ? 0 : sportsCreditUsd;
+  const eligibleSportsCreditZig = taxableProfitZig <= 0 ? 0 : sportsCreditZig;
+  const sportsCreditAppliedUsd = Math.min(incomeTaxBeforeCreditUsd, eligibleSportsCreditUsd);
+  const sportsCreditAppliedZig = Math.min(incomeTaxBeforeCreditZig, eligibleSportsCreditZig);
+  const sportsCreditCarriedForwardUsd = eligibleSportsCreditUsd - sportsCreditAppliedUsd;
+  const sportsCreditCarriedForwardZig = eligibleSportsCreditZig - sportsCreditAppliedZig;
   const taxPayableUsd = incomeTaxBeforeCreditUsd - sportsCreditAppliedUsd;
   const taxPayableZig = incomeTaxBeforeCreditZig - sportsCreditAppliedZig;
   const aidsLevyUsd = taxPayableUsd * data.aids_levy_rate;
@@ -366,6 +370,8 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     sports_credit_applied_zig: roundHalfUpCents(sportsCreditAppliedZig),
     sports_credit_carried_forward_usd: roundHalfUpCents(sportsCreditCarriedForwardUsd),
     sports_credit_carried_forward_zig: roundHalfUpCents(sportsCreditCarriedForwardZig),
+    sports_credit_added_to_assessed_loss_usd: roundHalfUpCents(sportsCreditAddedToLossUsd),
+    sports_credit_added_to_assessed_loss_zig: roundHalfUpCents(sportsCreditAddedToLossZig),
     schedule,
     quarter: data.quarter,
     due_date: rules.qpdPaymentDates[data.quarter],
