@@ -92,6 +92,8 @@ async def _build_engine_input(
         assessed_loss_zig=data.assessed_loss_zig,
         withholding_credits_usd=data.withholding_credits_usd,
         withholding_credits_zig=data.withholding_credits_zig,
+        sports_expenditure_credit_usd=data.sports_expenditure_credit_usd,
+        sports_expenditure_credit_zig=data.sports_expenditure_credit_zig,
     )
 
 
