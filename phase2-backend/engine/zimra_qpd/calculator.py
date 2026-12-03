@@ -352,10 +352,21 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
     # --- Income tax, section 13C credit, then AIDS levy ---
     income_tax_before_credit_usd = taxable_profit_usd * tax_rate
     income_tax_before_credit_zig = taxable_profit_zig * tax_rate
-    sports_credit_applied_usd = min(income_tax_before_credit_usd, sports_credit_usd_in)
-    sports_credit_applied_zig = min(income_tax_before_credit_zig, sports_credit_zig_in)
-    sports_credit_carried_forward_usd = sports_credit_usd_in - sports_credit_applied_usd
-    sports_credit_carried_forward_zig = sports_credit_zig_in - sports_credit_applied_zig
+    # Section 13C distinguishes an excess credit from an assessed-loss year:
+    # an excess over tax payable carries forward; where the company has an
+    # assessed loss, the credit is added to that loss instead.
+    sports_credit_added_to_assessed_loss_usd = (
+        sports_credit_usd_in if taxable_profit_usd <= 0 else ZERO
+    )
+    sports_credit_added_to_assessed_loss_zig = (
+        sports_credit_zig_in if taxable_profit_zig <= 0 else ZERO
+    )
+    eligible_sports_credit_usd = ZERO if taxable_profit_usd <= 0 else sports_credit_usd_in
+    eligible_sports_credit_zig = ZERO if taxable_profit_zig <= 0 else sports_credit_zig_in
+    sports_credit_applied_usd = min(income_tax_before_credit_usd, eligible_sports_credit_usd)
+    sports_credit_applied_zig = min(income_tax_before_credit_zig, eligible_sports_credit_zig)
+    sports_credit_carried_forward_usd = eligible_sports_credit_usd - sports_credit_applied_usd
+    sports_credit_carried_forward_zig = eligible_sports_credit_zig - sports_credit_applied_zig
     tax_payable_usd = income_tax_before_credit_usd - sports_credit_applied_usd
     tax_payable_zig = income_tax_before_credit_zig - sports_credit_applied_zig
     aids_levy_usd = tax_payable_usd * aids_levy_rate
@@ -405,6 +416,8 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
         sports_credit_applied_zig=_money(sports_credit_applied_zig),
         sports_credit_carried_forward_usd=_money(sports_credit_carried_forward_usd),
         sports_credit_carried_forward_zig=_money(sports_credit_carried_forward_zig),
+        sports_credit_added_to_assessed_loss_usd=_money(sports_credit_added_to_assessed_loss_usd),
+        sports_credit_added_to_assessed_loss_zig=_money(sports_credit_added_to_assessed_loss_zig),
         schedule=schedule,
         quarter=data.quarter,
         due_date=rules.qpd_payment_dates[data.quarter],
