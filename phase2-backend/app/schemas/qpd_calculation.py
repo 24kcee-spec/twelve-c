@@ -60,6 +60,7 @@ class QpdCalculationCreate(BaseModel):
     # by a certificate or official statement may be entered here.
     withholding_credits_usd: float = Field(default=0.0, ge=0)
     withholding_credits_zig: float = Field(default=0.0, ge=0)
+    withholding_credit_reference: str | None = Field(default=None, max_length=120)
 
     # Section 13C Finance Act 2025; available from the 2026 year of assessment.
     sports_expenditure_credit_usd: float = Field(default=0.0, ge=0)
