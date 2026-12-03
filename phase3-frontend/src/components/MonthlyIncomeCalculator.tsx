@@ -44,7 +44,7 @@ interface PendingSave {
 }
 
 function emptyRow(monthsElapsed: number): CurrencyRow {
-  return { months: Array(monthsElapsed).fill(0), oneOff: 0, bufferPct: 0 };
+  return { months: Array(monthsElapsed).fill(0), oneOff: 0 };
 }
 
 function parseMonthlyEntries(saved: MonthlyIncomeEntryOut[]) {
