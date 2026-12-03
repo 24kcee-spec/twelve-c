@@ -45,6 +45,7 @@ async def test_qpd_calculation_matches_engine_schedule_split(client):
     payload = {
         "tax_year": 2026,
         "quarter_label": "Q1",
+        "exchange_rate": 26.8,
         "usd_sales": 100000,
         "zig_sales": 500000,
         "usd_expenses": {"cost_of_sales": 30000, "salaries": 10000, "other_expenses": 5000, "capital_allowances": 2000},
@@ -88,6 +89,7 @@ async def test_withholding_credit_requires_a_certificate_reference(client):
         "tax_year": 2026,
         "quarter_label": "Q1",
         "quarter": 1,
+        "exchange_rate": 26.8,
         "usd_sales": 10000,
         "zig_sales": 0,
         "usd_expenses": {},
@@ -114,6 +116,7 @@ async def test_section_13c_sports_credit_is_applied_before_aids_levy(client):
         "tax_year": 2026,
         "quarter_label": "Q1",
         "quarter": 1,
+        "exchange_rate": 26.8,
         "usd_sales": 100000,
         "zig_sales": 0,
         "usd_expenses": {},
@@ -139,6 +142,7 @@ async def test_section_13c_sports_credit_rejects_cap_overrun_and_pre_2026(client
     base = {
         "quarter_label": "Q1",
         "quarter": 1,
+        "exchange_rate": 26.8,
         "usd_sales": 100000,
         "zig_sales": 0,
         "usd_expenses": {},
@@ -172,6 +176,7 @@ async def test_delete_business_cascades_calculations_and_assets(client):
     calc_payload = {
         "tax_year": 2026,
         "quarter_label": "Q1",
+        "exchange_rate": 26.8,
         "usd_sales": 1000,
         "zig_sales": 0,
         "usd_expenses": {"cost_of_sales": 0, "salaries": 0, "other_expenses": 0, "capital_allowances": 0},
