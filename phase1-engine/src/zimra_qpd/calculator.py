@@ -165,6 +165,8 @@ class QpdResult:
     sports_credit_applied_zig: float
     sports_credit_carried_forward_usd: float
     sports_credit_carried_forward_zig: float
+    sports_credit_added_to_assessed_loss_usd: float
+    sports_credit_added_to_assessed_loss_zig: float
     schedule: list[QpdInstalment]
 
     quarter: int
