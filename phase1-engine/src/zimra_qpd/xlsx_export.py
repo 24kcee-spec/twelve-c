@@ -287,6 +287,7 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
     add("loss_zig", "Assessed loss brought forward \u2014 ZiG")
     add("wht_usd", "Withholding tax credits, cumulative to date \u2014 USD")
     add("wht_zig", "Withholding tax credits, cumulative to date \u2014 ZiG")
+    add("wht_reference", "Withholding tax certificate / statement reference")
     add("sports_credit_usd", "Section 13C sports expenditure credit \u2014 USD")
     add("sports_credit_zig", "Section 13C sports expenditure credit \u2014 ZiG")
     r += 1
