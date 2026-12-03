@@ -116,6 +116,19 @@ test("section 13C sports credit reduces income tax before AIDS levy and exposes 
   assert.equal(result.total_tax_usd, 11845);
 });
 
+test("Section 13C excess credit carries forward when tax is payable", () => {
+  const result = calculateQpd({
+    ...baseInput(),
+    usd_sales: 1000,
+    usd_expenses: emptyExpenses(),
+    sports_expenditure_credit_usd: 100,
+  });
+  assert.equal(result.sports_credit_applied_usd, 100);
+  assert.equal(result.sports_credit_carried_forward_usd, 25);
+  assert.equal(result.sports_credit_added_to_assessed_loss_usd, 0);
+  assert.equal(result.tax_payable_usd, 25);
+});
+
 test("section 13C credit is capped at USD 10,000 equivalent and is unavailable before 2026", () => {
   assert.throws(
     () => calculateQpd({ ...baseInput(), sports_expenditure_credit_usd: 10001 }),
@@ -134,8 +147,9 @@ test("section 13C credit cannot reduce income tax below zero", () => {
     usd_expenses: emptyExpenses(),
     sports_expenditure_credit_usd: 10000,
   });
-  assert.equal(result.sports_credit_applied_usd, result.tax_payable_usd + result.sports_credit_applied_usd);
-  assert.ok(result.sports_credit_carried_forward_usd > 0);
+  assert.equal(result.sports_credit_applied_usd, 0);
+  assert.equal(result.sports_credit_carried_forward_usd, 0);
+  assert.equal(result.sports_credit_added_to_assessed_loss_usd, 10000);
   assert.equal(result.tax_payable_usd, 0);
   assert.equal(result.aids_levy_usd, 0);
 });
