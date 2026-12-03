@@ -118,6 +118,11 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     }
   }
 
+  useEffect(() => {
+    syncTaxRules(taxYear);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taxYear]);
+
   function syncRateDrafts(rate: number, year = taxYear) {
     setExchangeRate(rate);
     setExchangeRateInput(String(rate));
