@@ -1,4 +1,4 @@
-import { calculateQpd, roundHalfUpCents } from "./zimraMath";
+import { calculateQpd, getTaxRules, roundHalfUpCents } from "./zimraMath";
 import {
   Business,
   CurrencyExpensesIn,
@@ -103,8 +103,12 @@ export function computeEffectiveTaxRatePct(taxRatePct: number, aidsLevyPct: numb
 }
 
 export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewResult {
-  if (!Number.isInteger(input.taxYear) || input.taxYear < 2000 || input.taxYear > 2100) {
-    return { ok: false, reason: "Enter a tax year between 2000 and 2100 to preview." };
+  try {
+    // Fail closed when this tax year has no reviewed rule set; do not clone
+    // another year's rates or filing dates.
+    getTaxRules(input.taxYear);
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : "Tax year is not configured." };
   }
   if (!Number.isInteger(input.quarter) || input.quarter < 1 || input.quarter > 4) {
     return { ok: false, reason: "Select a valid QPD quarter (1-4)." };
