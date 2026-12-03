@@ -437,6 +437,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       setError(blockingReason || "Check your inputs before submitting.");
       return;
     }
+    // canSubmit is a runtime validation flag; repeat the narrow check here
+    // so TypeScript and the API contract both see a definite numeric rate.
+    if (exchangeRate === null || !Number.isFinite(exchangeRate) || exchangeRate <= 0) {
+      setError("Enter the quarterly average auction exchange rate before calculating.");
+      return;
+    }
     setError("");
     setCalculating(true);
     try {
