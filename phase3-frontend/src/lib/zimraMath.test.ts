@@ -123,12 +123,12 @@ test("Section 13C excess credit carries forward when tax is payable", () => {
     ...baseInput(),
     usd_sales: 1000,
     usd_expenses: emptyExpenses(),
-    sports_expenditure_credit_usd: 100,
+    sports_expenditure_credit_usd: 275,
   });
-  assert.equal(result.sports_credit_applied_usd, 100);
+  assert.equal(result.sports_credit_applied_usd, 250);
   assert.equal(result.sports_credit_carried_forward_usd, 25);
   assert.equal(result.sports_credit_added_to_assessed_loss_usd, 0);
-  assert.equal(result.tax_payable_usd, 25);
+  assert.equal(result.tax_payable_usd, 0);
 });
 
 test("section 13C credit is capped at USD 10,000 equivalent and is unavailable before 2026", () => {
