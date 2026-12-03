@@ -563,7 +563,7 @@ export const api = {
     return saved;
   },
 
-  // --- Year-end reconciliation (Section 72(11) accuracy check) ---
+  // --- QPD payment reconciliation; no statutory compliance or penalty determination. ---
   getCompliance: (businessId: string, taxYear: number, opts?: { force?: boolean }) =>
     cachedFetch(
       cacheKeys.compliance(businessId, taxYear),

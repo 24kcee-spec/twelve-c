@@ -218,7 +218,7 @@ export function buildCommandActions({
         id: `current-reconciliation-${currentBusiness.id}`,
         group: "Current business",
         title: `Reconciliation — ${currentBusiness.name}`,
-        subtitle: "Section 72(11) accuracy check & confirmed vs due",
+        subtitle: "QPD payments confirmed versus amounts due",
         href: getBusinessViewHref(currentBusiness.id, "reconciliation"),
         keywords: `reconciliation section 72 audit ${currentBusiness.name}`,
       },

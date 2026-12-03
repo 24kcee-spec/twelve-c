@@ -3,9 +3,9 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from zimra_qpd.tax_rules import DEFAULT_TAX_RULES
+from zimra_qpd.tax_rules import DEFAULT_TAX_RULES, validate_taxpayer_profile
 
 
 class BusinessCreate(BaseModel):
@@ -13,6 +13,17 @@ class BusinessCreate(BaseModel):
     default_exchange_rate: float = Field(default=26.8, gt=0)
     default_tax_rate: float = Field(default=float(DEFAULT_TAX_RULES.corporate_tax_rate), ge=0, le=1)
     default_aids_levy_rate: float = Field(default=float(DEFAULT_TAX_RULES.aids_levy_rate), ge=0, le=1)
+    taxpayer_category: str = Field(default="company_or_trust", max_length=64)
+    special_qpd_case: str = Field(default="standard", max_length=64)
+    registered_with_zimra: bool = True
+    notice58_trade_type: str | None = Field(default=None, max_length=64)
+    years_in_operation: int | None = Field(default=None, ge=1, le=100)
+    manufacturing_export_percent: float | None = Field(default=None, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def validate_profile(self):
+        validate_taxpayer_profile(2026, self.taxpayer_category, self.special_qpd_case, self.registered_with_zimra, self.notice58_trade_type, self.years_in_operation, self.manufacturing_export_percent)
+        return self
 
 
 class BusinessUpdate(BaseModel):
@@ -20,6 +31,12 @@ class BusinessUpdate(BaseModel):
     default_exchange_rate: float | None = Field(default=None, gt=0)
     default_tax_rate: float | None = Field(default=None, ge=0, le=1)
     default_aids_levy_rate: float | None = Field(default=None, ge=0, le=1)
+    taxpayer_category: str | None = Field(default=None, max_length=64)
+    special_qpd_case: str | None = Field(default=None, max_length=64)
+    registered_with_zimra: bool | None = None
+    notice58_trade_type: str | None = Field(default=None, max_length=64)
+    years_in_operation: int | None = Field(default=None, ge=1, le=100)
+    manufacturing_export_percent: float | None = Field(default=None, ge=0, le=100)
 
 
 class BusinessOut(BaseModel):
@@ -28,6 +45,12 @@ class BusinessOut(BaseModel):
     default_exchange_rate: float
     default_tax_rate: float
     default_aids_levy_rate: float
+    taxpayer_category: str
+    special_qpd_case: str
+    registered_with_zimra: bool
+    notice58_trade_type: str | None
+    years_in_operation: int | None
+    manufacturing_export_percent: float | None
     created_at: datetime
     updated_at: datetime
 

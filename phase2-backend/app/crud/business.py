@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.business import Business
 from app.schemas.business import BusinessCreate, BusinessUpdate
+from zimra_qpd.tax_rules import validate_taxpayer_profile
 
 
 async def create_business(db: AsyncSession, owner_id: uuid.UUID, data: BusinessCreate) -> Business:
@@ -32,6 +33,11 @@ async def get_business(db: AsyncSession, owner_id: uuid.UUID, business_id: uuid.
 async def update_business(db: AsyncSession, business: Business, data: BusinessUpdate) -> Business:
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(business, field, value)
+    validate_taxpayer_profile(
+        2026, business.taxpayer_category, business.special_qpd_case,
+        business.registered_with_zimra, business.notice58_trade_type,
+        business.years_in_operation, business.manufacturing_export_percent,
+    )
     await db.commit()
     await db.refresh(business)
     return business

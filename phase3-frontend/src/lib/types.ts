@@ -35,12 +35,21 @@ export interface DeleteAccountRequest {
   totp_code?: string;
 }
 
+export type TaxpayerCategory = "company_or_trust" | "individual_trade" | "pension_fund" | "licensed_investor" | "special_mining_lease" | "mining_company_or_trust" | "boot_bot_operator" | "industrial_park_developer" | "tourist_development_zone_operator" | "manufacturing_exporter" | "special_economic_zone_operator";
+export type SpecialQpdCase = "standard" | "migrated_transport_operator" | "migrated_professional" | "notice58_unregistered_trade";
+
 export interface Business {
   id: string;
   name: string;
   default_exchange_rate: number;
   default_tax_rate: number;
   default_aids_levy_rate: number;
+  taxpayer_category: TaxpayerCategory;
+  special_qpd_case: SpecialQpdCase;
+  registered_with_zimra: boolean;
+  notice58_trade_type: string | null;
+  years_in_operation: number | null;
+  manufacturing_export_percent: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -110,8 +119,23 @@ export interface QpdCalculationCreate {
   withholding_credits_zig?: number;
   withholding_credit_reference?: string | null;
   /** Section 13C credit claimed for qualifying corporate sports expenditure. */
+  // Legacy API field names: record qualifying expenditure actually incurred in this tax year.
   sports_expenditure_credit_usd?: number;
   sports_expenditure_credit_zig?: number;
+  sports_activity_type?: "rural_sports_academy" | "registered_youth_development_programme" | null;
+  sports_programme_name?: string | null;
+  sports_programme_registration_reference?: string | null;
+  sports_rural_location?: string | null;
+  sports_rural_academy_qualification_confirmed?: boolean;
+  sports_expenditure_date?: string | null;
+  sports_prior_year_tax_compliant?: boolean;
+  sports_nssa_compliant?: boolean;
+  sports_evidence_reference?: string | null;
+  sports_corporate_taxpayer_confirmed?: boolean;
+  sports_credit_brought_forward_usd?: number;
+  sports_credit_brought_forward_zig?: number;
+  sports_credit_brought_forward_tax_year?: number | null;
+  sports_credit_brought_forward_reference?: string | null;
 }
 
 export interface QpdInstalmentOut {
@@ -130,7 +154,7 @@ export interface QpdInstalmentOut {
   return_date?: string | null;
 }
 
-export type QpdRuleMode = "50_50_basis" | "currency_of_trade" | "zero_income";
+export type QpdRuleMode = "50_50_basis" | "currency_of_trade" | "zero_income" | "notice58_fixed_quarterly";
 
 export interface QpdResultJson {
   usd_ratio: number;
@@ -149,6 +173,8 @@ export interface QpdResultJson {
   aids_levy_zig: number;
   total_tax_usd: number;
   total_tax_zig: number;
+  sports_credit_eligible_usd?: number;
+  sports_credit_eligible_zig?: number;
   sports_credit_applied_usd?: number;
   sports_credit_applied_zig?: number;
   sports_credit_carried_forward_usd?: number;

@@ -51,7 +51,11 @@ async def update_business(
     db: AsyncSession = Depends(get_db),
 ):
     business = await _get_owned_business_or_404(db, user, business_id)
-    return await business_crud.update_business(db, business, payload)
+    try:
+        return await business_crud.update_business(db, business, payload)
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.delete("/{business_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
