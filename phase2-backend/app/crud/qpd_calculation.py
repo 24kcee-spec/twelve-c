@@ -60,6 +60,14 @@ async def _sum_actual_paid_before_quarter(
 async def _build_engine_input(
     db: AsyncSession, business: Business, data: QpdCalculationCreate
 ) -> QpdInput:
+    if (
+        data.withholding_credits_usd + data.withholding_credits_zig > 0
+        and not (data.withholding_credit_reference or "").strip()
+    ):
+        raise ValueError(
+            "Enter the withholding certificate or official statement reference for claimed credits."
+        )
+
     if data.previous_qpds_paid_usd is not None and data.previous_qpds_paid_zig is not None:
         prev_usd, prev_zig = data.previous_qpds_paid_usd, data.previous_qpds_paid_zig
     else:
@@ -137,12 +145,15 @@ async def create_calculation(
     engine_input = await _build_engine_input(db, business, data)
     result = calculate_qpd(engine_input)
 
+    stored_input = dataclasses.asdict(engine_input)
+    stored_input["withholding_credit_reference"] = data.withholding_credit_reference
+
     record = QpdCalculation(
         business_id=business.id,
         tax_year=data.tax_year,
         quarter_label=data.quarter_label,
         quarter=data.quarter,
-        input_json=dataclasses.asdict(engine_input),
+        input_json=stored_input,
         result_json=_result_to_dict(result),
         # Newly calculated QPDs have not been paid yet. Leave both fields
         # None (and payment_confirmed_at None) until the user explicitly
