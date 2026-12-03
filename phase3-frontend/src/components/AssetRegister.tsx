@@ -3,6 +3,7 @@
 import { api } from "@/lib/api";
 import { ApiError, CapitalAssetOut } from "@/lib/types";
 import { money } from "@/lib/format";
+import { getTaxRules } from "@/lib/zimraMath";
 import { useEffect, useState } from "react";
 import { Button, Field, TrashIcon } from "./ui";
 
@@ -72,8 +73,14 @@ export function AssetRegister({
   }
 
   useEffect(() => {
-    if (open && Number.isInteger(taxYear) && taxYear >= 2000 && taxYear <= 2100) {
-      void refresh();
+    if (open) {
+      try {
+        getTaxRules(taxYear);
+        void refresh();
+      } catch {
+        setTotals(null);
+        setError("The asset register is only available for supported tax years.");
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, businessId, taxYear]);
@@ -140,7 +147,7 @@ export function AssetRegister({
       >
         <span>
           Asset register
-          <span className="ml-2 font-mono text-xs font-normal text-ink-faint">SIA / wear &amp; tear</span>
+          <span className="ml-2 font-mono text-xs font-normal text-ink-faint">SIA only</span>
         </span>
         <span className="text-ink-faint">{open ? "Hide" : "Manage"}</span>
       </button>
@@ -274,7 +281,7 @@ export function AssetRegister({
               />
               <label className="flex items-center gap-2 text-sm text-ink-soft">
                 <input type="checkbox" checked={electSia} onChange={(e) => setElectSia(e.target.checked)} />
-                Elect Special Initial Allowance (25% per year for up to four years; qualifying new assets only)
+                This asset qualifies for SIA and the election was made in the year it was acquired
               </label>
               <div className="flex justify-end gap-2 pt-1">
                 <Button
