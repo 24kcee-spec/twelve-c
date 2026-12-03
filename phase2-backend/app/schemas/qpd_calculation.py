@@ -106,6 +106,8 @@ class QpdResultJson(BaseModel):
     sports_credit_applied_zig: float = 0.0
     sports_credit_carried_forward_usd: float = 0.0
     sports_credit_carried_forward_zig: float = 0.0
+    sports_credit_added_to_assessed_loss_usd: float = 0.0
+    sports_credit_added_to_assessed_loss_zig: float = 0.0
     schedule: list[QpdInstalmentOut]
 
     # The actual amount owed THIS quarter - the headline figure. `schedule`
