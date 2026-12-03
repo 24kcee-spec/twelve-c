@@ -733,6 +733,10 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                   onUsdChange={(v) => updateExpense("usd", "capital_allowances", v)}
                   onZigChange={(v) => updateExpense("zig", "capital_allowances", v)}
                 />
+                <p className="px-3 pb-2 text-xs text-ink-faint">
+                  Enter SIA calculated below or a non-SIA wear-and-tear amount supported by ZIMRA
+                  or your tax practitioner.
+                </p>
               </div>
               <AssetRegister
                 businessId={businessId}
