@@ -17,18 +17,14 @@ export function EditBusinessModal({
   onSaved: (updated: Business) => void;
 }) {
   const [name, setName] = useState(business.name);
-  const [exchangeRate, setExchangeRate] = useState(String(business.default_exchange_rate));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (!open) return;
     setName(business.name);
-    setExchangeRate(String(business.default_exchange_rate));
     setError("");
   }, [open, business]);
-
-  const parsedRate = parseFloat(exchangeRate);
 
 
   async function handleSubmit(e: React.FormEvent) {
@@ -38,24 +34,17 @@ export function EditBusinessModal({
       setError("Business name is required.");
       return;
     }
-    if (!Number.isFinite(parsedRate) || parsedRate <= 0) {
-      setError("Exchange rate must be greater than zero.");
-      return;
-    }
     setSaving(true);
     setError("");
     try {
-      const updated = await api.updateBusiness(business.id, {
-        name: trimmedName,
-        default_exchange_rate: parsedRate,
-      });
+      const updated = await api.updateBusiness(business.id, { name: trimmedName });
       onSaved(updated);
       onClose();
     } catch (err) {
       setError(
         err instanceof ApiError && typeof err.detail === "string"
           ? err.detail
-          : "Couldn't save those defaults. Check the values and try again."
+          : "Couldn't save the business name. Try again."
       );
     } finally {
       setSaving(false);
@@ -63,7 +52,7 @@ export function EditBusinessModal({
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Edit business defaults">
+    <Modal open={open} onClose={onClose} title="Edit business">
       <form onSubmit={handleSubmit} className="space-y-4">
         <Field
           label="Business name"
@@ -71,16 +60,6 @@ export function EditBusinessModal({
           required
           value={name}
           onChange={(e) => setName(e.target.value)}
-        />
-        <Field
-          label="Default exchange rate"
-          type="number"
-          step="0.01"
-          min="0.01"
-          required
-          hint="ZiG per USD"
-          value={exchangeRate}
-          onChange={(e) => setExchangeRate(e.target.value)}
         />
 
         <ErrorNote>{error}</ErrorNote>
