@@ -268,9 +268,9 @@ export interface ComplianceCheck {
   reference_tax: number;
   total_remitted: number;
   accuracy_ratio: number | null;
-  shortfall_to_90pct: number | null;
-  shortfall_to_95pct: number | null;
-  max_penalty_exposure: number | null;
+  shortfall_to_90pct?: number | null;
+  shortfall_to_95pct?: number | null;
+  max_penalty_exposure?: number | null;
   message: string;
 }
 
