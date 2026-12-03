@@ -135,7 +135,7 @@ async def test_withholding_credit_requires_a_certificate_reference(client):
     missing_reference = await client.post(
         f"/businesses/{business_id}/qpd-calculations", headers=headers, json=payload
     )
-    assert missing_reference.status_code == 400
+    assert missing_reference.status_code == 422
     payload["withholding_credit_reference"] = "WHT-CERT-2026-001"
     with_reference = await client.post(
         f"/businesses/{business_id}/qpd-calculations", headers=headers, json=payload
@@ -223,7 +223,7 @@ async def test_section_13c_sports_credit_rejects_cap_overrun_and_pre_2026(client
         headers=headers,
         json={**base, "tax_year": 2025, "sports_expenditure_credit_usd": 1},
     )
-    assert old_year_response.status_code == 400
+    assert old_year_response.status_code == 422
 
 
 async def test_delete_business_cascades_calculations_and_assets(client):
