@@ -76,7 +76,7 @@ async def test_qpd_calculation_requires_ownership(client):
     r = await client.post("/businesses", headers=headers_a, json={"name": "A Co"})
     business_id = r.json()["id"]
 
-    payload = {"tax_year": 2026, "quarter_label": "Q1", "usd_sales": 1000, "zig_sales": 0}
+    payload = {"tax_year": 2026, "quarter_label": "Q1", "exchange_rate": 26.8, "usd_sales": 1000, "zig_sales": 0}
     r = await client.post(f"/businesses/{business_id}/qpd-calculations", headers=headers_b, json=payload)
     assert r.status_code == 404
 
@@ -214,7 +214,7 @@ async def test_delete_account_cascades_everything(client):
 
     r = await client.post("/businesses", headers=headers, json={"name": "Also Doomed Co"})
     business_id = r.json()["id"]
-    calc_payload = {"tax_year": 2026, "quarter_label": "Q1", "usd_sales": 500, "zig_sales": 0}
+    calc_payload = {"tax_year": 2026, "quarter_label": "Q1", "exchange_rate": 26.8, "usd_sales": 500, "zig_sales": 0}
     r = await client.post(f"/businesses/{business_id}/qpd-calculations", headers=headers, json=calc_payload)
     assert r.status_code == 201, r.text
 
