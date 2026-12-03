@@ -99,6 +99,8 @@ export interface EngineQpdInput {
   assessed_loss_zig: number;
   withholding_credits_usd: number;
   withholding_credits_zig: number;
+  sports_expenditure_credit_usd?: number;
+  sports_expenditure_credit_zig?: number;
 }
 
 function validateCurrencyAdjustments(
@@ -183,6 +185,17 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   }
 
   const rules = getTaxRules(data.tax_year);
+  const sportsCreditUsd = data.sports_expenditure_credit_usd ?? 0;
+  const sportsCreditZig = data.sports_expenditure_credit_zig ?? 0;
+  if (!Number.isFinite(sportsCreditUsd) || !Number.isFinite(sportsCreditZig) || sportsCreditUsd < 0 || sportsCreditZig < 0) {
+    throw new Error("sports expenditure credits must be valid non-negative amounts");
+  }
+  if (data.tax_year < 2026 && (sportsCreditUsd > 0 || sportsCreditZig > 0)) {
+    throw new Error("The section 13C sports expenditure credit is available from the 2026 year of assessment");
+  }
+  if (sportsCreditUsd + sportsCreditZig / data.exchange_rate > 10000 + 1e-9) {
+    throw new Error("The section 13C sports expenditure credit cannot exceed USD 10,000 or its local-currency equivalent");
+  }
   if (!Number.isInteger(data.quarter) || !(data.quarter in rules.qpdCumulativePercentages)) {
     throw new Error("quarter must be 1, 2, 3, or 4");
   }
@@ -279,8 +292,14 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     taxableProfitZig = ownTaxableZig;
   }
 
-  const taxPayableUsd = taxableProfitUsd * data.tax_rate;
-  const taxPayableZig = taxableProfitZig * data.tax_rate;
+  const incomeTaxBeforeCreditUsd = taxableProfitUsd * data.tax_rate;
+  const incomeTaxBeforeCreditZig = taxableProfitZig * data.tax_rate;
+  const sportsCreditAppliedUsd = Math.min(incomeTaxBeforeCreditUsd, sportsCreditUsd);
+  const sportsCreditAppliedZig = Math.min(incomeTaxBeforeCreditZig, sportsCreditZig);
+  const sportsCreditCarriedForwardUsd = sportsCreditUsd - sportsCreditAppliedUsd;
+  const sportsCreditCarriedForwardZig = sportsCreditZig - sportsCreditAppliedZig;
+  const taxPayableUsd = incomeTaxBeforeCreditUsd - sportsCreditAppliedUsd;
+  const taxPayableZig = incomeTaxBeforeCreditZig - sportsCreditAppliedZig;
   const aidsLevyUsd = taxPayableUsd * data.aids_levy_rate;
   const aidsLevyZig = taxPayableZig * data.aids_levy_rate;
   const totalTaxUsd = taxPayableUsd + aidsLevyUsd;
@@ -330,6 +349,10 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     aids_levy_zig: aidsLevyZig,
     total_tax_usd: totalTaxUsd,
     total_tax_zig: totalTaxZig,
+    sports_credit_applied_usd: roundHalfUpCents(sportsCreditAppliedUsd),
+    sports_credit_applied_zig: roundHalfUpCents(sportsCreditAppliedZig),
+    sports_credit_carried_forward_usd: roundHalfUpCents(sportsCreditCarriedForwardUsd),
+    sports_credit_carried_forward_zig: roundHalfUpCents(sportsCreditCarriedForwardZig),
     schedule,
     quarter: data.quarter,
     due_date: rules.qpdPaymentDates[data.quarter],
