@@ -181,6 +181,36 @@ test("an unconfirmed latest revision supersedes an older confirmed payment", () 
   assert.deepEqual(summary.unconfirmedPriorQuarters, [1]);
 });
 
+test("preview refuses withholding credits without a certificate reference", () => {
+  const preview = computeLiveQpdPreview({
+    taxYear: 2026,
+    quarter: 1,
+    usdSales: 10000,
+    zigSales: 0,
+    usdExpenses: emptyExpenses(),
+    zigExpenses: emptyExpenses(),
+    exchangeRate: 26.8,
+    taxRatePct: 25,
+    aidsLevyPct: 3,
+    assessedLossUsd: 0,
+    assessedLossZig: 0,
+    withholdingCreditsUsd: 100,
+    withholdingCreditsZig: 0,
+    calculations: [],
+  });
+  assert.equal(preview.ok, false);
+  if (preview.ok) return;
+  assert.match(preview.reason, /certificate or official statement reference/i);
+});
+
+test("revise prefill preserves the withholding certificate reference", () => {
+  const calc = makeCalc();
+  calc.input_json.withholding_credits_usd = 100;
+  calc.input_json.withholding_credit_reference = "WHT-CERT-2026-001";
+  const prefill = buildRevisePrefill(calc);
+  assert.equal(prefill.withholdingCreditReference, "WHT-CERT-2026-001");
+});
+
 test("computeLiveQpdPreview rejects invalid exchange rate cleanly", () => {
   const preview = computeLiveQpdPreview({
     taxYear: 2026,
