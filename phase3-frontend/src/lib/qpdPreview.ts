@@ -36,7 +36,11 @@ export function computePriorConfirmedPaid(
 
   // Match the backend: one authoritative (latest-created) calculation per
   // quarter. A superseded confirmed row must never be added to its revision.
-  const latestByQuarter = new Map<number, QpdCalculationOut>();
+  type PriorCalculation = Pick<
+    QpdCalculationOut,
+    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at" | "created_at"
+  >;
+  const latestByQuarter = new Map<number, PriorCalculation>();
   for (const c of calculations) {
     if (c.tax_year !== taxYear || c.quarter >= quarter) continue;
     const current = latestByQuarter.get(c.quarter);
