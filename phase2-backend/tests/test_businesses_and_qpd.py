@@ -80,6 +80,58 @@ async def test_qpd_calculation_requires_ownership(client):
     assert r.status_code == 404
 
 
+async def test_section_13c_sports_credit_is_applied_before_aids_levy(client):
+    headers = await _auth_headers(client, "sports-credit@example.com")
+    business_response = await client.post("/businesses", headers=headers, json={"name": "Sports Credit Co"})
+    business_id = business_response.json()["id"]
+    payload = {
+        "tax_year": 2026,
+        "quarter_label": "Q1",
+        "quarter": 1,
+        "usd_sales": 100000,
+        "zig_sales": 0,
+        "usd_expenses": {},
+        "zig_expenses": {},
+        "sports_expenditure_credit_usd": 1000,
+    }
+    response = await client.post(
+        f"/businesses/{business_id}/qpd-calculations", headers=headers, json=payload
+    )
+    assert response.status_code == 201, response.text
+    result = response.json()["result_json"]
+    assert result["sports_credit_applied_usd"] == 1000
+    assert result["sports_credit_carried_forward_usd"] == 0
+    assert result["tax_payable_usd"] == pytest.approx(11500)
+    assert result["aids_levy_usd"] == pytest.approx(345)
+    assert result["total_tax_usd"] == pytest.approx(11845)
+
+
+async def test_section_13c_sports_credit_rejects_cap_overrun_and_pre_2026(client):
+    headers = await _auth_headers(client, "sports-credit-validation@example.com")
+    business_response = await client.post("/businesses", headers=headers, json={"name": "Credit Validation Co"})
+    business_id = business_response.json()["id"]
+    base = {
+        "quarter_label": "Q1",
+        "quarter": 1,
+        "usd_sales": 100000,
+        "zig_sales": 0,
+        "usd_expenses": {},
+        "zig_expenses": {},
+    }
+    cap_response = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json={**base, "tax_year": 2026, "sports_expenditure_credit_usd": 10001},
+    )
+    assert cap_response.status_code in (400, 422)
+    old_year_response = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json={**base, "tax_year": 2025, "sports_expenditure_credit_usd": 1},
+    )
+    assert old_year_response.status_code == 400
+
+
 async def test_delete_business_cascades_calculations_and_assets(client):
     """Regression test: deleting a business with saved QPD calculations and
     capital assets must actually succeed (204), not 500. This is what was
