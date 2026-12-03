@@ -393,7 +393,8 @@ def _working_papers_sheet(
     label_row("income_tax_before_credit_usd", "Income tax before Section 13C credit \u2014 USD")
     label_row("sports_credit_applied_usd", "Less: Section 13C credit applied \u2014 USD")
     label_row("income_tax_usd", "Income tax after Section 13C credit \u2014 USD")
-    label_row("sports_credit_carried_forward_usd", "Unused Section 13C credit to carry forward \u2014 USD")
+    label_row("sports_credit_carried_forward_usd", "Excess Section 13C credit to carry forward \u2014 USD")
+    label_row("sports_credit_added_to_assessed_loss_usd", "Section 13C credit added to assessed loss — USD")
     label_row("aids_levy_usd", "AIDS levy \u2014 USD")
     label_row("total_tax_usd", "TOTAL TAX FOR THE YEAR AT THIS ESTIMATE \u2014 USD")
     r += 1
@@ -406,7 +407,8 @@ def _working_papers_sheet(
     label_row("income_tax_before_credit_zig", "Income tax before Section 13C credit \u2014 ZiG")
     label_row("sports_credit_applied_zig", "Less: Section 13C credit applied \u2014 ZiG")
     label_row("income_tax_zig", "Income tax after Section 13C credit \u2014 ZiG")
-    label_row("sports_credit_carried_forward_zig", "Unused Section 13C credit to carry forward \u2014 ZiG")
+    label_row("sports_credit_carried_forward_zig", "Excess Section 13C credit to carry forward \u2014 ZiG")
+    label_row("sports_credit_added_to_assessed_loss_zig", "Section 13C credit added to assessed loss — ZiG")
     label_row("aids_levy_zig", "AIDS levy \u2014 ZiG")
     label_row("total_tax_zig", "TOTAL TAX FOR THE YEAR AT THIS ESTIMATE \u2014 ZiG")
     r += 1
