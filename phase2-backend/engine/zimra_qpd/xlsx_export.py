@@ -320,6 +320,7 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
         put("loss_zig", i.get("assessed_loss_zig"), ZIG_FMT)
         put("wht_usd", i.get("withholding_credits_usd"), USD_FMT)
         put("wht_zig", i.get("withholding_credits_zig"), ZIG_FMT)
+        put("wht_reference", i.get("withholding_credit_reference"), "@")
         put("sports_credit_usd", i.get("sports_expenditure_credit_usd"), USD_FMT)
         put("sports_credit_zig", i.get("sports_expenditure_credit_zig"), ZIG_FMT)
 
