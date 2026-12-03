@@ -43,8 +43,6 @@ from .compliance import (
     ComplianceStatus,
     ComplianceCheck,
     DualCurrencyComplianceCheck,
-    ACCURACY_THRESHOLD,
-    BUFFER_TARGET,
     assess_accuracy,
     assess_accuracy_dual,
 )
@@ -80,8 +78,6 @@ __all__ = [
     "ComplianceStatus",
     "ComplianceCheck",
     "DualCurrencyComplianceCheck",
-    "ACCURACY_THRESHOLD",
-    "BUFFER_TARGET",
     "assess_accuracy",
     "assess_accuracy_dual",
     "MONTHS_ELAPSED_BY_QUARTER",
