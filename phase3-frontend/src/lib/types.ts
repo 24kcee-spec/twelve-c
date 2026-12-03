@@ -91,7 +91,7 @@ export interface QpdCalculationCreate {
   zig_expenses: CurrencyExpensesIn;
   usd_adjustments?: CurrencyTaxAdjustmentsIn;
   zig_adjustments?: CurrencyTaxAdjustmentsIn;
-  exchange_rate?: number | null;
+  exchange_rate: number;
   tax_rate?: number | null;
   aids_levy_rate?: number | null;
   // Leave both undefined to let the backend auto-sum confirmed prior-quarter
