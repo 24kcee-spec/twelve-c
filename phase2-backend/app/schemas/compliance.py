@@ -40,9 +40,9 @@ class ComplianceCheckOut(BaseModel):
     reference_tax: float
     total_remitted: float
     accuracy_ratio: float | None
-    shortfall_to_90pct: float
-    shortfall_to_95pct: float
-    max_penalty_exposure: float
+    shortfall_to_90pct: float | None = None
+    shortfall_to_95pct: float | None = None
+    max_penalty_exposure: float | None = None
     message: str
 
     model_config = {"from_attributes": True}
