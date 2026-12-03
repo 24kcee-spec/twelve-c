@@ -56,11 +56,14 @@ class QpdCalculationCreate(BaseModel):
     assessed_loss_usd: float = Field(default=0.0, ge=0)
     assessed_loss_zig: float = Field(default=0.0, ge=0)
 
-    # Withholding tax already suffered this tax year (e.g. a client withheld
-    # 30% for lack of an ITF263 tax clearance) - netted off the cumulative
-    # amount due, the same way previous_qpds_paid is.
+    # Only non-final withholding tax that is legally creditable and supported
+    # by a certificate or official statement may be entered here.
     withholding_credits_usd: float = Field(default=0.0, ge=0)
     withholding_credits_zig: float = Field(default=0.0, ge=0)
+
+    # Section 13C Finance Act 2025; available from the 2026 year of assessment.
+    sports_expenditure_credit_usd: float = Field(default=0.0, ge=0)
+    sports_expenditure_credit_zig: float = Field(default=0.0, ge=0)
 
 
 class QpdInstalmentOut(BaseModel):
