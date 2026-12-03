@@ -100,6 +100,10 @@ class QpdResultJson(BaseModel):
     aids_levy_zig: float
     total_tax_usd: float
     total_tax_zig: float
+    sports_credit_applied_usd: float = 0.0
+    sports_credit_applied_zig: float = 0.0
+    sports_credit_carried_forward_usd: float = 0.0
+    sports_credit_carried_forward_zig: float = 0.0
     schedule: list[QpdInstalmentOut]
 
     # The actual amount owed THIS quarter - the headline figure. `schedule`
