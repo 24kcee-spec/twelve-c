@@ -33,6 +33,7 @@ import random
 import pytest
 
 from zimra_qpd.calculator import CurrencyExpenses, QpdInput, calculate_qpd
+from zimra_qpd.tax_rules import get_tax_rules
 
 TOL = 0.02  # 2-cent rounding tolerance across 4 summed instalments
 
@@ -95,7 +96,7 @@ EDGE_CASES = [
     dict(usd_sales=100, zig_sales=0, usd_expenses=CurrencyExpenses(cost_of_sales=1_000_000)),  # huge loss
     dict(usd_sales=100, zig_sales=0, exchange_rate=1.0),                # exchange rate of exactly 1
     dict(usd_sales=100, zig_sales=0, exchange_rate=10_000.0),           # extreme hyperinflation rate
-    dict(usd_sales=100, zig_sales=0, tax_rate=0.0, aids_levy_rate=0.0), # zero tax rate (sanity: everything 0)
+    dict(usd_sales=100, zig_sales=0),                          # base rates come from the year registry
     dict(usd_sales=5000, zig_sales=0,
          usd_expenses=CurrencyExpenses(cost_of_sales=1000, salaries=1000, other_expenses=1000, capital_allowances=1000)),
     dict(usd_sales=0, zig_sales=100_000,
@@ -179,3 +180,19 @@ def test_scaling_invariant(data):
 
     assert result_2x.total_tax_usd == pytest.approx(result_1x.total_tax_usd * 2, rel=1e-6, abs=1e-6)
     assert result_2x.total_tax_zig == pytest.approx(result_1x.total_tax_zig * 2, rel=1e-6, abs=1e-6)
+
+
+def test_tax_rates_are_taken_from_the_tax_year_registry():
+    data = QpdInput(
+        usd_sales=100_000,
+        exchange_rate=26.8,
+        tax_rate=0.20,
+        aids_levy_rate=0.01,
+        tax_year=2026,
+    )
+    result = calculate_qpd(data)
+    rules = get_tax_rules(2026)
+    assert result.tax_payable_usd > 0
+    assert result.aids_levy_usd == pytest.approx(
+        float(rules.aids_levy_rate) * result.tax_payable_usd, abs=1e-6
+    )
