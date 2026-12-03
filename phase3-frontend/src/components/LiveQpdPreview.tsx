@@ -39,6 +39,11 @@ export function LiveQpdPreview({
 
   const { result, ruleMode, effectiveTaxRatePct, previousPaidUsd, previousPaidZig, unconfirmedPriorQuarters } =
     preview;
+  const sportsAppliedUsd = result.sports_credit_applied_usd ?? 0;
+  const sportsAppliedZig = result.sports_credit_applied_zig ?? 0;
+  const sportsCarryUsd = result.sports_credit_carried_forward_usd ?? 0;
+  const sportsCarryZig = result.sports_credit_carried_forward_zig ?? 0;
+  const hasSportsCredit = sportsAppliedUsd + sportsAppliedZig + sportsCarryUsd + sportsCarryZig > 0;
 
   if (compact) {
     return (
@@ -62,6 +67,11 @@ export function LiveQpdPreview({
           </span>
           <span>Effective tax {effectiveTaxRatePct.toFixed(2)}%</span>
         </div>
+        {hasSportsCredit && (
+          <p className="mt-2 text-xs text-ink-faint">
+            Section 13C credit applied: {money(sportsAppliedUsd, "USD")} / {money(sportsAppliedZig, "ZIG")}
+          </p>
+        )}
       </Card>
     );
   }
@@ -128,6 +138,26 @@ export function LiveQpdPreview({
             <span className="whitespace-nowrap text-ink-soft">{money(result.total_tax_zig, "ZIG")}</span>
           </span>
         </div>
+        {hasSportsCredit && (
+          <>
+            <div className="flex items-start justify-between gap-3 py-2">
+              <span className="text-ink-faint">Section 13C credit applied</span>
+              <span className="flex flex-col items-end font-mono tabular-nums text-ink">
+                <span>{money(sportsAppliedUsd, "USD")}</span>
+                <span className="text-ink-soft">{money(sportsAppliedZig, "ZIG")}</span>
+              </span>
+            </div>
+            {(sportsCarryUsd > 0 || sportsCarryZig > 0) && (
+              <div className="flex items-start justify-between gap-3 py-2">
+                <span className="text-ink-faint">Unused credit to carry forward</span>
+                <span className="flex flex-col items-end font-mono tabular-nums text-ink">
+                  <span>{money(sportsCarryUsd, "USD")}</span>
+                  <span className="text-ink-soft">{money(sportsCarryZig, "ZIG")}</span>
+                </span>
+              </div>
+            )}
+          </>
+        )}
         <div className="flex items-start justify-between gap-3 py-2">
           <span className="text-ink-faint">{percent(result.cumulative_percentage)} cumulative target</span>
           <span className="flex flex-col items-end font-mono tabular-nums text-ink">
