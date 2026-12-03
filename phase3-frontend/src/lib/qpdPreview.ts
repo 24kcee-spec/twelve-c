@@ -449,6 +449,8 @@ export interface RevisePrefill {
   assessedLossZig: number;
   withholdingCreditsUsd: number;
   withholdingCreditsZig: number;
+  sportsCreditUsd: number;
+  sportsCreditZig: number;
   confirmedPayment: { actualUsdPaid: number; actualZigPaid: number } | null;
 }
 
@@ -474,6 +476,8 @@ export function buildRevisePrefill(
     assessedLossZig: inp.assessed_loss_zig ?? 0,
     withholdingCreditsUsd: inp.withholding_credits_usd ?? 0,
     withholdingCreditsZig: inp.withholding_credits_zig ?? 0,
+    sportsCreditUsd: inp.sports_expenditure_credit_usd ?? 0,
+    sportsCreditZig: inp.sports_expenditure_credit_zig ?? 0,
     confirmedPayment:
       calc.payment_confirmed_at !== null
         ? {
