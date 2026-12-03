@@ -63,11 +63,9 @@ const TAX_RULE_REGISTRY: Record<number, TaxRuleSet> = {
 };
 
 export function getTaxRules(taxYear: number): TaxRuleSet {
-  if (TAX_RULE_REGISTRY[taxYear]) return TAX_RULE_REGISTRY[taxYear];
-  if (Number.isInteger(taxYear) && taxYear >= 2000 && taxYear <= 2100) {
-    return makeRuleSet(taxYear);
-  }
-  throw new Error(`No tax rule set is configured for tax year ${taxYear}.`);
+  const rules = TAX_RULE_REGISTRY[taxYear];
+  if (rules) return rules;
+  throw new Error(`Twelve C does not yet support tax year ${taxYear}. Available tax years: ${Object.keys(TAX_RULE_REGISTRY).sort().join(", ")}.`);
 }
 
 export function roundHalfUpCents(value: number): number {
@@ -349,13 +347,6 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   };
 }
 
-const WEAR_AND_TEAR_RATES: Record<AssetCategory, number> = {
-  commercial_building: 0.025,
-  industrial_farm_building: 0.05,
-  motor_vehicle: 0.2,
-  machinery_other: 0.1,
-};
-
 const SIA_RATE = 0.25;
 const SIA_YEARS = 4;
 
@@ -377,73 +368,39 @@ export function computeCapitalAllowance(
     return yearsSince < SIA_YEARS ? roundHalfUpCents(asset.cost * SIA_RATE) : 0;
   }
 
-  const rate = WEAR_AND_TEAR_RATES[asset.category] ?? 0.1;
-  const alreadyClaimed = asset.cost * rate * yearsSince;
-  if (alreadyClaimed >= asset.cost) return 0;
-  const remaining = asset.cost - alreadyClaimed;
-  const thisYear = asset.cost * rate;
-  return roundHalfUpCents(thisYear <= remaining ? thisYear : remaining);
+  // Fourth Schedule paragraph 7 does not prescribe one universal
+  // percentage for non-SIA machinery: the Commissioner determines a
+  // reasonable annual amount. Do not invent a flat rate in the app.
+  return 0;
 }
 
-const ACCURACY_THRESHOLD = 0.9;
-const BUFFER_TARGET = 0.95;
-
+/**
+ * This helper is intentionally a reconciliation indicator only.
+ * Section 72(10) deems an unpaid QPD deficit to remain unpaid from its due
+ * date. Section 72(11) permits the Commissioner-General to waive all or
+ * part of interest in specified circumstances; it does not create an
+ * automatic 90%/95% annual test or a fixed penalty calculation.
+ */
 export function assessAccuracy(
   referenceTax: number,
   totalRemitted: number,
   isFinal = false
 ): ComplianceCheck {
-  if (referenceTax <= 0) {
-    return {
-      status: "no_tax_due",
-      is_final: isFinal,
-      reference_tax: roundHalfUpCents(referenceTax),
-      total_remitted: roundHalfUpCents(totalRemitted),
-      accuracy_ratio: null,
-      shortfall_to_90pct: 0,
-      shortfall_to_95pct: 0,
-      max_penalty_exposure: 0,
-      message: "No tax liability to test against.",
-    };
-  }
-
-  const ratio = totalRemitted / referenceTax;
-  const floor90 = referenceTax * ACCURACY_THRESHOLD;
-  const target95 = referenceTax * BUFFER_TARGET;
-  const shortfall90 = Math.max(0, floor90 - totalRemitted);
-  const shortfall95 = Math.max(0, target95 - totalRemitted);
-  const maxExposure = shortfall90;
-  const pctDisplay = (ratio * 100).toFixed(1);
-
-  let status: ComplianceStatus;
-  let message: string;
-  if (shortfall90 > 0) {
-    status = "under_estimated";
-    const verb = isFinal ? "is" : "would currently be";
-    message =
-      `Remitted ${pctDisplay}% of ${isFinal ? "the final assessed" : "the current estimated"} ` +
-      `liability - below the 90% statutory floor. Under Section 72(11), this ${verb} exposed to a penalty ` +
-      `of up to ${roundHalfUpCents(maxExposure).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (100% of the shortfall) plus statutory interest.`;
-  } else if (shortfall95 > 0) {
-    status = "within_buffer";
-    message =
-      `Remitted ${pctDisplay}% - clears the 90% statutory floor, but hasn't reached ZIMRA's own ` +
-      `recommended 95% safety margin against a year-end audit adjustment.`;
-  } else {
-    status = "fully_compliant";
-    message = `Remitted ${pctDisplay}% - clear of both the 90% statutory floor and the 95% buffer target.`;
-  }
-
+  const hasTax = Number.isFinite(referenceTax) && referenceTax > 0;
+  const remitted = Number.isFinite(totalRemitted) ? roundHalfUpCents(totalRemitted) : 0;
+  const reference = hasTax ? roundHalfUpCents(referenceTax) : 0;
   return {
-    status,
+    status: hasTax ? "review_required" : "no_tax_due",
     is_final: isFinal,
-    reference_tax: roundHalfUpCents(referenceTax),
-    total_remitted: roundHalfUpCents(totalRemitted),
-    accuracy_ratio: ratio,
-    shortfall_to_90pct: roundHalfUpCents(shortfall90),
-    shortfall_to_95pct: roundHalfUpCents(shortfall95),
-    max_penalty_exposure: roundHalfUpCents(maxExposure),
-    message,
+    reference_tax: reference,
+    total_remitted: remitted,
+    accuracy_ratio: null,
+    shortfall_to_90pct: null,
+    shortfall_to_95pct: null,
+    max_penalty_exposure: null,
+    message: hasTax
+      ? "Payment comparison only — not a statutory compliance or penalty assessment. Section 72(10) treats a QPD deficit as unpaid provisional tax from its due date. Section 72(11) concerns the Commissioner-General's discretion to waive all or part of interest in specified circumstances."
+      : "No tax estimate is available for comparison.",
   };
 }
 
@@ -456,7 +413,9 @@ export function assessAccuracyDual(
 ): { usd: ComplianceCheck; zig: ComplianceCheck; overall_status: ComplianceStatus } {
   const usd = assessAccuracy(referenceTaxUsd, totalRemittedUsd, isFinal);
   const zig = assessAccuracy(referenceTaxZig, totalRemittedZig, isFinal);
-  const order: ComplianceStatus[] = ["under_estimated", "within_buffer", "fully_compliant", "no_tax_due"];
-  const overall_status = [usd.status, zig.status].sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
+  const overall_status: ComplianceStatus =
+    usd.status === "review_required" || zig.status === "review_required"
+      ? "review_required"
+      : "no_tax_due";
   return { usd, zig, overall_status };
 }
