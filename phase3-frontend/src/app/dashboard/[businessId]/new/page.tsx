@@ -87,6 +87,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [assessedLossZig, setAssessedLossZig] = useState(0);
   const [withholdingCreditsUsd, setWithholdingCreditsUsd] = useState(0);
   const [withholdingCreditsZig, setWithholdingCreditsZig] = useState(0);
+  const [withholdingCreditReference, setWithholdingCreditReference] = useState("");
   const [sportsCreditUsd, setSportsCreditUsd] = useState(0);
   const [sportsCreditZig, setSportsCreditZig] = useState(0);
 
@@ -143,6 +144,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     setAssessedLossZig(prefill.assessedLossZig);
     setWithholdingCreditsUsd(prefill.withholdingCreditsUsd);
     setWithholdingCreditsZig(prefill.withholdingCreditsZig);
+    setWithholdingCreditReference(prefill.withholdingCreditReference);
     setSportsCreditUsd(prefill.sportsCreditUsd);
     setSportsCreditZig(prefill.sportsCreditZig);
     const hasComputeAdj =
@@ -321,6 +323,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         assessedLossZig,
         withholdingCreditsUsd,
         withholdingCreditsZig,
+        withholdingCreditReference,
         sportsCreditUsd,
         sportsCreditZig,
         calculations: calculations ?? [],
@@ -341,6 +344,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       assessedLossZig,
       withholdingCreditsUsd,
       withholdingCreditsZig,
+      withholdingCreditReference,
       sportsCreditUsd,
       sportsCreditZig,
       calculations,
@@ -399,6 +403,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     }
     if (zigAdjustments.exempt_income > zigSales + 1e-9) {
       return `ZiG exempt income (${money(zigAdjustments.exempt_income, "ZIG")}) cannot exceed ZiG sales (${money(zigSales, "ZIG")}).`;
+    }
+    if (
+      withholdingCreditsUsd + withholdingCreditsZig > 0 &&
+      !withholdingCreditReference.trim()
+    ) {
+      return "Enter the withholding certificate or official statement reference.";
     }
     if (taxYear < 2026 && (sportsCreditUsd > 0 || sportsCreditZig > 0)) {
       return "The section 13C sports expenditure credit is only available from tax year 2026.";
@@ -459,6 +469,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         assessed_loss_zig: assessedLossZig,
         withholding_credits_usd: withholdingCreditsUsd,
         withholding_credits_zig: withholdingCreditsZig,
+        withholding_credit_reference: withholdingCreditReference.trim() || null,
         sports_expenditure_credit_usd: taxYear >= 2026 ? sportsCreditUsd : 0,
         sports_expenditure_credit_zig: taxYear >= 2026 ? sportsCreditZig : 0,
       };
@@ -822,6 +833,14 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                     withholding-tax certificate or official statement. Exclude final withholding tax.
                     Assessed loss reduces taxable profit before tax.
                   </p>
+                  {(withholdingCreditsUsd > 0 || withholdingCreditsZig > 0) && (
+                    <Field
+                      label="Withholding certificate / statement reference"
+                      value={withholdingCreditReference}
+                      onChange={(e) => setWithholdingCreditReference(e.target.value)}
+                      placeholder="Enter the document reference"
+                    />
+                  )}
                   {taxYear >= 2026 && (
                     <div className="border-t border-line pt-3">
                       <CurrencyPairInput
