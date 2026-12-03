@@ -41,6 +41,9 @@ function makeCalc(overrides: Partial<QpdCalculationOut> = {}): QpdCalculationOut
     withholding_credits_zig: 0,
   };
   const taxYear = overrides.tax_year ?? 2026;
+  // Historical saved years may be displayed in the portfolio, but the
+  // calculator only creates current calculations for configured years.
+  const calculationYear = taxYear === 2024 ? 2025 : taxYear;
   return {
     id: overrides.id ?? "calc-1",
     business_id: overrides.business_id ?? "b1",
@@ -48,7 +51,7 @@ function makeCalc(overrides: Partial<QpdCalculationOut> = {}): QpdCalculationOut
     quarter_label: overrides.quarter_label ?? `QPD${overrides.quarter ?? 1}`,
     quarter: overrides.quarter ?? 1,
     input_json,
-    result_json: calculateQpd({ ...input_json, tax_year: taxYear }),
+    result_json: calculateQpd({ ...input_json, tax_year: calculationYear }),
     actual_usd_paid: overrides.actual_usd_paid ?? null,
     actual_zig_paid: overrides.actual_zig_paid ?? null,
     payment_confirmed_at: overrides.payment_confirmed_at ?? null,

@@ -45,6 +45,7 @@ async def test_qpd_calculation_matches_engine_schedule_split(client):
     payload = {
         "tax_year": 2026,
         "quarter_label": "Q1",
+        "exchange_rate": 26.8,
         "usd_sales": 100000,
         "zig_sales": 500000,
         "usd_expenses": {"cost_of_sales": 30000, "salaries": 10000, "other_expenses": 5000, "capital_allowances": 2000},
@@ -75,9 +76,154 @@ async def test_qpd_calculation_requires_ownership(client):
     r = await client.post("/businesses", headers=headers_a, json={"name": "A Co"})
     business_id = r.json()["id"]
 
-    payload = {"tax_year": 2026, "quarter_label": "Q1", "usd_sales": 1000, "zig_sales": 0}
+    payload = {"tax_year": 2026, "quarter_label": "Q1", "exchange_rate": 26.8, "usd_sales": 1000, "zig_sales": 0}
     r = await client.post(f"/businesses/{business_id}/qpd-calculations", headers=headers_b, json=payload)
     assert r.status_code == 404
+
+
+async def test_qpd_requires_a_manual_exchange_rate(client):
+    headers = await _auth_headers(client, "manual-rate-required@example.com")
+    business = await client.post("/businesses", headers=headers, json={"name": "Manual Rate Co"})
+    business_id = business.json()["id"]
+    response = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json={
+            "tax_year": 2026,
+            "quarter_label": "Q1",
+            "usd_sales": 1000,
+            "zig_sales": 0,
+        },
+    )
+    assert response.status_code == 422
+
+
+async def test_backend_rejects_unsupported_tax_year_cleanly(client):
+    headers = await _auth_headers(client, "unsupported-year@example.com")
+    business = await client.post("/businesses", headers=headers, json={"name": "Unsupported Year Co"})
+    business_id = business.json()["id"]
+    response = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json={
+            "tax_year": 2027,
+            "quarter_label": "Q1",
+            "exchange_rate": 26.8,
+            "usd_sales": 1000,
+            "zig_sales": 0,
+        },
+    )
+    assert response.status_code == 422
+    assert "Configured tax years: 2025, 2026" in response.json()["detail"]
+
+
+async def test_withholding_credit_requires_a_certificate_reference(client):
+    headers = await _auth_headers(client, "withholding-ref@example.com")
+    business_response = await client.post("/businesses", headers=headers, json={"name": "Withholding Co"})
+    business_id = business_response.json()["id"]
+    payload = {
+        "tax_year": 2026,
+        "quarter_label": "Q1",
+        "quarter": 1,
+        "exchange_rate": 26.8,
+        "usd_sales": 10000,
+        "zig_sales": 0,
+        "usd_expenses": {},
+        "zig_expenses": {},
+        "withholding_credits_usd": 100,
+    }
+    missing_reference = await client.post(
+        f"/businesses/{business_id}/qpd-calculations", headers=headers, json=payload
+    )
+    assert missing_reference.status_code == 422
+    payload["withholding_credit_reference"] = "WHT-CERT-2026-001"
+    with_reference = await client.post(
+        f"/businesses/{business_id}/qpd-calculations", headers=headers, json=payload
+    )
+    assert with_reference.status_code == 201, with_reference.text
+    assert with_reference.json()["input_json"]["withholding_credit_reference"] == "WHT-CERT-2026-001"
+
+
+async def test_section_13c_sports_credit_is_applied_before_aids_levy(client):
+    headers = await _auth_headers(client, "sports-credit@example.com")
+    business_response = await client.post("/businesses", headers=headers, json={"name": "Sports Credit Co"})
+    business_id = business_response.json()["id"]
+    payload = {
+        "tax_year": 2026,
+        "quarter_label": "Q1",
+        "quarter": 1,
+        "exchange_rate": 26.8,
+        "usd_sales": 100000,
+        "zig_sales": 0,
+        "usd_expenses": {},
+        "zig_expenses": {},
+        "sports_expenditure_credit_usd": 1000,
+    }
+    response = await client.post(
+        f"/businesses/{business_id}/qpd-calculations", headers=headers, json=payload
+    )
+    assert response.status_code == 201, response.text
+    result = response.json()["result_json"]
+    assert result["sports_credit_applied_usd"] == 1000
+    assert result["sports_credit_carried_forward_usd"] == 0
+    assert result["tax_payable_usd"] == pytest.approx(11500)
+    assert result["aids_levy_usd"] == pytest.approx(345)
+    assert result["total_tax_usd"] == pytest.approx(11845)
+
+
+async def test_section_13c_credit_in_an_assessed_loss_is_added_to_loss(client):
+    headers = await _auth_headers(client, "sports-loss@example.com")
+    business_response = await client.post("/businesses", headers=headers, json={"name": "Sports Loss Co"})
+    business_id = business_response.json()["id"]
+    response = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json={
+            "tax_year": 2026,
+            "quarter_label": "Q1",
+            "quarter": 1,
+            "exchange_rate": 26.8,
+            "usd_sales": 1000,
+            "zig_sales": 0,
+            "usd_expenses": {"cost_of_sales": 1000},
+            "zig_expenses": {},
+            "sports_expenditure_credit_usd": 100,
+        },
+    )
+    assert response.status_code == 201, response.text
+    result = response.json()["result_json"]
+    assert result["sports_credit_applied_usd"] == 0
+    assert result["sports_credit_carried_forward_usd"] == 0
+    assert result["sports_credit_added_to_assessed_loss_usd"] == 100
+    assert result["tax_payable_usd"] == 0
+    assert result["aids_levy_usd"] == 0
+
+
+async def test_section_13c_sports_credit_rejects_cap_overrun_and_pre_2026(client):
+    headers = await _auth_headers(client, "sports-credit-validation@example.com")
+    business_response = await client.post("/businesses", headers=headers, json={"name": "Credit Validation Co"})
+    business_id = business_response.json()["id"]
+    base = {
+        "quarter_label": "Q1",
+        "quarter": 1,
+        "exchange_rate": 26.8,
+        "usd_sales": 100000,
+        "zig_sales": 0,
+        "usd_expenses": {},
+        "zig_expenses": {},
+    }
+    cap_response = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json={**base, "tax_year": 2026, "sports_expenditure_credit_usd": 10001},
+    )
+    assert cap_response.status_code in (400, 422)
+    old_year_response = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json={**base, "tax_year": 2025, "sports_expenditure_credit_usd": 1},
+    )
+    assert old_year_response.status_code == 422
 
 
 async def test_delete_business_cascades_calculations_and_assets(client):
@@ -94,6 +240,7 @@ async def test_delete_business_cascades_calculations_and_assets(client):
     calc_payload = {
         "tax_year": 2026,
         "quarter_label": "Q1",
+        "exchange_rate": 26.8,
         "usd_sales": 1000,
         "zig_sales": 0,
         "usd_expenses": {"cost_of_sales": 0, "salaries": 0, "other_expenses": 0, "capital_allowances": 0},
@@ -131,7 +278,7 @@ async def test_delete_account_cascades_everything(client):
 
     r = await client.post("/businesses", headers=headers, json={"name": "Also Doomed Co"})
     business_id = r.json()["id"]
-    calc_payload = {"tax_year": 2026, "quarter_label": "Q1", "usd_sales": 500, "zig_sales": 0}
+    calc_payload = {"tax_year": 2026, "quarter_label": "Q1", "exchange_rate": 26.8, "usd_sales": 500, "zig_sales": 0}
     r = await client.post(f"/businesses/{business_id}/qpd-calculations", headers=headers, json=calc_payload)
     assert r.status_code == 201, r.text
 

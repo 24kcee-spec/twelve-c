@@ -9,7 +9,6 @@ export const MONTHS_ELAPSED_BY_QUARTER: Record<number, number> = { 1: 3, 2: 6, 3
 export interface RollingInputs {
   months: number[]; // length = monthsElapsed, last index is the estimate
   oneOff: number;
-  bufferPct: number;
 }
 
 export interface RollingResult {
@@ -19,15 +18,14 @@ export interface RollingResult {
   buffered: number;
 }
 
-/** (sum of window / months in window) x 12, plus one-off, plus buffer %. */
+/** (sum of window / months in window) x 12, plus any one-off adjustment. */
 export function computeAnnual(row: RollingInputs, monthsElapsed: number): RollingResult {
   const sum = row.months.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
   const avg = monthsElapsed > 0 ? sum / monthsElapsed : 0;
   const base = avg * 12;
   const oneOff = Number.isFinite(row.oneOff) ? row.oneOff : 0;
-  const bufferPct = Number.isFinite(row.bufferPct) ? row.bufferPct : 0;
   const adjusted = base + oneOff;
-  const buffered = adjusted * (1 + bufferPct / 100);
+  const buffered = adjusted;
   return { sum, base, adjusted, buffered };
 }
 

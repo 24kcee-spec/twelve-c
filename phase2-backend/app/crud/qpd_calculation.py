@@ -21,7 +21,7 @@ from zimra_qpd.calculator import (
     QpdResult,
     calculate_qpd,
 )
-from zimra_qpd.tax_rules import QUARTER_DUE_DATES
+from zimra_qpd.tax_rules import QUARTER_DUE_DATES, get_tax_rules
 
 
 async def _sum_actual_paid_before_quarter(
@@ -60,6 +60,18 @@ async def _sum_actual_paid_before_quarter(
 async def _build_engine_input(
     db: AsyncSession, business: Business, data: QpdCalculationCreate
 ) -> QpdInput:
+    rules = get_tax_rules(data.tax_year)
+    if data.exchange_rate is None or data.exchange_rate <= 0:
+        raise ValueError("A quarterly average auction exchange rate is required for this QPD calculation.")
+
+    if (
+        data.withholding_credits_usd + data.withholding_credits_zig > 0
+        and not (data.withholding_credit_reference or "").strip()
+    ):
+        raise ValueError(
+            "Enter the withholding certificate or official statement reference for claimed credits."
+        )
+
     if data.previous_qpds_paid_usd is not None and data.previous_qpds_paid_zig is not None:
         prev_usd, prev_zig = data.previous_qpds_paid_usd, data.previous_qpds_paid_zig
     else:
@@ -80,11 +92,9 @@ async def _build_engine_input(
         usd_adjustments=CurrencyTaxAdjustments(**data.usd_adjustments.model_dump()),
         zig_adjustments=CurrencyTaxAdjustments(**data.zig_adjustments.model_dump()),
         tax_year=data.tax_year,
-        exchange_rate=data.exchange_rate or business.default_exchange_rate,
-        tax_rate=data.tax_rate if data.tax_rate is not None else business.default_tax_rate,
-        aids_levy_rate=(
-            data.aids_levy_rate if data.aids_levy_rate is not None else business.default_aids_levy_rate
-        ),
+        exchange_rate=data.exchange_rate,
+        tax_rate=float(rules.corporate_tax_rate),
+        aids_levy_rate=float(rules.aids_levy_rate),
         quarter=data.quarter,
         previous_qpds_paid_usd=prev_usd,
         previous_qpds_paid_zig=prev_zig,
@@ -92,6 +102,8 @@ async def _build_engine_input(
         assessed_loss_zig=data.assessed_loss_zig,
         withholding_credits_usd=data.withholding_credits_usd,
         withholding_credits_zig=data.withholding_credits_zig,
+        sports_expenditure_credit_usd=data.sports_expenditure_credit_usd,
+        sports_expenditure_credit_zig=data.sports_expenditure_credit_zig,
     )
 
 
@@ -135,12 +147,15 @@ async def create_calculation(
     engine_input = await _build_engine_input(db, business, data)
     result = calculate_qpd(engine_input)
 
+    stored_input = dataclasses.asdict(engine_input)
+    stored_input["withholding_credit_reference"] = data.withholding_credit_reference
+
     record = QpdCalculation(
         business_id=business.id,
         tax_year=data.tax_year,
         quarter_label=data.quarter_label,
         quarter=data.quarter,
-        input_json=dataclasses.asdict(engine_input),
+        input_json=stored_input,
         result_json=_result_to_dict(result),
         # Newly calculated QPDs have not been paid yet. Leave both fields
         # None (and payment_confirmed_at None) until the user explicitly

@@ -7,13 +7,12 @@ teaching workbook (`Twelve_C_QPD_Working_Papers.xlsx`).
 Design decision - why "Annual sales estimate" is a PULLED figure, not a
 formula: the reference teaching workbook recomputes the annual sales
 estimate from twelve months of raw sales data (steps A1/A2 - closed months
-+ open-month estimate, annualised, buffered). A real QpdCalculation only
++ open-month estimate, annualised). A real QpdCalculation only
 stores the FINAL annual sales figure the person confirmed on the New
-Calculation page (QpdInput.usd_sales/zig_sales) - the buffer % and one-off
-adjustment that fed into it live in the frontend's rollingEstimate.ts and
-are never sent to the backend, so they can't be reconstructed here. Rather
-than silently guess a buffer of 0% (which would make the workbook disagree
-with what was actually filed the moment any business ever used a buffer),
+Calculation page (QpdInput.usd_sales/zig_sales) - the one-off
+adjustment that fed into it lives in the frontend's rollingEstimate.ts and
+is never sent to the backend, so it cannot be reconstructed here. Rather
+than silently reconstruct or change a figure,
 this module takes the confirmed annual estimate as a given, pulled input
 - exactly the same "green = pulled" treatment the reference workbook gives
 its own Inputs-sheet numbers. Everything downstream of that figure (currency
@@ -171,8 +170,8 @@ def _read_me_sheet(wb: Workbook, business_name: str, tax_year: int, generated_on
         ("Where the annual sales estimate comes from",
          "The \"Annual sales estimate\" row on the Inputs sheet is the figure this business "
          "confirmed on Twelve C's New Calculation page for that quarter (built there from "
-         "the rolling monthly income calculator, with any buffer % or one-off adjustment "
-         "already applied). It is a PULLED figure here, coloured green, exactly like every "
+         "the rolling monthly income calculator, with any one-off adjustment already applied). "
+         "It is a PULLED figure here, coloured green, exactly like every "
          "other Inputs-sheet number \u2014 everything below it on the Working Papers sheet "
          "is a live formula."),
         ("Colour code",
@@ -280,6 +279,9 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
     add("loss_zig", "Assessed loss brought forward \u2014 ZiG")
     add("wht_usd", "Withholding tax credits, cumulative to date \u2014 USD")
     add("wht_zig", "Withholding tax credits, cumulative to date \u2014 ZiG")
+    add("wht_reference", "Withholding tax certificate / statement reference")
+    add("sports_credit_usd", "Section 13C sports expenditure credit \u2014 USD")
+    add("sports_credit_zig", "Section 13C sports expenditure credit \u2014 ZiG")
     r += 1
 
     add("prev_paid_usd", "Paid at earlier QPDs this year (cumulative) \u2014 USD", section="Payments")
@@ -319,6 +321,9 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
         put("loss_zig", i.get("assessed_loss_zig"), ZIG_FMT)
         put("wht_usd", i.get("withholding_credits_usd"), USD_FMT)
         put("wht_zig", i.get("withholding_credits_zig"), ZIG_FMT)
+        put("wht_reference", i.get("withholding_credit_reference"), "@")
+        put("sports_credit_usd", i.get("sports_expenditure_credit_usd"), USD_FMT)
+        put("sports_credit_zig", i.get("sports_expenditure_credit_zig"), ZIG_FMT)
 
         put("prev_paid_usd", i.get("previous_qpds_paid_usd"), USD_FMT)
         put("prev_paid_zig", i.get("previous_qpds_paid_zig"), ZIG_FMT)
@@ -385,7 +390,11 @@ def _working_papers_sheet(
     label_row("profit_pre_loss_usd", "Profit before loss \u2014 USD")
     label_row("loss_usd", "Less: assessed loss b/f \u2014 USD")
     label_row("taxable_profit_usd", "TAXABLE PROFIT \u2014 USD")
-    label_row("income_tax_usd", "Income tax \u2014 USD")
+    label_row("income_tax_before_credit_usd", "Income tax before Section 13C credit \u2014 USD")
+    label_row("sports_credit_applied_usd", "Less: Section 13C credit applied \u2014 USD")
+    label_row("income_tax_usd", "Income tax after Section 13C credit \u2014 USD")
+    label_row("sports_credit_carried_forward_usd", "Excess Section 13C credit to carry forward \u2014 USD")
+    label_row("sports_credit_added_to_assessed_loss_usd", "Section 13C credit added to assessed loss — USD")
     label_row("aids_levy_usd", "AIDS levy \u2014 USD")
     label_row("total_tax_usd", "TOTAL TAX FOR THE YEAR AT THIS ESTIMATE \u2014 USD")
     r += 1
@@ -395,7 +404,11 @@ def _working_papers_sheet(
     label_row("profit_pre_loss_zig", "Profit before loss \u2014 ZiG")
     label_row("loss_zig", "Less: assessed loss b/f \u2014 ZiG")
     label_row("taxable_profit_zig", "TAXABLE PROFIT \u2014 ZiG")
-    label_row("income_tax_zig", "Income tax \u2014 ZiG")
+    label_row("income_tax_before_credit_zig", "Income tax before Section 13C credit \u2014 ZiG")
+    label_row("sports_credit_applied_zig", "Less: Section 13C credit applied \u2014 ZiG")
+    label_row("income_tax_zig", "Income tax after Section 13C credit \u2014 ZiG")
+    label_row("sports_credit_carried_forward_zig", "Excess Section 13C credit to carry forward \u2014 ZiG")
+    label_row("sports_credit_added_to_assessed_loss_zig", "Section 13C credit added to assessed loss — ZiG")
     label_row("aids_levy_zig", "AIDS levy \u2014 ZiG")
     label_row("total_tax_zig", "TOTAL TAX FOR THE YEAR AT THIS ESTIMATE \u2014 ZiG")
     r += 1
@@ -470,7 +483,11 @@ def _working_papers_sheet(
             USD_FMT,
             bold=True,
         )
-        f("income_tax_usd", f"={col}{rows['taxable_profit_usd']}*{col}{rows['tax_rate']}", USD_FMT)
+        f("income_tax_before_credit_usd", f"={col}{rows['taxable_profit_usd']}*{col}{rows['tax_rate']}", USD_FMT)
+        f("sports_credit_added_to_assessed_loss_usd", f"=IF({col}{rows['taxable_profit_usd']}<=0,{IN}{IR['sports_credit_usd']},0)", USD_FMT)
+        f("sports_credit_applied_usd", f"=IF({col}{rows['taxable_profit_usd']}<=0,0,MIN({col}{rows['income_tax_before_credit_usd']},{IN}{IR['sports_credit_usd']}))", USD_FMT)
+        f("income_tax_usd", f"=MAX(0,{col}{rows['income_tax_before_credit_usd']}-{col}{rows['sports_credit_applied_usd']})", USD_FMT)
+        f("sports_credit_carried_forward_usd", f"=IF({col}{rows['taxable_profit_usd']}<=0,0,MAX(0,{IN}{IR['sports_credit_usd']}-{col}{rows['sports_credit_applied_usd']}))", USD_FMT)
         f("aids_levy_usd", f"={col}{rows['income_tax_usd']}*{col}{rows['aids_levy_rate']}", USD_FMT)
         f(
             "total_tax_usd",
@@ -493,7 +510,11 @@ def _working_papers_sheet(
             ZIG_FMT,
             bold=True,
         )
-        f("income_tax_zig", f"={col}{rows['taxable_profit_zig']}*{col}{rows['tax_rate']}", ZIG_FMT)
+        f("income_tax_before_credit_zig", f"={col}{rows['taxable_profit_zig']}*{col}{rows['tax_rate']}", ZIG_FMT)
+        f("sports_credit_added_to_assessed_loss_zig", f"=IF({col}{rows['taxable_profit_zig']}<=0,{IN}{IR['sports_credit_zig']},0)", ZIG_FMT)
+        f("sports_credit_applied_zig", f"=IF({col}{rows['taxable_profit_zig']}<=0,0,MIN({col}{rows['income_tax_before_credit_zig']},{IN}{IR['sports_credit_zig']}))", ZIG_FMT)
+        f("income_tax_zig", f"=MAX(0,{col}{rows['income_tax_before_credit_zig']}-{col}{rows['sports_credit_applied_zig']})", ZIG_FMT)
+        f("sports_credit_carried_forward_zig", f"=IF({col}{rows['taxable_profit_zig']}<=0,0,MAX(0,{IN}{IR['sports_credit_zig']}-{col}{rows['sports_credit_applied_zig']}))", ZIG_FMT)
         f("aids_levy_zig", f"={col}{rows['income_tax_zig']}*{col}{rows['aids_levy_rate']}", ZIG_FMT)
         f(
             "total_tax_zig",

@@ -40,10 +40,12 @@ class QpdCalculationCreate(BaseModel):
     usd_adjustments: CurrencyTaxAdjustmentsIn = Field(default_factory=CurrencyTaxAdjustmentsIn)
     zig_adjustments: CurrencyTaxAdjustmentsIn = Field(default_factory=CurrencyTaxAdjustmentsIn)
 
-    # None -> fall back to the business's saved defaults (see crud._build_engine_input).
-    exchange_rate: float | None = Field(default=None, gt=0)
-    tax_rate: float | None = Field(default=None, ge=0, le=1)
-    aids_levy_rate: float | None = Field(default=None, ge=0, le=1)
+    # Required for each QPD: user enters the applicable quarterly average auction rate.
+    exchange_rate: float = Field(gt=0)
+    # Deprecated legacy request fields are accepted but ignored. The engine
+    # always obtains these rates from the verified tax-year registry.
+    tax_rate: float | None = Field(default=None, ge=0, le=1, exclude=True)
+    aids_levy_rate: float | None = Field(default=None, ge=0, le=1, exclude=True)
 
     # Leave both undefined/None to let the backend auto-sum this business's
     # CONFIRMED prior-quarter payments for this tax_year. Only pass these to
@@ -56,11 +58,15 @@ class QpdCalculationCreate(BaseModel):
     assessed_loss_usd: float = Field(default=0.0, ge=0)
     assessed_loss_zig: float = Field(default=0.0, ge=0)
 
-    # Withholding tax already suffered this tax year (e.g. a client withheld
-    # 30% for lack of an ITF263 tax clearance) - netted off the cumulative
-    # amount due, the same way previous_qpds_paid is.
+    # Only non-final withholding tax that is legally creditable and supported
+    # by a certificate or official statement may be entered here.
     withholding_credits_usd: float = Field(default=0.0, ge=0)
     withholding_credits_zig: float = Field(default=0.0, ge=0)
+    withholding_credit_reference: str | None = Field(default=None, max_length=120)
+
+    # Section 13C Finance Act 2025; available from the 2026 year of assessment.
+    sports_expenditure_credit_usd: float = Field(default=0.0, ge=0)
+    sports_expenditure_credit_zig: float = Field(default=0.0, ge=0)
 
 
 class QpdInstalmentOut(BaseModel):
@@ -96,6 +102,12 @@ class QpdResultJson(BaseModel):
     aids_levy_zig: float
     total_tax_usd: float
     total_tax_zig: float
+    sports_credit_applied_usd: float = 0.0
+    sports_credit_applied_zig: float = 0.0
+    sports_credit_carried_forward_usd: float = 0.0
+    sports_credit_carried_forward_zig: float = 0.0
+    sports_credit_added_to_assessed_loss_usd: float = 0.0
+    sports_credit_added_to_assessed_loss_zig: float = 0.0
     schedule: list[QpdInstalmentOut]
 
     # The actual amount owed THIS quarter - the headline figure. `schedule`

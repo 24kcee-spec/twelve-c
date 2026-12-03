@@ -1,4 +1,4 @@
-import { calculateQpd, roundHalfUpCents } from "./zimraMath";
+import { calculateQpd, getTaxRules, roundHalfUpCents } from "./zimraMath";
 import {
   Business,
   CurrencyExpensesIn,
@@ -25,7 +25,7 @@ export interface PriorConfirmedSummary {
 export function computePriorConfirmedPaid(
   calculations: Pick<
     QpdCalculationOut,
-    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at"
+    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at" | "created_at"
   >[],
   taxYear: number,
   quarter: number
@@ -34,13 +34,27 @@ export function computePriorConfirmedPaid(
   let previousPaidZig = 0;
   const unconfirmedSet = new Set<number>();
 
+  // Match the backend: one authoritative (latest-created) calculation per
+  // quarter. A superseded confirmed row must never be added to its revision.
+  type PriorCalculation = Pick<
+    QpdCalculationOut,
+    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at" | "created_at"
+  >;
+  const latestByQuarter = new Map<number, PriorCalculation>();
   for (const c of calculations) {
     if (c.tax_year !== taxYear || c.quarter >= quarter) continue;
+    const current = latestByQuarter.get(c.quarter);
+    if (!current || Date.parse(c.created_at) > Date.parse(current.created_at)) {
+      latestByQuarter.set(c.quarter, c);
+    }
+  }
+
+  for (const [priorQuarter, c] of latestByQuarter) {
     if (c.payment_confirmed_at !== null) {
       previousPaidUsd += c.actual_usd_paid ?? 0;
       previousPaidZig += c.actual_zig_paid ?? 0;
     } else {
-      unconfirmedSet.add(c.quarter);
+      unconfirmedSet.add(priorQuarter);
     }
   }
 
@@ -67,6 +81,9 @@ export interface LivePreviewInput {
   assessedLossZig: number;
   withholdingCreditsUsd: number;
   withholdingCreditsZig: number;
+  withholdingCreditReference?: string;
+  sportsCreditUsd?: number;
+  sportsCreditZig?: number;
   calculations: QpdCalculationOut[];
 }
 
@@ -93,8 +110,12 @@ export function computeEffectiveTaxRatePct(taxRatePct: number, aidsLevyPct: numb
 }
 
 export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewResult {
-  if (!Number.isInteger(input.taxYear) || input.taxYear < 2000 || input.taxYear > 2100) {
-    return { ok: false, reason: "Enter a tax year between 2000 and 2100 to preview." };
+  try {
+    // Fail closed when this tax year has no reviewed rule set; do not clone
+    // another year's rates or filing dates.
+    getTaxRules(input.taxYear);
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : "Tax year is not configured." };
   }
   if (!Number.isInteger(input.quarter) || input.quarter < 1 || input.quarter > 4) {
     return { ok: false, reason: "Select a valid QPD quarter (1-4)." };
@@ -139,6 +160,9 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
       assessed_loss_zig: Math.max(0, input.assessedLossZig || 0),
       withholding_credits_usd: Math.max(0, input.withholdingCreditsUsd || 0),
       withholding_credits_zig: Math.max(0, input.withholdingCreditsZig || 0),
+      withholding_credit_reference: input.withholdingCreditReference?.trim() || null,
+      sports_expenditure_credit_usd: Math.max(0, input.sportsCreditUsd || 0),
+      sports_expenditure_credit_zig: Math.max(0, input.sportsCreditZig || 0),
     });
 
     const totalSalesUsdEq =
@@ -431,6 +455,9 @@ export interface RevisePrefill {
   assessedLossZig: number;
   withholdingCreditsUsd: number;
   withholdingCreditsZig: number;
+  withholdingCreditReference: string;
+  sportsCreditUsd: number;
+  sportsCreditZig: number;
   confirmedPayment: { actualUsdPaid: number; actualZigPaid: number } | null;
 }
 
@@ -456,6 +483,9 @@ export function buildRevisePrefill(
     assessedLossZig: inp.assessed_loss_zig ?? 0,
     withholdingCreditsUsd: inp.withholding_credits_usd ?? 0,
     withholdingCreditsZig: inp.withholding_credits_zig ?? 0,
+    withholdingCreditReference: inp.withholding_credit_reference ?? "",
+    sportsCreditUsd: inp.sports_expenditure_credit_usd ?? 0,
+    sportsCreditZig: inp.sports_expenditure_credit_zig ?? 0,
     confirmedPayment:
       calc.payment_confirmed_at !== null
         ? {

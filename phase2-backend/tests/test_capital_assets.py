@@ -49,12 +49,11 @@ async def test_asset_crud_and_ownership_isolation(client):
     assert r.json() == []
 
 
-async def test_allowance_totals_wear_and_tear_vs_sia(client):
+async def test_allowance_totals_calculate_sia_only_and_leave_wear_and_tear_manual(client):
     headers = await _auth_headers(client, "assets-calc@example.com")
     business_id = await _make_business(client, headers)
 
-    # Motor vehicle, wear & tear (20%/yr), acquired 2025 -> 2026 is year 1
-    # since acquisition (index 1), still fully within the 5-year life.
+    # Non-SIA assets are not assigned an invented universal wear-and-tear rate.
     await client.post(
         f"/businesses/{business_id}/assets",
         headers=headers,
@@ -85,7 +84,7 @@ async def test_allowance_totals_wear_and_tear_vs_sia(client):
     assert r.status_code == 200
     body = r.json()
     assert body["tax_year"] == 2026
-    # 20000 * 20% = 4000 (wear & tear, year 1 since acquisition)
-    assert body["total_allowance_usd"] == pytest.approx(4000.0)
+    # Non-SIA motor-vehicle wear-and-tear is entered manually from a supported determination.
+    assert body["total_allowance_usd"] == pytest.approx(0.0)
     # 100000 * 25% = 25000 (SIA, year of acquisition)
     assert body["total_allowance_zig"] == pytest.approx(25000.0)

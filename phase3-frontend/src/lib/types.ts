@@ -91,7 +91,7 @@ export interface QpdCalculationCreate {
   zig_expenses: CurrencyExpensesIn;
   usd_adjustments?: CurrencyTaxAdjustmentsIn;
   zig_adjustments?: CurrencyTaxAdjustmentsIn;
-  exchange_rate?: number | null;
+  exchange_rate: number;
   tax_rate?: number | null;
   aids_levy_rate?: number | null;
   // Leave both undefined to let the backend auto-sum confirmed prior-quarter
@@ -104,11 +104,14 @@ export interface QpdCalculationCreate {
   assessed_loss_usd?: number;
   assessed_loss_zig?: number;
 
-  // Withholding tax already suffered this tax year (e.g. a client withheld
-  // 30% for lack of an ITF263 clearance) - netted off the cumulative amount
-  // due, the same way previous_qpds_paid is.
+  // Only non-final withholding tax that is legally creditable and supported
+  // by a certificate/official statement may be entered here.
   withholding_credits_usd?: number;
   withholding_credits_zig?: number;
+  withholding_credit_reference?: string | null;
+  /** Section 13C credit claimed for qualifying corporate sports expenditure. */
+  sports_expenditure_credit_usd?: number;
+  sports_expenditure_credit_zig?: number;
 }
 
 export interface QpdInstalmentOut {
@@ -146,6 +149,12 @@ export interface QpdResultJson {
   aids_levy_zig: number;
   total_tax_usd: number;
   total_tax_zig: number;
+  sports_credit_applied_usd?: number;
+  sports_credit_applied_zig?: number;
+  sports_credit_carried_forward_usd?: number;
+  sports_credit_carried_forward_zig?: number;
+  sports_credit_added_to_assessed_loss_usd?: number;
+  sports_credit_added_to_assessed_loss_zig?: number;
   schedule: QpdInstalmentOut[];
   quarter: number;
   due_date: string;
@@ -179,6 +188,9 @@ export interface QpdStoredInput {
   assessed_loss_zig: number;
   withholding_credits_usd: number;
   withholding_credits_zig: number;
+  withholding_credit_reference?: string | null;
+  sports_expenditure_credit_usd?: number;
+  sports_expenditure_credit_zig?: number;
 }
 
 export interface QpdCalculationOut {
@@ -209,10 +221,10 @@ export type AssetCategory =
   | "machinery_other";
 
 export const ASSET_CATEGORY_LABELS: Record<AssetCategory, string> = {
-  commercial_building: "Commercial building (2.5% W&T)",
-  industrial_farm_building: "Industrial / farm building (5% W&T)",
-  motor_vehicle: "Motor vehicle (20% W&T)",
-  machinery_other: "Machinery & other movable assets (10% W&T)",
+  commercial_building: "Commercial building",
+  industrial_farm_building: "Industrial / farm building",
+  motor_vehicle: "Motor vehicle",
+  machinery_other: "Machinery & other movable assets",
 };
 
 export interface CapitalAssetCreate {
@@ -250,9 +262,9 @@ export interface MonthlyIncomeEntryOut extends MonthlyIncomeEntry {
   updated_at: string;
 }
 
-// --- Year-end reconciliation (Section 72(11) 90% accuracy check) ---
+// --- QPD payment reconciliation only; this is not a statutory penalty assessment. ---
 
-export type ComplianceStatus = "fully_compliant" | "within_buffer" | "under_estimated" | "no_tax_due";
+export type ComplianceStatus = "review_required" | "no_tax_due" | "fully_compliant" | "within_buffer" | "under_estimated";
 
 export interface ComplianceCheck {
   status: ComplianceStatus;
@@ -260,9 +272,9 @@ export interface ComplianceCheck {
   reference_tax: number;
   total_remitted: number;
   accuracy_ratio: number | null;
-  shortfall_to_90pct: number;
-  shortfall_to_95pct: number;
-  max_penalty_exposure: number;
+  shortfall_to_90pct?: number | null;
+  shortfall_to_95pct?: number | null;
+  max_penalty_exposure?: number | null;
   message: string;
 }
 

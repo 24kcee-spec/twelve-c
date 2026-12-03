@@ -1,12 +1,11 @@
 "use client";
 
 import { api } from "@/lib/api";
-import { ApiError, ASSET_CATEGORY_LABELS, AssetCategory, CapitalAssetOut } from "@/lib/types";
+import { ApiError, CapitalAssetOut } from "@/lib/types";
 import { money } from "@/lib/format";
+import { getTaxRules } from "@/lib/zimraMath";
 import { useEffect, useState } from "react";
 import { Button, Field, TrashIcon } from "./ui";
-
-const CATEGORY_OPTIONS = Object.entries(ASSET_CATEGORY_LABELS) as [AssetCategory, string][];
 
 /**
  * Collapsible capital asset register for one business. Assets persist
@@ -38,7 +37,6 @@ export function AssetRegister({
 
   const [showForm, setShowForm] = useState(false);
   const [description, setDescription] = useState("");
-  const [category, setCategory] = useState<AssetCategory>("machinery_other");
   const [costUsd, setCostUsd] = useState(0);
   const [costZig, setCostZig] = useState(0);
   const [yearAcquiredInput, setYearAcquiredInput] = useState(String(taxYear));
@@ -75,8 +73,14 @@ export function AssetRegister({
   }
 
   useEffect(() => {
-    if (open && Number.isInteger(taxYear) && taxYear >= 2000 && taxYear <= 2100) {
-      void refresh();
+    if (open) {
+      try {
+        getTaxRules(taxYear);
+        void refresh();
+      } catch {
+        setTotals(null);
+        setError("The asset register is only available for supported tax years.");
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, businessId, taxYear]);
@@ -97,7 +101,7 @@ export function AssetRegister({
     try {
       await api.createAsset(businessId, {
         description: description.trim(),
-        category,
+        category: "machinery_other",
         cost_usd: costUsd,
         cost_zig: costZig,
         year_acquired: parsedYear,
@@ -143,7 +147,7 @@ export function AssetRegister({
       >
         <span>
           Asset register
-          <span className="ml-2 font-mono text-xs font-normal text-ink-faint">SIA / wear &amp; tear</span>
+          <span className="ml-2 font-mono text-xs font-normal text-ink-faint">SIA only</span>
         </span>
         <span className="text-ink-faint">{open ? "Hide" : "Manage"}</span>
       </button>
@@ -151,9 +155,9 @@ export function AssetRegister({
       {open && (
         <div className="mt-3 space-y-3 border-t border-line pt-3">
           <p className="text-xs text-ink-faint">
-            Track fixed assets once here and this works out the Special Initial Allowance or wear &amp;
-            tear claimable for {taxYear} - a running tally, not a one-off entry. Add it to this
-            calculation&apos;s capital allowances whenever it&apos;s ready.
+            This register calculates Special Initial Allowance (SIA) only for qualifying new assets
+            at 25% per year for up to four years. For non-SIA assets, enter the wear-and-tear amount
+            supported by ZIMRA or your tax practitioner directly in Capital allowances.
           </p>
 
           {loading && <p className="text-xs text-ink-faint">Loading register...</p>}
@@ -176,8 +180,7 @@ export function AssetRegister({
                       <td className="min-w-0 py-1.5 pl-2 pr-3">
                         <p className="truncate text-ink">{a.description}</p>
                         <p className="truncate text-xs text-ink-faint">
-                          {ASSET_CATEGORY_LABELS[a.category]} - {a.year_acquired}
-                          {a.elect_sia ? " - SIA elected" : ""}
+                          {a.year_acquired}{a.elect_sia ? " - SIA elected" : " - manual allowance"}
                         </p>
                       </td>
                       <td className="py-1.5 pr-3 text-right font-mono text-xs tabular-nums text-usd">
@@ -209,7 +212,7 @@ export function AssetRegister({
 
           {totals && (
             <div className="flex items-center justify-between rounded bg-surface-soft px-2 py-1.5 text-sm">
-              <span className="text-ink-soft">Claimable for {taxYear}</span>
+              <span className="text-ink-soft">SIA for {taxYear}</span>
               <div className="flex items-center gap-3">
                 <span className="font-mono text-xs tabular-nums text-usd">{money(totals.usd, "USD")}</span>
                 <span className="font-mono text-xs tabular-nums text-zig">{money(totals.zig, "ZIG")}</span>
@@ -220,7 +223,7 @@ export function AssetRegister({
                   onClick={() => onApply(totals.usd, totals.zig)}
                   disabled={totals.usd === 0 && totals.zig === 0}
                 >
-                  Apply to calculation
+                  Apply SIA
                 </Button>
               </div>
             </div>
@@ -242,20 +245,6 @@ export function AssetRegister({
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="e.g. Delivery van"
               />
-              <label className="block">
-                <span className="mb-1 block text-sm font-medium text-ink-soft">Category</span>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as AssetCategory)}
-                  className="w-full rounded border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-usd"
-                >
-                  {CATEGORY_OPTIONS.map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
               <div className="grid grid-cols-2 gap-2">
                 <Field
                   label="Cost (USD)"
@@ -292,7 +281,7 @@ export function AssetRegister({
               />
               <label className="flex items-center gap-2 text-sm text-ink-soft">
                 <input type="checkbox" checked={electSia} onChange={(e) => setElectSia(e.target.checked)} />
-                Elect Special Initial Allowance (25%/yr for 4 years) instead of wear &amp; tear
+                This asset qualifies for SIA and the election was made in the year it was acquired
               </label>
               <div className="flex justify-end gap-2 pt-1">
                 <Button

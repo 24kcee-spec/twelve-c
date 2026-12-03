@@ -44,7 +44,7 @@ interface PendingSave {
 }
 
 function emptyRow(monthsElapsed: number): CurrencyRow {
-  return { months: Array(monthsElapsed).fill(0), oneOff: 0, bufferPct: 0 };
+  return { months: Array(monthsElapsed).fill(0), oneOff: 0 };
 }
 
 function parseMonthlyEntries(saved: MonthlyIncomeEntryOut[]) {
@@ -142,23 +142,13 @@ function CurrencyColumn({
             className="w-full rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-sm text-ink outline-none transition focus:border-seal"
           />
         </label>
-        <label className="block">
-          <span className="mb-1 block text-xs text-ink-faint">Buffer %</span>
-          <input
-            type="number"
-            step="0.5"
-            min={0}
-            value={row.bufferPct === 0 ? "" : row.bufferPct}
-            placeholder="0"
-            onChange={(e) => {
-              const parsed = parseFloat(e.target.value);
-              setRow({ ...row, bufferPct: Number.isFinite(parsed) && parsed >= 0 ? parsed : 0 });
-            }}
-            className="w-full rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-sm text-ink outline-none transition focus:border-seal"
-          />
-        </label>
+
       </div>
 
+      <p className="text-xs text-ink-faint">
+        Annualised from the average of the months entered. Seasonal trading and unusual months can
+        make actual annual sales different.
+      </p>
       <div className="rounded-md bg-usd-soft px-3 py-2 text-sm">
         <div className="flex items-center justify-between text-ink-faint">
           <span>{monthsElapsed}-month total</span>
@@ -221,12 +211,12 @@ export const MonthlyIncomeCalculator = forwardRef<
   const [csvAppliedNote, setCsvAppliedNote] = useState("");
   const [usdRow, setUsdRow] = useState<CurrencyRow>(() =>
     parsedInitial
-      ? { months: parsedInitial.usdMonths.slice(0, monthsElapsed), oneOff: 0, bufferPct: 0 }
+      ? { months: parsedInitial.usdMonths.slice(0, monthsElapsed), oneOff: 0 }
       : emptyRow(monthsElapsed)
   );
   const [zigRow, setZigRow] = useState<CurrencyRow>(() =>
     parsedInitial
-      ? { months: parsedInitial.zigMonths.slice(0, monthsElapsed), oneOff: 0, bufferPct: 0 }
+      ? { months: parsedInitial.zigMonths.slice(0, monthsElapsed), oneOff: 0 }
       : emptyRow(monthsElapsed)
   );
   const [loadState, setLoadState] = useState<LoadState>(parsedInitial ? "ready" : "loading");
@@ -381,7 +371,7 @@ export const MonthlyIncomeCalculator = forwardRef<
   const zigAnnual = useMemo(() => computeAnnual(zigRow, monthsElapsed).buffered, [zigRow, monthsElapsed]);
 
   // When entering Revise mode for a calculation whose saved annual figures
-  // differ from the monthly grid (for example manual entry or buffered run),
+  // differ from the monthly grid (for example manual entry or an edited annual estimate),
   // switch straight to manual mode once saved months finish loading so the
   // existing sales figures stay intact.
   const shouldKeepManual = useMemo(() => {

@@ -14,9 +14,9 @@ import { Button, Card, ErrorNote, Eyebrow, Field } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useBusinessData } from "@/lib/useBusinessData";
 import { formatDateTime, money } from "@/lib/format";
+import { getTaxRules } from "@/lib/zimraMath";
 import {
   buildRevisePrefill,
-  computeEffectiveTaxRatePct,
   computeLiveQpdPreview,
 } from "@/lib/qpdPreview";
 import {
@@ -87,15 +87,14 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [assessedLossZig, setAssessedLossZig] = useState(0);
   const [withholdingCreditsUsd, setWithholdingCreditsUsd] = useState(0);
   const [withholdingCreditsZig, setWithholdingCreditsZig] = useState(0);
+  const [withholdingCreditReference, setWithholdingCreditReference] = useState("");
+  const [sportsCreditUsd, setSportsCreditUsd] = useState(0);
+  const [sportsCreditZig, setSportsCreditZig] = useState(0);
 
   const [exchangeRate, setExchangeRate] = useState<number | null>(null);
   const [taxRatePct, setTaxRatePct] = useState<number | null>(null);
   const [aidsLevyPct, setAidsLevyPct] = useState<number | null>(null);
   const [exchangeRateInput, setExchangeRateInput] = useState("");
-  const [taxRateInput, setTaxRateInput] = useState("");
-  const [aidsLevyInput, setAidsLevyInput] = useState("");
-  const [showRateSettings, setShowRateSettings] = useState(false);
-  const [ratesInitialized, setRatesInitialized] = useState(false);
 
   const [calculations, setCalculations] = useState<QpdCalculationOut[] | null>(
     () => api.peekCalculations(businessId) ?? null
@@ -108,13 +107,26 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [carryConfirmedPayment, setCarryConfirmedPayment] = useState(true);
   const [deletingDuplicate, setDeletingDuplicate] = useState(false);
 
-  function syncRateDrafts(rate: number, taxPct: number, aidsPct: number) {
+  function syncTaxRules(year: number) {
+    try {
+      const rules = getTaxRules(year);
+      setTaxRatePct(rules.corporateTaxRate * 100);
+      setAidsLevyPct(rules.aidsLevyRate * 100);
+    } catch {
+      setTaxRatePct(null);
+      setAidsLevyPct(null);
+    }
+  }
+
+  useEffect(() => {
+    syncTaxRules(taxYear);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taxYear]);
+
+  function syncRateDrafts(rate: number, year = taxYear) {
     setExchangeRate(rate);
-    setTaxRatePct(taxPct);
-    setAidsLevyPct(aidsPct);
     setExchangeRateInput(String(rate));
-    setTaxRateInput(String(Number(taxPct.toFixed(4))));
-    setAidsLevyInput(String(Number(aidsPct.toFixed(4))));
+    syncTaxRules(year);
   }
 
   function enterReviseMode(calc: QpdCalculationOut) {
@@ -130,11 +142,14 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     setZigExpenses(prefill.zigExpenses);
     setUsdAdjustments(prefill.usdAdjustments);
     setZigAdjustments(prefill.zigAdjustments);
-    syncRateDrafts(prefill.exchangeRate, prefill.taxRatePct, prefill.aidsLevyPct);
+    syncRateDrafts(prefill.exchangeRate, prefill.taxYear);
     setAssessedLossUsd(prefill.assessedLossUsd);
     setAssessedLossZig(prefill.assessedLossZig);
     setWithholdingCreditsUsd(prefill.withholdingCreditsUsd);
     setWithholdingCreditsZig(prefill.withholdingCreditsZig);
+    setWithholdingCreditReference(prefill.withholdingCreditReference);
+    setSportsCreditUsd(prefill.sportsCreditUsd);
+    setSportsCreditZig(prefill.sportsCreditZig);
     const hasComputeAdj =
       Object.values(prefill.usdAdjustments).some((v) => v > 0) ||
       Object.values(prefill.zigAdjustments).some((v) => v > 0);
@@ -143,28 +158,18 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       prefill.assessedLossZig ||
       prefill.withholdingCreditsUsd ||
       prefill.withholdingCreditsZig ||
+      prefill.sportsCreditUsd ||
+      prefill.sportsCreditZig ||
       hasComputeAdj
     ) {
       setShowAdjustments(true);
     }
     if (hasComputeAdj) setShowTaxComputeAdj(true);
     setCarryConfirmedPayment(prefill.confirmedPayment !== null);
-    setRatesInitialized(true);
     setInputsInitialized(true);
     setQuarterInitialized(true);
     setError("");
   }
-
-  useEffect(() => {
-    if (business && !ratesInitialized) {
-      syncRateDrafts(
-        business.default_exchange_rate,
-        business.default_tax_rate * 100,
-        business.default_aids_levy_rate * 100
-      );
-      setRatesInitialized(true);
-    }
-  }, [business, ratesInitialized]);
 
   useEffect(() => {
     let cancelled = false;
@@ -290,31 +295,6 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     else setZigAdjustments((prev) => ({ ...prev, [field]: value }));
   }
 
-  function resetRatesToBusinessDefault() {
-    if (!business) return;
-    syncRateDrafts(
-      business.default_exchange_rate,
-      business.default_tax_rate * 100,
-      business.default_aids_levy_rate * 100
-    );
-  }
-
-  const ratesDifferFromDefault = Boolean(
-    business &&
-      ratesInitialized &&
-      (exchangeRate === null ||
-        taxRatePct === null ||
-        aidsLevyPct === null ||
-        Math.abs(exchangeRate - business.default_exchange_rate) > 1e-4 ||
-        Math.abs(taxRatePct - business.default_tax_rate * 100) > 1e-4 ||
-        Math.abs(aidsLevyPct - business.default_aids_levy_rate * 100) > 1e-4)
-  );
-
-  const effectiveRatePct =
-    taxRatePct !== null && aidsLevyPct !== null
-      ? computeEffectiveTaxRatePct(taxRatePct, aidsLevyPct)
-      : null;
-
   const totalDeductionsUsd =
     usdExpenses.cost_of_sales + usdExpenses.salaries + usdExpenses.other_expenses + usdExpenses.capital_allowances;
   const totalDeductionsZig =
@@ -338,6 +318,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         assessedLossZig,
         withholdingCreditsUsd,
         withholdingCreditsZig,
+        withholdingCreditReference,
+        sportsCreditUsd,
+        sportsCreditZig,
         calculations: calculations ?? [],
       }),
     [
@@ -356,35 +339,36 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       assessedLossZig,
       withholdingCreditsUsd,
       withholdingCreditsZig,
+      withholdingCreditReference,
+      sportsCreditUsd,
+      sportsCreditZig,
       calculations,
     ]
   );
 
   const parsedTaxYearDraft = parseInt(taxYearInput, 10);
-  const yearValid =
-    /^\d{4}$/.test(taxYearInput.trim()) &&
-    Number.isInteger(parsedTaxYearDraft) &&
-    parsedTaxYearDraft >= 2000 &&
-    parsedTaxYearDraft <= 2100;
-  const yearError = yearValid ? null : "Tax year must be between 2000 and 2100.";
+  const yearValid = (() => {
+    if (!/^\d{4}$/.test(taxYearInput.trim()) || !Number.isInteger(parsedTaxYearDraft)) return false;
+    try {
+      getTaxRules(parsedTaxYearDraft);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  const yearError = yearValid ? null : "Twelve C currently supports tax years 2025 and 2026 only.";
 
   const salesError =
     !Number.isFinite(usdSales) || !Number.isFinite(zigSales) || usdSales < 0 || zigSales < 0
       ? "Sales figures must be zero or positive."
       : null;
 
-  const rateError = (() => {
-    if (ratesInitialized && (exchangeRate === null || !Number.isFinite(exchangeRate) || exchangeRate <= 0)) {
-      return "Exchange rate must be greater than zero.";
-    }
-    if (taxRatePct !== null && (!Number.isFinite(taxRatePct) || taxRatePct < 0 || taxRatePct > 100)) {
-      return "Tax rate must be between 0% and 100%.";
-    }
-    if (aidsLevyPct !== null && (!Number.isFinite(aidsLevyPct) || aidsLevyPct < 0 || aidsLevyPct > 100)) {
-      return "AIDS levy must be between 0% and 100%.";
-    }
-    return null;
-  })();
+  const rateError =
+    exchangeRate === null || !Number.isFinite(exchangeRate) || exchangeRate <= 0
+      ? "Enter the quarterly average auction exchange rate before calculating."
+      : taxRatePct === null || aidsLevyPct === null
+        ? "Tax rules are not configured for this year."
+        : null;
 
   const adjustmentError = (() => {
     const usdAddbacks =
@@ -408,6 +392,21 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     }
     if (zigAdjustments.exempt_income > zigSales + 1e-9) {
       return `ZiG exempt income (${money(zigAdjustments.exempt_income, "ZIG")}) cannot exceed ZiG sales (${money(zigSales, "ZIG")}).`;
+    }
+    if (
+      withholdingCreditsUsd + withholdingCreditsZig > 0 &&
+      !withholdingCreditReference.trim()
+    ) {
+      return "Enter the withholding certificate or official statement reference.";
+    }
+    if (taxYear < 2026 && (sportsCreditUsd > 0 || sportsCreditZig > 0)) {
+      return "The section 13C sports expenditure credit is only available from tax year 2026.";
+    }
+    if (
+      exchangeRate !== null &&
+      sportsCreditUsd + sportsCreditZig / exchangeRate > 10000 + 1e-9
+    ) {
+      return "The section 13C sports expenditure credit cannot exceed USD 10,000 equivalent.";
     }
     return null;
   })();
@@ -438,6 +437,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       setError(blockingReason || "Check your inputs before submitting.");
       return;
     }
+    // canSubmit is a runtime validation flag; repeat the narrow check here
+    // so TypeScript and the API contract both see a definite numeric rate.
+    if (exchangeRate === null || !Number.isFinite(exchangeRate) || exchangeRate <= 0) {
+      setError("Enter the quarterly average auction exchange rate before calculating.");
+      return;
+    }
     setError("");
     setCalculating(true);
     try {
@@ -453,12 +458,13 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         usd_adjustments: usdAdjustments,
         zig_adjustments: zigAdjustments,
         exchange_rate: exchangeRate,
-        tax_rate: taxRatePct !== null ? taxRatePct / 100 : null,
-        aids_levy_rate: aidsLevyPct !== null ? aidsLevyPct / 100 : null,
         assessed_loss_usd: assessedLossUsd,
         assessed_loss_zig: assessedLossZig,
         withholding_credits_usd: withholdingCreditsUsd,
         withholding_credits_zig: withholdingCreditsZig,
+        withholding_credit_reference: withholdingCreditReference.trim() || null,
+        sports_expenditure_credit_usd: taxYear >= 2026 ? sportsCreditUsd : 0,
+        sports_expenditure_credit_zig: taxYear >= 2026 ? sportsCreditZig : 0,
       };
 
       const created = await api.createCalculation(businessId, payload);
@@ -548,7 +554,11 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
             </p>
             <button
               type="button"
-              onClick={() => setRevisingCalc(null)}
+              onClick={() => {
+                setRevisingCalc(null);
+                setExchangeRate(null);
+                setExchangeRateInput("");
+              }}
               className="text-xs font-semibold text-ink underline decoration-line underline-offset-4 hover:text-seal"
             >
               Switch to new run
@@ -574,11 +584,20 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       const trimmed = raw.trim();
                       if (/^\d{4}$/.test(trimmed)) {
                         const nextYear = parseInt(trimmed, 10);
-                        if (nextYear >= 2000 && nextYear <= 2100) {
+                        try {
+                          getTaxRules(nextYear);
                           setTaxYear(nextYear);
                           if (revisingCalc && nextYear !== revisingCalc.tax_year) {
                             setRevisingCalc(null);
                           }
+                          syncTaxRules(nextYear);
+                          if (nextYear < 2026) {
+                            setSportsCreditUsd(0);
+                            setSportsCreditZig(0);
+                          }
+                        } catch {
+                          // Keep the last supported calculation state; the inline
+                          // validation message explains which tax years are available.
                         }
                       }
                     }}
@@ -722,6 +741,10 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                   onUsdChange={(v) => updateExpense("usd", "capital_allowances", v)}
                   onZigChange={(v) => updateExpense("zig", "capital_allowances", v)}
                 />
+                <p className="px-3 pb-2 text-xs text-ink-faint">
+                  Enter SIA calculated below or a non-SIA wear-and-tear amount supported by ZIMRA
+                  or your tax practitioner.
+                </p>
               </div>
               <AssetRegister
                 businessId={businessId}
@@ -733,104 +756,29 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
               />
             </SectionCard>
 
-            <SectionCard eyebrow="Rate settings">
-              <button
-                type="button"
-                onClick={() => setShowRateSettings((s) => !s)}
-                className="flex w-full items-center justify-between gap-3 text-left text-sm"
-              >
-                <span className="text-ink-faint">
-                  ZiG {exchangeRate ?? "\u2026"}/USD &middot;{" "}
-                  {taxRatePct !== null ? Number(taxRatePct.toFixed(2)) : "\u2026"}% tax +{" "}
-                  {aidsLevyPct !== null ? Number(aidsLevyPct.toFixed(2)) : "\u2026"}% AIDS levy
-                  {effectiveRatePct !== null ? ` (${effectiveRatePct.toFixed(2)}% effective)` : ""}
-                </span>
-                <span className="shrink-0 text-usd">{showRateSettings ? "Hide" : "Edit"}</span>
-              </button>
-              {showRateSettings && (
-                <div className="space-y-3 border-t border-line pt-4">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <Field
-                      label="Exchange rate"
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      hint="ZiG per USD"
-                      value={exchangeRateInput}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setExchangeRateInput(raw);
-                        if (!raw.trim()) {
-                          setExchangeRate(null);
-                          return;
-                        }
-                        const n = parseFloat(raw);
-                        setExchangeRate(Number.isFinite(n) ? n : null);
-                      }}
-                    />
-                    <Field
-                      label="Tax rate"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      max={100}
-                      hint="% of taxable profit"
-                      value={taxRateInput}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setTaxRateInput(raw);
-                        if (!raw.trim()) {
-                          setTaxRatePct(null);
-                          return;
-                        }
-                        const n = parseFloat(raw);
-                        setTaxRatePct(Number.isFinite(n) ? n : null);
-                      }}
-                    />
-                    <Field
-                      label="AIDS levy"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      max={100}
-                      hint="% of tax payable"
-                      value={aidsLevyInput}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setAidsLevyInput(raw);
-                        if (!raw.trim()) {
-                          setAidsLevyPct(null);
-                          return;
-                        }
-                        const n = parseFloat(raw);
-                        setAidsLevyPct(Number.isFinite(n) ? n : null);
-                      }}
-                    />
-                  </div>
-                  {rateError && <p className="text-xs text-danger">{rateError}</p>}
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-faint">
-                    <span>
-                      {effectiveRatePct !== null
-                        ? `Combined effective rate: ${effectiveRatePct.toFixed(2)}% of taxable profit.`
-                        : "Enter valid tax and levy percentages."}
-                    </span>
-                    {ratesDifferFromDefault && business && (
-                      <button
-                        type="button"
-                        onClick={resetRatesToBusinessDefault}
-                        className="font-semibold text-seal hover:underline"
-                      >
-                        Reset to business default (ZiG {business.default_exchange_rate}/USD)
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-xs text-ink-faint">
-                    These carry over from this business&apos;s saved defaults. Change them here for a
-                    one-off recalculation without editing the business itself.
-                  </p>
-                </div>
-              )}
+            <SectionCard eyebrow="Exchange rate">
+              <Field
+                label="Quarterly average auction rate (ZiG per USD)"
+                type="number"
+                step="0.0001"
+                min="0.0001"
+                required
+                hint="Use the rate applicable to this QPD quarter."
+                value={exchangeRateInput}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setExchangeRateInput(raw);
+                  if (!raw.trim()) {
+                    setExchangeRate(null);
+                    return;
+                  }
+                  const parsed = Number(raw);
+                  setExchangeRate(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
+                }}
+              />
+              {rateError && <p className="text-xs text-danger">{rateError}</p>}
             </SectionCard>
+
 
             <SectionCard eyebrow="Adjustments">
               <button
@@ -854,17 +802,43 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                     onZigChange={setAssessedLossZig}
                   />
                   <CurrencyPairInput
-                    label="Withholding credits"
+                    label="Eligible withholding tax credits"
                     usdValue={withholdingCreditsUsd}
                     zigValue={withholdingCreditsZig}
                     onUsdChange={setWithholdingCreditsUsd}
                     onZigChange={setWithholdingCreditsZig}
                   />
                   <p className="pt-1 text-xs text-ink-faint">
-                    Assessed loss reduces the taxable base before tax (and before the 50:50 split under
-                    Par. 1A). Withholding credits (e.g. 30% withheld without an ITF263 clearance) net off
-                    the amount still due this quarter.
+                    Enter only non-final withholding tax that is legally creditable and supported by a
+                    withholding-tax certificate or official statement. Exclude final withholding tax.
+                    Assessed loss reduces taxable profit before tax.
                   </p>
+                  {(withholdingCreditsUsd > 0 || withholdingCreditsZig > 0) && (
+                    <Field
+                      label="Withholding certificate / statement reference"
+                      value={withholdingCreditReference}
+                      onChange={(e) => setWithholdingCreditReference(e.target.value)}
+                      placeholder="Enter the document reference"
+                    />
+                  )}
+                  {taxYear >= 2026 && (
+                    <div className="border-t border-line pt-3">
+                      <CurrencyPairInput
+                        label="Section 13C sports expenditure tax credit (qualifying companies only)"
+                        usdValue={sportsCreditUsd}
+                        zigValue={sportsCreditZig}
+                        onUsdChange={setSportsCreditUsd}
+                        onZigChange={setSportsCreditZig}
+                      />
+                      <p className="mt-1 text-xs text-ink-faint">
+                        For qualifying expenditure on a rural sports academy or registered youth
+                        development programme. Prior-year tax compliance, NSSA compliance and proof
+                        are required. Maximum USD 10,000 equivalent. Excess over tax payable can be
+                        carried forward; in an assessed-loss year, the amount is added to the assessed
+                        loss. Twelve C shows these amounts but does not roll them into a later year.
+                      </p>
+                    </div>
+                  )}
 
                   <div className="border-t border-line pt-3">
                     <button

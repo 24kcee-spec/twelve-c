@@ -135,6 +135,82 @@ test("computePriorConfirmedPaid sums only confirmed prior quarters and flags unc
   assert.deepEqual(summary.unconfirmedPriorQuarters, [2]);
 });
 
+test("computePriorConfirmedPaid uses only the latest revision of each prior quarter", () => {
+  const old = makeCalc({
+    id: "q1-old",
+    quarter: 1,
+    actual_usd_paid: 120,
+    actual_zig_paid: 3200,
+    payment_confirmed_at: "2026-03-24T12:00:00Z",
+    created_at: "2026-03-20T10:00:00Z",
+  });
+  const revised = makeCalc({
+    id: "q1-revised",
+    quarter: 1,
+    actual_usd_paid: 80,
+    actual_zig_paid: 2100,
+    payment_confirmed_at: "2026-03-25T12:00:00Z",
+    created_at: "2026-04-02T10:00:00Z",
+  });
+  const summary = computePriorConfirmedPaid([old, revised], 2026, 2);
+  assert.equal(summary.previousPaidUsd, 80);
+  assert.equal(summary.previousPaidZig, 2100);
+  assert.deepEqual(summary.unconfirmedPriorQuarters, []);
+});
+
+test("an unconfirmed latest revision supersedes an older confirmed payment", () => {
+  const old = makeCalc({
+    id: "q1-old",
+    quarter: 1,
+    actual_usd_paid: 120,
+    actual_zig_paid: 3200,
+    payment_confirmed_at: "2026-03-24T12:00:00Z",
+    created_at: "2026-03-20T10:00:00Z",
+  });
+  const revised = makeCalc({
+    id: "q1-revised",
+    quarter: 1,
+    actual_usd_paid: null,
+    actual_zig_paid: null,
+    payment_confirmed_at: null,
+    created_at: "2026-04-02T10:00:00Z",
+  });
+  const summary = computePriorConfirmedPaid([old, revised], 2026, 2);
+  assert.equal(summary.previousPaidUsd, 0);
+  assert.equal(summary.previousPaidZig, 0);
+  assert.deepEqual(summary.unconfirmedPriorQuarters, [1]);
+});
+
+test("preview refuses withholding credits without a certificate reference", () => {
+  const preview = computeLiveQpdPreview({
+    taxYear: 2026,
+    quarter: 1,
+    usdSales: 10000,
+    zigSales: 0,
+    usdExpenses: emptyExpenses(),
+    zigExpenses: emptyExpenses(),
+    exchangeRate: 26.8,
+    taxRatePct: 25,
+    aidsLevyPct: 3,
+    assessedLossUsd: 0,
+    assessedLossZig: 0,
+    withholdingCreditsUsd: 100,
+    withholdingCreditsZig: 0,
+    calculations: [],
+  });
+  assert.equal(preview.ok, false);
+  if (preview.ok) return;
+  assert.match(preview.reason, /certificate or official statement reference/i);
+});
+
+test("revise prefill preserves the withholding certificate reference", () => {
+  const calc = makeCalc();
+  calc.input_json.withholding_credits_usd = 100;
+  calc.input_json.withholding_credit_reference = "WHT-CERT-2026-001";
+  const prefill = buildRevisePrefill(calc);
+  assert.equal(prefill.withholdingCreditReference, "WHT-CERT-2026-001");
+});
+
 test("computeLiveQpdPreview rejects invalid exchange rate cleanly", () => {
   const preview = computeLiveQpdPreview({
     taxYear: 2026,

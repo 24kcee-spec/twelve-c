@@ -114,6 +114,8 @@ class QpdInput:
     assessed_loss_zig: float = 0.0
     withholding_credits_usd: float = 0.0
     withholding_credits_zig: float = 0.0
+    sports_expenditure_credit_usd: float = 0.0
+    sports_expenditure_credit_zig: float = 0.0
     usd_adjustments: CurrencyTaxAdjustments = field(default_factory=CurrencyTaxAdjustments)
     zig_adjustments: CurrencyTaxAdjustments = field(default_factory=CurrencyTaxAdjustments)
 
@@ -159,6 +161,12 @@ class QpdResult:
     aids_levy_zig: float
     total_tax_usd: float
     total_tax_zig: float
+    sports_credit_applied_usd: float
+    sports_credit_applied_zig: float
+    sports_credit_carried_forward_usd: float
+    sports_credit_carried_forward_zig: float
+    sports_credit_added_to_assessed_loss_usd: float
+    sports_credit_added_to_assessed_loss_zig: float
     schedule: list[QpdInstalment]
 
     quarter: int
@@ -226,6 +234,16 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
     if exchange_rate <= 0:
         raise ValueError("exchange_rate must be greater than zero")
 
+    sports_credit_usd_in = _d(data.sports_expenditure_credit_usd)
+    sports_credit_zig_in = _d(data.sports_expenditure_credit_zig)
+    if sports_credit_usd_in < 0 or sports_credit_zig_in < 0:
+        raise ValueError("sports expenditure credits cannot be negative")
+    if data.tax_year < 2026 and (sports_credit_usd_in > 0 or sports_credit_zig_in > 0):
+        raise ValueError("The section 13C sports expenditure credit is available from the 2026 year of assessment")
+    sports_credit_usd_equivalent = sports_credit_usd_in + sports_credit_zig_in / exchange_rate
+    if sports_credit_usd_equivalent > Decimal("10000"):
+        raise ValueError("The section 13C sports expenditure credit cannot exceed USD 10,000 or its local-currency equivalent")
+
     usd_sales = _d(data.usd_sales)
     zig_sales = _d(data.zig_sales)
     if usd_sales < 0 or zig_sales < 0:
@@ -248,8 +266,8 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
 
     rules = get_tax_rules(data.tax_year)
 
-    tax_rate = _d(data.tax_rate)
-    aids_levy_rate = _d(data.aids_levy_rate)
+    tax_rate = rules.corporate_tax_rate
+    aids_levy_rate = rules.aids_levy_rate
 
     cumulative_percentages = rules.qpd_cumulative_percentages
     if data.quarter not in cumulative_percentages:
@@ -333,9 +351,26 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
         taxable_profit_usd = own_taxable_usd
         taxable_profit_zig = own_taxable_zig
 
-    # --- Tax payable + AIDS levy ---
-    tax_payable_usd = taxable_profit_usd * tax_rate
-    tax_payable_zig = taxable_profit_zig * tax_rate
+    # --- Income tax, section 13C credit, then AIDS levy ---
+    income_tax_before_credit_usd = taxable_profit_usd * tax_rate
+    income_tax_before_credit_zig = taxable_profit_zig * tax_rate
+    # Section 13C distinguishes an excess credit from an assessed-loss year:
+    # an excess over tax payable carries forward; where the company has an
+    # assessed loss, the credit is added to that loss instead.
+    sports_credit_added_to_assessed_loss_usd = (
+        sports_credit_usd_in if taxable_profit_usd <= 0 else ZERO
+    )
+    sports_credit_added_to_assessed_loss_zig = (
+        sports_credit_zig_in if taxable_profit_zig <= 0 else ZERO
+    )
+    eligible_sports_credit_usd = ZERO if taxable_profit_usd <= 0 else sports_credit_usd_in
+    eligible_sports_credit_zig = ZERO if taxable_profit_zig <= 0 else sports_credit_zig_in
+    sports_credit_applied_usd = min(income_tax_before_credit_usd, eligible_sports_credit_usd)
+    sports_credit_applied_zig = min(income_tax_before_credit_zig, eligible_sports_credit_zig)
+    sports_credit_carried_forward_usd = eligible_sports_credit_usd - sports_credit_applied_usd
+    sports_credit_carried_forward_zig = eligible_sports_credit_zig - sports_credit_applied_zig
+    tax_payable_usd = income_tax_before_credit_usd - sports_credit_applied_usd
+    tax_payable_zig = income_tax_before_credit_zig - sports_credit_applied_zig
     aids_levy_usd = tax_payable_usd * aids_levy_rate
     aids_levy_zig = tax_payable_zig * aids_levy_rate
     total_tax_usd = tax_payable_usd + aids_levy_usd
@@ -379,6 +414,12 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
         aids_levy_zig=float(aids_levy_zig),
         total_tax_usd=float(total_tax_usd),
         total_tax_zig=float(total_tax_zig),
+        sports_credit_applied_usd=_money(sports_credit_applied_usd),
+        sports_credit_applied_zig=_money(sports_credit_applied_zig),
+        sports_credit_carried_forward_usd=_money(sports_credit_carried_forward_usd),
+        sports_credit_carried_forward_zig=_money(sports_credit_carried_forward_zig),
+        sports_credit_added_to_assessed_loss_usd=_money(sports_credit_added_to_assessed_loss_usd),
+        sports_credit_added_to_assessed_loss_zig=_money(sports_credit_added_to_assessed_loss_zig),
         schedule=schedule,
         quarter=data.quarter,
         due_date=rules.qpd_payment_dates[data.quarter],

@@ -22,6 +22,7 @@ def _calc_payload(quarter: int, usd_sales: float, zig_sales: float = 0) -> dict:
         "tax_year": 2026,
         "quarter_label": f"Q{quarter}",
         "quarter": quarter,
+        "exchange_rate": 26.8,
         "usd_sales": usd_sales,
         "zig_sales": zig_sales,
         "usd_expenses": {"cost_of_sales": 20_000, "salaries": 10_000, "other_expenses": 5_000, "capital_allowances": 0},
@@ -53,7 +54,7 @@ async def test_ownership_isolation(client):
     assert r.status_code == 404
 
 
-async def test_fully_compliant_business(client):
+async def test_paid_in_full_still_returns_reconciliation_only_status(client):
     """
     reference_tax is the FULL-YEAR estimated tax (see HANDOVER Step 3), not
     a quarter's cumulative-due slice - so only Q4 (100% cumulative, no
@@ -86,11 +87,14 @@ async def test_fully_compliant_business(client):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["has_data"] is True
-    assert body["usd"]["status"] == "fully_compliant"
-    assert body["overall_status"] in ("fully_compliant", "no_tax_due")
+    assert body["usd"]["status"] == "review_required"
+    assert body["overall_status"] == "review_required"
+    assert body["usd"]["accuracy_ratio"] is None
+    assert body["usd"]["max_penalty_exposure"] is None
+    assert "not a statutory compliance or penalty assessment" in body["usd"]["message"]
 
 
-async def test_under_estimated_flagged_and_never_blended_across_currencies(client):
+async def test_unpaid_leg_is_flagged_for_review_without_a_penalty_amount(client):
     """
     The engine splits taxable profit ~50/50 across USD/ZiG even for a
     100%-USD-sales business (see calculator.py's payment_ratio branch), so
@@ -119,7 +123,7 @@ async def test_under_estimated_flagged_and_never_blended_across_currencies(clien
 
     r = await client.get(f"/businesses/{business_id}/compliance", headers=headers, params={"tax_year": 2026})
     body = r.json()
-    assert body["usd"]["status"] in ("fully_compliant", "within_buffer")
-    assert body["zig"]["status"] == "under_estimated"
-    assert body["overall_status"] == "under_estimated"
-    assert body["zig"]["max_penalty_exposure"] > 0
+    assert body["usd"]["status"] == "review_required"
+    assert body["zig"]["status"] == "review_required"
+    assert body["overall_status"] == "review_required"
+    assert body["zig"]["max_penalty_exposure"] is None

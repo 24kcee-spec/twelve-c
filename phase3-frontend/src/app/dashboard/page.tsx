@@ -119,9 +119,6 @@ function DashboardContent() {
   const [statusFilter, setStatusFilter] = useState<PortfolioFilter>("all");
 
   const [name, setName] = useState("");
-  const [rate, setRate] = useState("26.8");
-  const [taxRate, setTaxRate] = useState("0.25");
-  const [aidsLevy, setAidsLevy] = useState("0.03");
   const [submitting, setSubmitting] = useState(false);
 
   async function load(force = false) {
@@ -214,33 +211,13 @@ function DashboardContent() {
     e.preventDefault();
     setError("");
     const trimmedName = name.trim();
-    const parsedRate = parseFloat(rate);
-    const parsedTax = parseFloat(taxRate);
-    const parsedLevy = parseFloat(aidsLevy);
     if (!trimmedName) {
       setError("Business name is required.");
       return;
     }
-    if (!Number.isFinite(parsedRate) || parsedRate <= 0) {
-      setError("Default exchange rate must be greater than zero.");
-      return;
-    }
-    if (!Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 1) {
-      setError("Corporate tax rate must be between 0 and 1 (e.g. 0.25 for 25%).");
-      return;
-    }
-    if (!Number.isFinite(parsedLevy) || parsedLevy < 0 || parsedLevy > 1) {
-      setError("AIDS levy rate must be between 0 and 1 (e.g. 0.03 for 3%).");
-      return;
-    }
     setSubmitting(true);
     try {
-      await api.createBusiness({
-        name: trimmedName,
-        default_exchange_rate: parsedRate,
-        default_tax_rate: parsedTax,
-        default_aids_levy_rate: parsedLevy,
-      });
+      await api.createBusiness({ name: trimmedName });
       setName("");
       setShowForm(false);
       await load(true);
@@ -276,39 +253,17 @@ function DashboardContent() {
         {showForm && (
           <Card className="mt-6" letterhead>
             <h2 className="font-display text-xl text-ink">New business</h2>
-            <form className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2" onSubmit={onCreate}>
-              <div className="sm:col-span-2">
-                <Field label="Business name" required value={name} onChange={(e) => setName(e.target.value)} />
-              </div>
+            <form className="mt-4 space-y-4" onSubmit={onCreate}>
               <Field
-                label="Default exchange rate (ZiG per 1 USD)"
-                type="number"
-                step="0.01"
+                label="Business name"
                 required
-                value={rate}
-                onChange={(e) => setRate(e.target.value)}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Enter business name"
               />
-              <Field
-                label="Corporate tax rate"
-                type="number"
-                step="0.01"
-                required
-                value={taxRate}
-                onChange={(e) => setTaxRate(e.target.value)}
-                hint="0.25 = 25%"
-              />
-              <Field
-                label="AIDS levy rate"
-                type="number"
-                step="0.01"
-                required
-                value={aidsLevy}
-                onChange={(e) => setAidsLevy(e.target.value)}
-                hint="0.03 = 3% of tax payable"
-              />
-              <div className="sm:col-span-2">
-                <Button type="submit" variant="primary" disabled={submitting} className="w-full sm:w-auto">
-                  {submitting ? "Creating…" : "Create business"}
+              <div className="flex justify-end">
+                <Button type="submit" variant="primary" disabled={submitting}>
+                  {submitting ? "Saving…" : "Add business"}
                 </Button>
               </div>
             </form>

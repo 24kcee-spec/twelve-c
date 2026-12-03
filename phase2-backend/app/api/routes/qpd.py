@@ -34,7 +34,12 @@ async def create_calculation(
     db: AsyncSession = Depends(get_db),
 ):
     business = await _get_owned_business_or_404(db, user, business_id)
-    return await qpd_crud.create_calculation(db, business, payload)
+    try:
+        return await qpd_crud.create_calculation(db, business, payload)
+    except ValueError as exc:
+        # Unsupported tax years, missing/invalid manual exchange rates,
+        # and credit validation are user input errors, not server failures.
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.get("", response_model=list[QpdCalculationOut])

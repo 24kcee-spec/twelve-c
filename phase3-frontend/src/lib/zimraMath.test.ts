@@ -44,6 +44,8 @@ test("calculateQpd rejects non-finite, out-of-range rates, negative fields, and 
   assert.throws(() => calculateQpd({ ...baseInput(), exchange_rate: 0 }), /exchange_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: -0.01 }), /tax_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: 1.05 }), /tax_rate/i);
+  assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: 0.24 }), /controlled by the configured tax-year rules/i);
+  assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: 0.04 }), /controlled by the configured tax-year rules/i);
   assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: NaN }), /aids_levy_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: 1.2 }), /aids_levy_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), usd_sales: Infinity }), /sales/i);
@@ -75,15 +77,15 @@ test("calculateQpd supports zero income cleanly without division by zero", () =>
   assert.equal(res.net_payable_zig, 0);
 });
 
-test("computeAnnual ignores non-finite months/oneOff/bufferPct safely", () => {
-  const res = computeAnnual({ months: [1000, NaN, 2000], oneOff: Infinity, bufferPct: NaN }, 3);
+test("computeAnnual annualises entered months and applies only the one-off adjustment", () => {
+  const res = computeAnnual({ months: [1000, NaN, 2000], oneOff: 500 }, 3);
   assert.equal(res.sum, 3000);
   assert.equal(res.base, 12000);
-  assert.equal(res.adjusted, 12000);
-  assert.equal(res.buffered, 12000);
+  assert.equal(res.adjusted, 12500);
+  assert.equal(res.buffered, 12500);
 });
 
-test("computeCapitalAllowance guards against non-finite inputs and caps wear-and-tear at asset cost", () => {
+test("computeCapitalAllowance calculates SIA only; non-SIA W&T is not guessed", () => {
   assert.equal(
     computeCapitalAllowance({ category: "motor_vehicle", cost: NaN, year_acquired: 2024, elect_sia: false }, 2026),
     0
@@ -97,16 +99,73 @@ test("computeCapitalAllowance guards against non-finite inputs and caps wear-and
     0
   );
   assert.equal(
-    computeCapitalAllowance({ category: "motor_vehicle", cost: 10000, year_acquired: 2021, elect_sia: false }, 2026),
+    computeCapitalAllowance({ category: "motor_vehicle", cost: 10000, year_acquired: 2025, elect_sia: false }, 2026),
     0
   );
 });
 
+test("section 13C sports credit reduces income tax before AIDS levy and exposes unused amount", () => {
+  const result = calculateQpd({
+    ...baseInput(),
+    usd_sales: 100000,
+    usd_expenses: emptyExpenses(),
+    sports_expenditure_credit_usd: 1000,
+  });
+  assert.equal(result.sports_credit_applied_usd, 1000);
+  assert.equal(result.sports_credit_carried_forward_usd, 0);
+  assert.equal(result.tax_payable_usd, 11500);
+  assert.equal(result.aids_levy_usd, 345);
+  assert.equal(result.total_tax_usd, 11845);
+});
+
+test("Section 13C excess credit carries forward when tax is payable", () => {
+  const result = calculateQpd({
+    ...baseInput(),
+    usd_sales: 1000,
+    usd_expenses: emptyExpenses(),
+    sports_expenditure_credit_usd: 275,
+  });
+  assert.equal(result.sports_credit_applied_usd, 125);
+  assert.equal(result.sports_credit_carried_forward_usd, 150);
+  assert.equal(result.sports_credit_added_to_assessed_loss_usd, 0);
+  assert.equal(result.tax_payable_usd, 0);
+});
+
+test("section 13C credit is capped at USD 10,000 equivalent and is unavailable before 2026", () => {
+  assert.throws(
+    () => calculateQpd({ ...baseInput(), sports_expenditure_credit_usd: 10001 }),
+    /USD 10,000/i
+  );
+  assert.throws(
+    () => calculateQpd({ ...baseInput(), tax_year: 2025, sports_expenditure_credit_usd: 1 }),
+    /available from the 2026/i
+  );
+});
+
+test("section 13C credit cannot reduce income tax below zero", () => {
+  const result = calculateQpd({
+    ...baseInput(),
+    usd_sales: 1000,
+    usd_expenses: { ...emptyExpenses(), cost_of_sales: 1000 },
+    sports_expenditure_credit_usd: 10000,
+  });
+  assert.equal(result.sports_credit_applied_usd, 0);
+  assert.equal(result.sports_credit_carried_forward_usd, 0);
+  assert.equal(result.sports_credit_added_to_assessed_loss_usd, 10000);
+  assert.equal(result.tax_payable_usd, 0);
+  assert.equal(result.aids_levy_usd, 0);
+});
+
 test("assessAccuracyDual and getTaxRules handle boundary inputs cleanly", () => {
   assert.throws(() => getTaxRules(1999), /tax year/i);
-  assert.equal(getTaxRules(2027).taxYear, 2027);
+  assert.throws(() => getTaxRules(2027), /does not yet support tax year/i);
   const comp = assessAccuracyDual(1000, 26800, 850, 26800, true);
-  assert.equal(comp.overall_status, "under_estimated");
-  assert.equal(comp.usd.shortfall_to_90pct, 50);
-  assert.equal(comp.zig.status, "fully_compliant");
+  assert.equal(comp.overall_status, "review_required");
+  assert.equal(comp.usd.status, "review_required");
+  assert.equal(comp.usd.accuracy_ratio, null);
+  assert.equal(comp.usd.shortfall_to_90pct, null);
+  assert.equal(comp.usd.shortfall_to_95pct, null);
+  assert.equal(comp.usd.max_penalty_exposure, null);
+  assert.match(comp.usd.message, /not a statutory compliance or penalty assessment/i);
+  assert.equal(comp.zig.status, "review_required");
 });
