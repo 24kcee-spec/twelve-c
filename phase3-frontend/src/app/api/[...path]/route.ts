@@ -1197,6 +1197,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           assessed_loss_zig: parseSafeAmount(body.assessed_loss_zig),
           withholding_credits_usd: parseSafeAmount(body.withholding_credits_usd),
           withholding_credits_zig: parseSafeAmount(body.withholding_credits_zig),
+          sports_expenditure_credit_usd: parseSafeAmount(body.sports_expenditure_credit_usd),
+          sports_expenditure_credit_zig: parseSafeAmount(body.sports_expenditure_credit_zig),
         };
 
         try {
