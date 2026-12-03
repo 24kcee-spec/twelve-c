@@ -171,6 +171,34 @@ async def test_section_13c_sports_credit_is_applied_before_aids_levy(client):
     assert result["total_tax_usd"] == pytest.approx(11845)
 
 
+async def test_section_13c_credit_in_an_assessed_loss_is_added_to_loss(client):
+    headers = await _auth_headers(client, "sports-loss@example.com")
+    business_response = await client.post("/businesses", headers=headers, json={"name": "Sports Loss Co"})
+    business_id = business_response.json()["id"]
+    response = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json={
+            "tax_year": 2026,
+            "quarter_label": "Q1",
+            "quarter": 1,
+            "exchange_rate": 26.8,
+            "usd_sales": 1000,
+            "zig_sales": 0,
+            "usd_expenses": {"cost_of_sales": 1000},
+            "zig_expenses": {},
+            "sports_expenditure_credit_usd": 100,
+        },
+    )
+    assert response.status_code == 201, response.text
+    result = response.json()["result_json"]
+    assert result["sports_credit_applied_usd"] == 0
+    assert result["sports_credit_carried_forward_usd"] == 0
+    assert result["sports_credit_added_to_assessed_loss_usd"] == 100
+    assert result["tax_payable_usd"] == 0
+    assert result["aids_levy_usd"] == 0
+
+
 async def test_section_13c_sports_credit_rejects_cap_overrun_and_pre_2026(client):
     headers = await _auth_headers(client, "sports-credit-validation@example.com")
     business_response = await client.post("/businesses", headers=headers, json={"name": "Credit Validation Co"})
