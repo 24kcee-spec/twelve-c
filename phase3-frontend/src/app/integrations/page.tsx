@@ -531,8 +531,15 @@ function IntegrationsContent() {
           </div>
         </div>
 
-        <div className="mt-4">
+        <div className="mt-4 space-y-2">
           <ErrorNote>{error}</ErrorNote>
+          {plugins?.some((plugin) => !plugin.state_persistent) && (
+            <p className="rounded border border-line bg-surface px-3 py-2 text-xs leading-relaxed text-ink-soft">
+              TinyFish runs can be tested in this session, but connector settings and run history
+              are temporary until durable PostgreSQL storage is configured for the Vercel connector
+              service. Business and tax records continue to use the Phase 2 API.
+            </p>
+          )}
         </div>
 
         {plugins === null ? (
