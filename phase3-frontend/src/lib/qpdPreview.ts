@@ -34,13 +34,23 @@ export function computePriorConfirmedPaid(
   let previousPaidZig = 0;
   const unconfirmedSet = new Set<number>();
 
+  // Match the backend: one authoritative (latest-created) calculation per
+  // quarter. A superseded confirmed row must never be added to its revision.
+  const latestByQuarter = new Map<number, QpdCalculationOut>();
   for (const c of calculations) {
     if (c.tax_year !== taxYear || c.quarter >= quarter) continue;
+    const current = latestByQuarter.get(c.quarter);
+    if (!current || Date.parse(c.created_at) > Date.parse(current.created_at)) {
+      latestByQuarter.set(c.quarter, c);
+    }
+  }
+
+  for (const [priorQuarter, c] of latestByQuarter) {
     if (c.payment_confirmed_at !== null) {
       previousPaidUsd += c.actual_usd_paid ?? 0;
       previousPaidZig += c.actual_zig_paid ?? 0;
     } else {
-      unconfirmedSet.add(c.quarter);
+      unconfirmedSet.add(priorQuarter);
     }
   }
 
