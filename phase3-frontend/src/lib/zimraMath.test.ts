@@ -102,6 +102,44 @@ test("computeCapitalAllowance calculates SIA only; non-SIA W&T is not guessed", 
   );
 });
 
+test("section 13C sports credit reduces income tax before AIDS levy and exposes unused amount", () => {
+  const result = calculateQpd({
+    ...baseInput(),
+    usd_sales: 100000,
+    usd_expenses: emptyExpenses(),
+    sports_expenditure_credit_usd: 1000,
+  });
+  assert.equal(result.sports_credit_applied_usd, 1000);
+  assert.equal(result.sports_credit_carried_forward_usd, 0);
+  assert.equal(result.tax_payable_usd, 11500);
+  assert.equal(result.aids_levy_usd, 345);
+  assert.equal(result.total_tax_usd, 11845);
+});
+
+test("section 13C credit is capped at USD 10,000 equivalent and is unavailable before 2026", () => {
+  assert.throws(
+    () => calculateQpd({ ...baseInput(), sports_expenditure_credit_usd: 10001 }),
+    /USD 10,000/i
+  );
+  assert.throws(
+    () => calculateQpd({ ...baseInput(), tax_year: 2025, sports_expenditure_credit_usd: 1 }),
+    /available from the 2026/i
+  );
+});
+
+test("section 13C credit cannot reduce income tax below zero", () => {
+  const result = calculateQpd({
+    ...baseInput(),
+    usd_sales: 1000,
+    usd_expenses: emptyExpenses(),
+    sports_expenditure_credit_usd: 10000,
+  });
+  assert.equal(result.sports_credit_applied_usd, result.tax_payable_usd + result.sports_credit_applied_usd);
+  assert.ok(result.sports_credit_carried_forward_usd > 0);
+  assert.equal(result.tax_payable_usd, 0);
+  assert.equal(result.aids_levy_usd, 0);
+});
+
 test("assessAccuracyDual and getTaxRules handle boundary inputs cleanly", () => {
   assert.throws(() => getTaxRules(1999), /tax year/i);
   assert.throws(() => getTaxRules(2027), /does not yet support tax year/i);
