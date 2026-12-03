@@ -185,6 +185,7 @@ def test_scaling_invariant(data):
 def test_tax_rates_are_taken_from_the_tax_year_registry():
     data = QpdInput(
         usd_sales=100_000,
+        zig_sales=0,
         exchange_rate=26.8,
         tax_rate=0.20,
         aids_levy_rate=0.01,
