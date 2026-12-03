@@ -24,18 +24,14 @@ async def get_business_compliance(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Section 72(11) 90% accuracy check for one business/tax_year, run
-    against the CURRENT best estimate (the latest calculated quarter's
-    total projected tax) - see zimra_qpd.compliance module docstring for
-    why this is deliberately a "would currently be" early-warning signal,
-    not the real year-end statutory verdict, until a final assessed
-    liability figure exists somewhere in the schema (not yet built).
+    Payment reconciliation view for one business and tax year.
 
-    USD and ZiG are always assessed and returned independently, per
-    Section 37AA - never netted against each other, even in the
-    convenience `overall_status` field (which is the WORSE of the two
-    legs, never a blend).
+    The currency figures are a bookkeeping comparison against the latest
+    estimate only. This endpoint does not determine statutory compliance,
+    calculate a penalty, or apply a 90%/95% threshold. See the statutory
+    treatment described in the zimra_qpd.compliance module.
     """
+
     business = await _get_owned_business_or_404(db, user, business_id)
     breakdown = await qpd_crud.get_tax_year_breakdown(db, business.id, tax_year)
 
