@@ -80,6 +80,32 @@ async def test_qpd_calculation_requires_ownership(client):
     assert r.status_code == 404
 
 
+async def test_withholding_credit_requires_a_certificate_reference(client):
+    headers = await _auth_headers(client, "withholding-ref@example.com")
+    business_response = await client.post("/businesses", headers=headers, json={"name": "Withholding Co"})
+    business_id = business_response.json()["id"]
+    payload = {
+        "tax_year": 2026,
+        "quarter_label": "Q1",
+        "quarter": 1,
+        "usd_sales": 10000,
+        "zig_sales": 0,
+        "usd_expenses": {},
+        "zig_expenses": {},
+        "withholding_credits_usd": 100,
+    }
+    missing_reference = await client.post(
+        f"/businesses/{business_id}/qpd-calculations", headers=headers, json=payload
+    )
+    assert missing_reference.status_code == 400
+    payload["withholding_credit_reference"] = "WHT-CERT-2026-001"
+    with_reference = await client.post(
+        f"/businesses/{business_id}/qpd-calculations", headers=headers, json=payload
+    )
+    assert with_reference.status_code == 201, with_reference.text
+    assert with_reference.json()["input_json"]["withholding_credit_reference"] == "WHT-CERT-2026-001"
+
+
 async def test_section_13c_sports_credit_is_applied_before_aids_levy(client):
     headers = await _auth_headers(client, "sports-credit@example.com")
     business_response = await client.post("/businesses", headers=headers, json={"name": "Sports Credit Co"})
