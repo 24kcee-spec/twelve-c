@@ -120,8 +120,6 @@ function DashboardContent() {
 
   const [name, setName] = useState("");
   const [rate, setRate] = useState("26.8");
-  const [taxRate, setTaxRate] = useState("0.25");
-  const [aidsLevy, setAidsLevy] = useState("0.03");
   const [submitting, setSubmitting] = useState(false);
 
   async function load(force = false) {
@@ -215,8 +213,6 @@ function DashboardContent() {
     setError("");
     const trimmedName = name.trim();
     const parsedRate = parseFloat(rate);
-    const parsedTax = parseFloat(taxRate);
-    const parsedLevy = parseFloat(aidsLevy);
     if (!trimmedName) {
       setError("Business name is required.");
       return;
@@ -225,21 +221,11 @@ function DashboardContent() {
       setError("Default exchange rate must be greater than zero.");
       return;
     }
-    if (!Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 1) {
-      setError("Corporate tax rate must be between 0 and 1 (e.g. 0.25 for 25%).");
-      return;
-    }
-    if (!Number.isFinite(parsedLevy) || parsedLevy < 0 || parsedLevy > 1) {
-      setError("AIDS levy rate must be between 0 and 1 (e.g. 0.03 for 3%).");
-      return;
-    }
     setSubmitting(true);
     try {
       await api.createBusiness({
         name: trimmedName,
         default_exchange_rate: parsedRate,
-        default_tax_rate: parsedTax,
-        default_aids_levy_rate: parsedLevy,
       });
       setName("");
       setShowForm(false);
@@ -289,15 +275,6 @@ function DashboardContent() {
                 onChange={(e) => setRate(e.target.value)}
               />
               <Field
-                label="Corporate tax rate"
-                type="number"
-                step="0.01"
-                required
-                value={taxRate}
-                onChange={(e) => setTaxRate(e.target.value)}
-                hint="0.25 = 25%"
-              />
-              <Field
                 label="AIDS levy rate"
                 type="number"
                 step="0.01"
@@ -305,13 +282,6 @@ function DashboardContent() {
                 value={aidsLevy}
                 onChange={(e) => setAidsLevy(e.target.value)}
                 hint="0.03 = 3% of tax payable"
-              />
-              <div className="sm:col-span-2">
-                <Button type="submit" variant="primary" disabled={submitting} className="w-full sm:w-auto">
-                  {submitting ? "Creating…" : "Create business"}
-                </Button>
-              </div>
-            </form>
           </Card>
         )}
 
