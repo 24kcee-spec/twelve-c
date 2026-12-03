@@ -77,6 +77,7 @@ export interface LivePreviewInput {
   assessedLossZig: number;
   withholdingCreditsUsd: number;
   withholdingCreditsZig: number;
+  withholdingCreditReference?: string;
   sportsCreditUsd?: number;
   sportsCreditZig?: number;
   calculations: QpdCalculationOut[];
@@ -155,6 +156,7 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
       assessed_loss_zig: Math.max(0, input.assessedLossZig || 0),
       withholding_credits_usd: Math.max(0, input.withholdingCreditsUsd || 0),
       withholding_credits_zig: Math.max(0, input.withholdingCreditsZig || 0),
+      withholding_credit_reference: input.withholdingCreditReference?.trim() || null,
       sports_expenditure_credit_usd: Math.max(0, input.sportsCreditUsd || 0),
       sports_expenditure_credit_zig: Math.max(0, input.sportsCreditZig || 0),
     });
@@ -449,6 +451,7 @@ export interface RevisePrefill {
   assessedLossZig: number;
   withholdingCreditsUsd: number;
   withholdingCreditsZig: number;
+  withholdingCreditReference: string;
   sportsCreditUsd: number;
   sportsCreditZig: number;
   confirmedPayment: { actualUsdPaid: number; actualZigPaid: number } | null;
@@ -476,6 +479,7 @@ export function buildRevisePrefill(
     assessedLossZig: inp.assessed_loss_zig ?? 0,
     withholdingCreditsUsd: inp.withholding_credits_usd ?? 0,
     withholdingCreditsZig: inp.withholding_credits_zig ?? 0,
+    withholdingCreditReference: inp.withholding_credit_reference ?? "",
     sportsCreditUsd: inp.sports_expenditure_credit_usd ?? 0,
     sportsCreditZig: inp.sports_expenditure_credit_zig ?? 0,
     confirmedPayment:
