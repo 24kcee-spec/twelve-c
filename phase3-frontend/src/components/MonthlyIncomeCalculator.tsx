@@ -211,12 +211,12 @@ export const MonthlyIncomeCalculator = forwardRef<
   const [csvAppliedNote, setCsvAppliedNote] = useState("");
   const [usdRow, setUsdRow] = useState<CurrencyRow>(() =>
     parsedInitial
-      ? { months: parsedInitial.usdMonths.slice(0, monthsElapsed), oneOff: 0, bufferPct: 0 }
+      ? { months: parsedInitial.usdMonths.slice(0, monthsElapsed), oneOff: 0 }
       : emptyRow(monthsElapsed)
   );
   const [zigRow, setZigRow] = useState<CurrencyRow>(() =>
     parsedInitial
-      ? { months: parsedInitial.zigMonths.slice(0, monthsElapsed), oneOff: 0, bufferPct: 0 }
+      ? { months: parsedInitial.zigMonths.slice(0, monthsElapsed), oneOff: 0 }
       : emptyRow(monthsElapsed)
   );
   const [loadState, setLoadState] = useState<LoadState>(parsedInitial ? "ready" : "loading");
@@ -371,7 +371,7 @@ export const MonthlyIncomeCalculator = forwardRef<
   const zigAnnual = useMemo(() => computeAnnual(zigRow, monthsElapsed).buffered, [zigRow, monthsElapsed]);
 
   // When entering Revise mode for a calculation whose saved annual figures
-  // differ from the monthly grid (for example manual entry or buffered run),
+  // differ from the monthly grid (for example manual entry or an edited annual estimate),
   // switch straight to manual mode once saved months finish loading so the
   // existing sales figures stay intact.
   const shouldKeepManual = useMemo(() => {
