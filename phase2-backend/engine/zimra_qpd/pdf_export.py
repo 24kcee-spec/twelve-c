@@ -230,7 +230,9 @@ def _quarter_section(q: QuarterExportData) -> list:
                 ("Adjusted deductions", _money_usd(res.get("adjusted_deductions_usd")), _money_zig(res.get("adjusted_deductions_zig"))),
                 ("Less: assessed loss b/f", _money_usd(i.get("assessed_loss_usd")), _money_zig(i.get("assessed_loss_zig"))),
                 ("TAXABLE PROFIT", _money_usd(res.get("taxable_profit_usd")), _money_zig(res.get("taxable_profit_zig"))),
-                ("Income tax @ tax rate", _money_usd(res.get("tax_payable_usd")), _money_zig(res.get("tax_payable_zig"))),
+                ("Section 13C credit applied", _money_usd(res.get("sports_credit_applied_usd", 0)), _money_zig(res.get("sports_credit_applied_zig", 0))),
+                ("Income tax after Section 13C credit", _money_usd(res.get("tax_payable_usd")), _money_zig(res.get("tax_payable_zig"))),
+                ("Unused Section 13C credit to carry forward", _money_usd(res.get("sports_credit_carried_forward_usd", 0)), _money_zig(res.get("sports_credit_carried_forward_zig", 0))),
                 ("AIDS levy @ levy rate", _money_usd(res.get("aids_levy_usd")), _money_zig(res.get("aids_levy_zig"))),
                 ("TOTAL TAX FOR THE YEAR", _money_usd(res.get("total_tax_usd")), _money_zig(res.get("total_tax_zig"))),
             ]
