@@ -1114,8 +1114,14 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         const taxYear = body.tax_year !== undefined && body.tax_year !== null
           ? Number(body.tax_year)
           : new Date().getFullYear();
-        if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) {
-          return jsonError(422, "Tax year must be an integer between 2000 and 2100");
+        if (!Number.isInteger(taxYear)) {
+          return jsonError(422, "Tax year must be a whole number");
+        }
+        let taxRules;
+        try {
+          taxRules = getTaxRules(taxYear);
+        } catch {
+          return jsonError(422, "Twelve C supports tax years 2025 and 2026 only. Add and verify official rules before using another year.");
         }
         const quarter = Number(body.quarter ?? 1);
         if (!Number.isInteger(quarter) || quarter < 1 || quarter > 4) {
@@ -1127,37 +1133,30 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         if (!Number.isFinite(usdSales) || !Number.isFinite(zigSales) || usdSales < 0 || zigSales < 0) {
           return jsonError(422, "Sales figures must be non-negative finite numbers");
         }
-        const exchangeRate =
-          body.exchange_rate !== null && body.exchange_rate !== undefined
-            ? Number(body.exchange_rate)
-            : business.default_exchange_rate;
-        const taxRate =
-          body.tax_rate !== null && body.tax_rate !== undefined
-            ? Number(body.tax_rate)
-            : business.default_tax_rate;
-        const aidsLevyRate =
-          body.aids_levy_rate !== null && body.aids_levy_rate !== undefined
-            ? Number(body.aids_levy_rate)
-            : business.default_aids_levy_rate;
+        const exchangeRate = Number(body.exchange_rate);
         if (!Number.isFinite(exchangeRate) || !(exchangeRate > 0)) {
-          return jsonError(422, "Exchange rate must be greater than zero");
+          return jsonError(422, "Enter the quarterly average auction exchange rate for this QPD.");
         }
-        if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1) {
-          return jsonError(422, "Tax rate must be between 0 and 1 (0% to 100%)");
-        }
-        if (!Number.isFinite(aidsLevyRate) || aidsLevyRate < 0 || aidsLevyRate > 1) {
-          return jsonError(422, "AIDS levy rate must be between 0 and 1 (0% to 100%)");
-        }
+        // Rates are never supplied by the browser. Use the server-side
+        // tax-year registry, even if a caller sends legacy override fields.
+        const taxRate = taxRules.corporateTaxRate;
+        const aidsLevyRate = taxRules.aidsLevyRate;
 
         let prevUsd = 0;
         let prevZig = 0;
         const existingCalcs = await dbListCalculations(businessId);
+        const latestPriorByQuarter = new Map<number, StoredCalculation>();
         for (const c of existingCalcs) {
-          if (c.tax_year === taxYear && c.quarter < quarter) {
-            if (c.payment_confirmed_at !== null) {
-              prevUsd += c.actual_usd_paid ?? 0;
-              prevZig += c.actual_zig_paid ?? 0;
-            }
+          if (c.tax_year !== taxYear || c.quarter >= quarter) continue;
+          const current = latestPriorByQuarter.get(c.quarter);
+          if (!current || Date.parse(c.created_at) > Date.parse(current.created_at)) {
+            latestPriorByQuarter.set(c.quarter, c);
+          }
+        }
+        for (const c of latestPriorByQuarter.values()) {
+          if (c.payment_confirmed_at !== null) {
+            prevUsd += c.actual_usd_paid ?? 0;
+            prevZig += c.actual_zig_paid ?? 0;
           }
         }
         if (body.previous_qpds_paid_usd !== null && body.previous_qpds_paid_usd !== undefined) {
