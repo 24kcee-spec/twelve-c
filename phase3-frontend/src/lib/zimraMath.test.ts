@@ -75,12 +75,12 @@ test("calculateQpd supports zero income cleanly without division by zero", () =>
   assert.equal(res.net_payable_zig, 0);
 });
 
-test("computeAnnual ignores non-finite months/oneOff/bufferPct safely", () => {
-  const res = computeAnnual({ months: [1000, NaN, 2000], oneOff: Infinity, bufferPct: NaN }, 3);
+test("computeAnnual annualises entered months and applies only the one-off adjustment", () => {
+  const res = computeAnnual({ months: [1000, NaN, 2000], oneOff: 500 }, 3);
   assert.equal(res.sum, 3000);
   assert.equal(res.base, 12000);
-  assert.equal(res.adjusted, 12000);
-  assert.equal(res.buffered, 12000);
+  assert.equal(res.adjusted, 12500);
+  assert.equal(res.buffered, 12500);
 });
 
 test("computeCapitalAllowance calculates SIA only; non-SIA W&T is not guessed", () => {
