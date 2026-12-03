@@ -827,8 +827,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       <p className="mt-1 text-xs text-ink-faint">
                         For qualifying expenditure on a rural sports academy or registered youth
                         development programme. Prior-year tax compliance, NSSA compliance and proof
-                        are required. Maximum USD 10,000 equivalent. Unused credit is shown for you
-                        to carry forward; Twelve C does not automatically manage the carry-forward.
+                        are required. Maximum USD 10,000 equivalent. Excess over tax payable can be
+                        carried forward; in an assessed-loss year, the amount is added to the assessed
+                        loss. Twelve C shows these amounts but does not roll them into a later year.
                       </p>
                     </div>
                   )}
