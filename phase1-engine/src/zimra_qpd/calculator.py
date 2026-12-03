@@ -264,8 +264,8 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
 
     rules = get_tax_rules(data.tax_year)
 
-    tax_rate = _d(data.tax_rate)
-    aids_levy_rate = _d(data.aids_levy_rate)
+    tax_rate = rules.corporate_tax_rate
+    aids_levy_rate = rules.aids_levy_rate
 
     cumulative_percentages = rules.qpd_cumulative_percentages
     if data.quarter not in cumulative_percentages:
