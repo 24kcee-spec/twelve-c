@@ -25,7 +25,7 @@ export interface PriorConfirmedSummary {
 export function computePriorConfirmedPaid(
   calculations: Pick<
     QpdCalculationOut,
-    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at"
+    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at" | "created_at"
   >[],
   taxYear: number,
   quarter: number
