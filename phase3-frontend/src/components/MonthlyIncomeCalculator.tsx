@@ -142,23 +142,13 @@ function CurrencyColumn({
             className="w-full rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-sm text-ink outline-none transition focus:border-seal"
           />
         </label>
-        <label className="block">
-          <span className="mb-1 block text-xs text-ink-faint">Buffer %</span>
-          <input
-            type="number"
-            step="0.5"
-            min={0}
-            value={row.bufferPct === 0 ? "" : row.bufferPct}
-            placeholder="0"
-            onChange={(e) => {
-              const parsed = parseFloat(e.target.value);
-              setRow({ ...row, bufferPct: Number.isFinite(parsed) && parsed >= 0 ? parsed : 0 });
-            }}
-            className="w-full rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-sm text-ink outline-none transition focus:border-seal"
-          />
-        </label>
+
       </div>
 
+      <p className="text-xs text-ink-faint">
+        Annualised from the average of the months entered. Seasonal trading and unusual months can
+        make actual annual sales different.
+      </p>
       <div className="rounded-md bg-usd-soft px-3 py-2 text-sm">
         <div className="flex items-center justify-between text-ink-faint">
           <span>{monthsElapsed}-month total</span>
