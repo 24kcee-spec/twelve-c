@@ -95,8 +95,6 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [taxRatePct, setTaxRatePct] = useState<number | null>(null);
   const [aidsLevyPct, setAidsLevyPct] = useState<number | null>(null);
   const [exchangeRateInput, setExchangeRateInput] = useState("");
-  const [showRateSettings, setShowRateSettings] = useState(false);
-  const [ratesInitialized, setRatesInitialized] = useState(false);
 
   const [calculations, setCalculations] = useState<QpdCalculationOut[] | null>(
     () => api.peekCalculations(businessId) ?? null
@@ -163,18 +161,10 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     }
     if (hasComputeAdj) setShowTaxComputeAdj(true);
     setCarryConfirmedPayment(prefill.confirmedPayment !== null);
-    setRatesInitialized(true);
     setInputsInitialized(true);
     setQuarterInitialized(true);
     setError("");
   }
-
-  useEffect(() => {
-    if (business && !ratesInitialized) {
-      syncRateDrafts(business.default_exchange_rate, taxYear);
-      setRatesInitialized(true);
-    }
-  }, [business, ratesInitialized]);
 
   useEffect(() => {
     let cancelled = false;
@@ -368,18 +358,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       ? "Sales figures must be zero or positive."
       : null;
 
-  const rateError = (() => {
-    if (ratesInitialized && (exchangeRate === null || !Number.isFinite(exchangeRate) || exchangeRate <= 0)) {
-      return "Exchange rate must be greater than zero.";
-    }
-    if (taxRatePct !== null && (!Number.isFinite(taxRatePct) || taxRatePct < 0 || taxRatePct > 100)) {
-      return "Tax rate must be between 0% and 100%.";
-    }
-    if (aidsLevyPct !== null && (!Number.isFinite(aidsLevyPct) || aidsLevyPct < 0 || aidsLevyPct > 100)) {
-      return "AIDS levy must be between 0% and 100%.";
-    }
-    return null;
-  })();
+  const rateError =
+    exchangeRate === null || !Number.isFinite(exchangeRate) || exchangeRate <= 0
+      ? "Enter the quarterly average auction exchange rate before calculating."
+      : taxRatePct === null || aidsLevyPct === null
+        ? "Tax rules are not configured for this year."
+        : null;
 
   const adjustmentError = (() => {
     const usdAddbacks =
@@ -463,8 +447,6 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         usd_adjustments: usdAdjustments,
         zig_adjustments: zigAdjustments,
         exchange_rate: exchangeRate,
-        tax_rate: taxRatePct !== null ? taxRatePct / 100 : null,
-        aids_levy_rate: aidsLevyPct !== null ? aidsLevyPct / 100 : null,
         assessed_loss_usd: assessedLossUsd,
         assessed_loss_zig: assessedLossZig,
         withholding_credits_usd: withholdingCreditsUsd,
@@ -561,7 +543,11 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
             </p>
             <button
               type="button"
-              onClick={() => setRevisingCalc(null)}
+              onClick={() => {
+                setRevisingCalc(null);
+                setExchangeRate(null);
+                setExchangeRateInput("");
+              }}
               className="text-xs font-semibold text-ink underline decoration-line underline-offset-4 hover:text-seal"
             >
               Switch to new run
@@ -760,43 +746,26 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
             </SectionCard>
 
             <SectionCard eyebrow="Exchange rate">
-              <button
-                type="button"
-                onClick={() => setShowRateSettings((s) => !s)}
-                className="flex w-full items-center justify-between gap-3 text-left text-sm"
-              >
-                <span className="text-ink-faint">
-                  ZiG {exchangeRate ?? "…"} per USD · Tax rules for {taxYear} are applied automatically
-                </span>
-                <span className="shrink-0 text-usd">{showRateSettings ? "Hide" : "Edit"}</span>
-              </button>
-              {showRateSettings && (
-                <div className="space-y-3 border-t border-line pt-4">
-                  <Field
-                    label="Quarterly average exchange rate"
-                    type="number"
-                    step="0.0001"
-                    min="0.0001"
-                    hint="ZiG per USD"
-                    value={exchangeRateInput}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setExchangeRateInput(raw);
-                      if (!raw.trim()) {
-                        setExchangeRate(null);
-                        return;
-                      }
-                      const n = parseFloat(raw);
-                      setExchangeRate(Number.isFinite(n) ? n : null);
-                    }}
-                  />
-                  {rateError && <p className="text-xs text-danger">{rateError}</p>}
-                  <p className="text-xs text-ink-faint">
-                    Enter the relevant average auction exchange rate for this QPD quarter. Twelve C
-                    does not fetch exchange rates automatically.
-                  </p>
-                </div>
-              )}
+              <Field
+                label="Quarterly average auction rate (ZiG per USD)"
+                type="number"
+                step="0.0001"
+                min="0.0001"
+                required
+                hint="Use the rate applicable to this QPD quarter."
+                value={exchangeRateInput}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setExchangeRateInput(raw);
+                  if (!raw.trim()) {
+                    setExchangeRate(null);
+                    return;
+                  }
+                  const parsed = Number(raw);
+                  setExchangeRate(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
+                }}
+              />
+              {rateError && <p className="text-xs text-danger">{rateError}</p>}
             </SectionCard>
 
 
