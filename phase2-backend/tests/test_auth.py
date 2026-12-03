@@ -374,6 +374,7 @@ async def test_study_session_creates_anonymous_api_identity_and_business(client)
             "tax_year": 2026,
             "quarter_label": "Q1",
             "quarter": 1,
+            "exchange_rate": 26.8,
             "usd_sales": 100000,
             "zig_sales": 500000,
             "usd_expenses": {
