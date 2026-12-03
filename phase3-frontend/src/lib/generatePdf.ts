@@ -42,9 +42,9 @@ function safeFileSegment(value: string): string {
 export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalculationOut) {
   const r = calculation.result_json;
   const input = calculation.input_json;
-  const exchangeRate = input.exchange_rate ?? business.default_exchange_rate;
-  const taxRate = input.tax_rate ?? business.default_tax_rate;
-  const aidsLevyRate = input.aids_levy_rate ?? business.default_aids_levy_rate;
+  const exchangeRate = input.exchange_rate;
+  const taxRate = input.tax_rate;
+  const aidsLevyRate = input.aids_levy_rate;
 
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const marginX = 40;
