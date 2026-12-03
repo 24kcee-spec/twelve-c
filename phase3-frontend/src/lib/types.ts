@@ -108,6 +108,7 @@ export interface QpdCalculationCreate {
   // by a certificate/official statement may be entered here.
   withholding_credits_usd?: number;
   withholding_credits_zig?: number;
+  withholding_credit_reference?: string | null;
   /** Section 13C credit claimed for qualifying corporate sports expenditure. */
   sports_expenditure_credit_usd?: number;
   sports_expenditure_credit_zig?: number;
@@ -185,6 +186,7 @@ export interface QpdStoredInput {
   assessed_loss_zig: number;
   withholding_credits_usd: number;
   withholding_credits_zig: number;
+  withholding_credit_reference?: string | null;
   sports_expenditure_credit_usd?: number;
   sports_expenditure_credit_zig?: number;
 }
