@@ -77,6 +77,8 @@ export interface LivePreviewInput {
   assessedLossZig: number;
   withholdingCreditsUsd: number;
   withholdingCreditsZig: number;
+  sportsCreditUsd?: number;
+  sportsCreditZig?: number;
   calculations: QpdCalculationOut[];
 }
 
@@ -153,6 +155,8 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
       assessed_loss_zig: Math.max(0, input.assessedLossZig || 0),
       withholding_credits_usd: Math.max(0, input.withholdingCreditsUsd || 0),
       withholding_credits_zig: Math.max(0, input.withholdingCreditsZig || 0),
+      sports_expenditure_credit_usd: Math.max(0, input.sportsCreditUsd || 0),
+      sports_expenditure_credit_zig: Math.max(0, input.sportsCreditZig || 0),
     });
 
     const totalSalesUsdEq =
