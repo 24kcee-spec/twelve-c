@@ -7,13 +7,12 @@ teaching workbook (`Twelve_C_QPD_Working_Papers.xlsx`).
 Design decision - why "Annual sales estimate" is a PULLED figure, not a
 formula: the reference teaching workbook recomputes the annual sales
 estimate from twelve months of raw sales data (steps A1/A2 - closed months
-+ open-month estimate, annualised, buffered). A real QpdCalculation only
++ open-month estimate, annualised). A real QpdCalculation only
 stores the FINAL annual sales figure the person confirmed on the New
-Calculation page (QpdInput.usd_sales/zig_sales) - the buffer % and one-off
-adjustment that fed into it live in the frontend's rollingEstimate.ts and
-are never sent to the backend, so they can't be reconstructed here. Rather
-than silently guess a buffer of 0% (which would make the workbook disagree
-with what was actually filed the moment any business ever used a buffer),
+Calculation page (QpdInput.usd_sales/zig_sales) - the one-off
+adjustment that fed into it lives in the frontend's rollingEstimate.ts and
+is never sent to the backend, so it cannot be reconstructed here. Rather
+than silently reconstruct or change a figure,
 this module takes the confirmed annual estimate as a given, pulled input
 - exactly the same "green = pulled" treatment the reference workbook gives
 its own Inputs-sheet numbers. Everything downstream of that figure (currency
@@ -481,9 +480,10 @@ def _working_papers_sheet(
             bold=True,
         )
         f("income_tax_before_credit_usd", f"={col}{rows['taxable_profit_usd']}*{col}{rows['tax_rate']}", USD_FMT)
-        f("sports_credit_applied_usd", f"=MIN({col}{rows['income_tax_before_credit_usd']},{IN}{IR['sports_credit_usd']})", USD_FMT)
+        f("sports_credit_added_to_assessed_loss_usd", f"=IF({col}{rows['taxable_profit_usd']}<=0,{IN}{IR['sports_credit_usd']},0)", USD_FMT)
+        f("sports_credit_applied_usd", f"=IF({col}{rows['taxable_profit_usd']}<=0,0,MIN({col}{rows['income_tax_before_credit_usd']},{IN}{IR['sports_credit_usd']}))", USD_FMT)
         f("income_tax_usd", f"=MAX(0,{col}{rows['income_tax_before_credit_usd']}-{col}{rows['sports_credit_applied_usd']})", USD_FMT)
-        f("sports_credit_carried_forward_usd", f"=MAX(0,{IN}{IR['sports_credit_usd']}-{col}{rows['sports_credit_applied_usd']})", USD_FMT)
+        f("sports_credit_carried_forward_usd", f"=IF({col}{rows['taxable_profit_usd']}<=0,0,MAX(0,{IN}{IR['sports_credit_usd']}-{col}{rows['sports_credit_applied_usd']}))", USD_FMT)
         f("aids_levy_usd", f"={col}{rows['income_tax_usd']}*{col}{rows['aids_levy_rate']}", USD_FMT)
         f(
             "total_tax_usd",
@@ -507,9 +507,10 @@ def _working_papers_sheet(
             bold=True,
         )
         f("income_tax_before_credit_zig", f"={col}{rows['taxable_profit_zig']}*{col}{rows['tax_rate']}", ZIG_FMT)
-        f("sports_credit_applied_zig", f"=MIN({col}{rows['income_tax_before_credit_zig']},{IN}{IR['sports_credit_zig']})", ZIG_FMT)
+        f("sports_credit_added_to_assessed_loss_zig", f"=IF({col}{rows['taxable_profit_zig']}<=0,{IN}{IR['sports_credit_zig']},0)", ZIG_FMT)
+        f("sports_credit_applied_zig", f"=IF({col}{rows['taxable_profit_zig']}<=0,0,MIN({col}{rows['income_tax_before_credit_zig']},{IN}{IR['sports_credit_zig']}))", ZIG_FMT)
         f("income_tax_zig", f"=MAX(0,{col}{rows['income_tax_before_credit_zig']}-{col}{rows['sports_credit_applied_zig']})", ZIG_FMT)
-        f("sports_credit_carried_forward_zig", f"=MAX(0,{IN}{IR['sports_credit_zig']}-{col}{rows['sports_credit_applied_zig']})", ZIG_FMT)
+        f("sports_credit_carried_forward_zig", f"=IF({col}{rows['taxable_profit_zig']}<=0,0,MAX(0,{IN}{IR['sports_credit_zig']}-{col}{rows['sports_credit_applied_zig']}))", ZIG_FMT)
         f("aids_levy_zig", f"={col}{rows['income_tax_zig']}*{col}{rows['aids_levy_rate']}", ZIG_FMT)
         f(
             "total_tax_zig",
