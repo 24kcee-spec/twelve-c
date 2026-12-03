@@ -153,6 +153,8 @@ export interface QpdResultJson {
   sports_credit_applied_zig?: number;
   sports_credit_carried_forward_usd?: number;
   sports_credit_carried_forward_zig?: number;
+  sports_credit_added_to_assessed_loss_usd?: number;
+  sports_credit_added_to_assessed_loss_zig?: number;
   schedule: QpdInstalmentOut[];
   quarter: number;
   due_date: string;
