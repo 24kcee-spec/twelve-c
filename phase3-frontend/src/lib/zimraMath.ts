@@ -99,6 +99,7 @@ export interface EngineQpdInput {
   assessed_loss_zig: number;
   withholding_credits_usd: number;
   withholding_credits_zig: number;
+  withholding_credit_reference?: string | null;
   sports_expenditure_credit_usd?: number;
   sports_expenditure_credit_zig?: number;
 }
@@ -212,6 +213,12 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   }
   if (creditAndLossValues.some((v) => v < 0)) {
     throw new Error("Deduction/credit/prior-paid inputs cannot be negative");
+  }
+  if (
+    data.withholding_credits_usd + data.withholding_credits_zig > 0 &&
+    !data.withholding_credit_reference?.trim()
+  ) {
+    throw new Error("Enter the withholding certificate or official statement reference for claimed credits.");
   }
 
   const usdAdj = data.usd_adjustments ?? emptyAdjustments();
