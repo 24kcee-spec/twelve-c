@@ -170,8 +170,8 @@ def _read_me_sheet(wb: Workbook, business_name: str, tax_year: int, generated_on
         ("Where the annual sales estimate comes from",
          "The \"Annual sales estimate\" row on the Inputs sheet is the figure this business "
          "confirmed on Twelve C's New Calculation page for that quarter (built there from "
-         "the rolling monthly income calculator, with any buffer % or one-off adjustment "
-         "already applied). It is a PULLED figure here, coloured green, exactly like every "
+         "the rolling monthly income calculator, with any one-off adjustment already applied). "
+         "It is a PULLED figure here, coloured green, exactly like every "
          "other Inputs-sheet number \u2014 everything below it on the Working Papers sheet "
          "is a live formula."),
         ("Colour code",
