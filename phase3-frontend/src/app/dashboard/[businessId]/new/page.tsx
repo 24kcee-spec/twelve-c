@@ -763,104 +763,46 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
               />
             </SectionCard>
 
-            <SectionCard eyebrow="Rate settings">
+            <SectionCard eyebrow="Exchange rate">
               <button
                 type="button"
                 onClick={() => setShowRateSettings((s) => !s)}
                 className="flex w-full items-center justify-between gap-3 text-left text-sm"
               >
                 <span className="text-ink-faint">
-                  ZiG {exchangeRate ?? "\u2026"}/USD &middot;{" "}
-                  {taxRatePct !== null ? Number(taxRatePct.toFixed(2)) : "\u2026"}% tax +{" "}
-                  {aidsLevyPct !== null ? Number(aidsLevyPct.toFixed(2)) : "\u2026"}% AIDS levy
-                  {effectiveRatePct !== null ? ` (${effectiveRatePct.toFixed(2)}% effective)` : ""}
+                  ZiG {exchangeRate ?? "…"} per USD · Tax rules for {taxYear} are applied automatically
                 </span>
                 <span className="shrink-0 text-usd">{showRateSettings ? "Hide" : "Edit"}</span>
               </button>
               {showRateSettings && (
                 <div className="space-y-3 border-t border-line pt-4">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <Field
-                      label="Exchange rate"
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      hint="ZiG per USD"
-                      value={exchangeRateInput}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setExchangeRateInput(raw);
-                        if (!raw.trim()) {
-                          setExchangeRate(null);
-                          return;
-                        }
-                        const n = parseFloat(raw);
-                        setExchangeRate(Number.isFinite(n) ? n : null);
-                      }}
-                    />
-                    <Field
-                      label="Tax rate"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      max={100}
-                      hint="% of taxable profit"
-                      value={taxRateInput}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setTaxRateInput(raw);
-                        if (!raw.trim()) {
-                          setTaxRatePct(null);
-                          return;
-                        }
-                        const n = parseFloat(raw);
-                        setTaxRatePct(Number.isFinite(n) ? n : null);
-                      }}
-                    />
-                    <Field
-                      label="AIDS levy"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      max={100}
-                      hint="% of tax payable"
-                      value={aidsLevyInput}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setAidsLevyInput(raw);
-                        if (!raw.trim()) {
-                          setAidsLevyPct(null);
-                          return;
-                        }
-                        const n = parseFloat(raw);
-                        setAidsLevyPct(Number.isFinite(n) ? n : null);
-                      }}
-                    />
-                  </div>
+                  <Field
+                    label="Quarterly average exchange rate"
+                    type="number"
+                    step="0.0001"
+                    min="0.0001"
+                    hint="ZiG per USD"
+                    value={exchangeRateInput}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setExchangeRateInput(raw);
+                      if (!raw.trim()) {
+                        setExchangeRate(null);
+                        return;
+                      }
+                      const n = parseFloat(raw);
+                      setExchangeRate(Number.isFinite(n) ? n : null);
+                    }}
+                  />
                   {rateError && <p className="text-xs text-danger">{rateError}</p>}
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-faint">
-                    <span>
-                      {effectiveRatePct !== null
-                        ? `Combined effective rate: ${effectiveRatePct.toFixed(2)}% of taxable profit.`
-                        : "Enter valid tax and levy percentages."}
-                    </span>
-                    {ratesDifferFromDefault && business && (
-                      <button
-                        type="button"
-                        onClick={resetRatesToBusinessDefault}
-                        className="font-semibold text-seal hover:underline"
-                      >
-                        Reset to business default (ZiG {business.default_exchange_rate}/USD)
-                      </button>
-                    )}
-                  </div>
                   <p className="text-xs text-ink-faint">
-                    These carry over from this business&apos;s saved defaults. Change them here for a
-                    one-off recalculation without editing the business itself.
+                    Enter the relevant average auction exchange rate for this QPD quarter. Twelve C
+                    does not fetch exchange rates automatically.
                   </p>
                 </div>
               )}
             </SectionCard>
+
 
             <SectionCard eyebrow="Adjustments">
               <button
