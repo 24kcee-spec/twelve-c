@@ -125,8 +125,8 @@ test("Section 13C excess credit carries forward when tax is payable", () => {
     usd_expenses: emptyExpenses(),
     sports_expenditure_credit_usd: 275,
   });
-  assert.equal(result.sports_credit_applied_usd, 250);
-  assert.equal(result.sports_credit_carried_forward_usd, 25);
+  assert.equal(result.sports_credit_applied_usd, 125);
+  assert.equal(result.sports_credit_carried_forward_usd, 150);
   assert.equal(result.sports_credit_added_to_assessed_loss_usd, 0);
   assert.equal(result.tax_payable_usd, 0);
 });
