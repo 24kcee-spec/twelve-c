@@ -44,6 +44,8 @@ test("calculateQpd rejects non-finite, out-of-range rates, negative fields, and 
   assert.throws(() => calculateQpd({ ...baseInput(), exchange_rate: 0 }), /exchange_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: -0.01 }), /tax_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: 1.05 }), /tax_rate/i);
+  assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: 0.24 }), /controlled by the configured tax-year rules/i);
+  assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: 0.04 }), /controlled by the configured tax-year rules/i);
   assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: NaN }), /aids_levy_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: 1.2 }), /aids_levy_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), usd_sales: Infinity }), /sales/i);
@@ -144,7 +146,7 @@ test("section 13C credit cannot reduce income tax below zero", () => {
   const result = calculateQpd({
     ...baseInput(),
     usd_sales: 1000,
-    usd_expenses: emptyExpenses(),
+    usd_expenses: { ...emptyExpenses(), cost_of_sales: 1000 },
     sports_expenditure_credit_usd: 10000,
   });
   assert.equal(result.sports_credit_applied_usd, 0);
