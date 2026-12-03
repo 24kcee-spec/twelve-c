@@ -21,7 +21,7 @@ from zimra_qpd.calculator import (
     QpdResult,
     calculate_qpd,
 )
-from zimra_qpd.tax_rules import QUARTER_DUE_DATES, get_tax_rules
+from zimra_qpd.tax_rules import QUARTER_DUE_DATES, get_notice58_fixed_qpd_amount, get_tax_rules, resolve_taxpayer_tax_rate
 
 
 async def _sum_actual_paid_before_quarter(
@@ -93,7 +93,11 @@ async def _build_engine_input(
         zig_adjustments=CurrencyTaxAdjustments(**data.zig_adjustments.model_dump()),
         tax_year=data.tax_year,
         exchange_rate=data.exchange_rate,
-        tax_rate=float(rules.corporate_tax_rate),
+        tax_rate=(
+            float(rules.corporate_tax_rate)
+            if get_notice58_fixed_qpd_amount(data.tax_year, business.special_qpd_case, business.registered_with_zimra, business.notice58_trade_type) is not None
+            else float(resolve_taxpayer_tax_rate(data.tax_year, business.taxpayer_category, business.special_qpd_case, business.registered_with_zimra, business.notice58_trade_type, business.years_in_operation, business.manufacturing_export_percent))
+        ),
         aids_levy_rate=float(rules.aids_levy_rate),
         quarter=data.quarter,
         previous_qpds_paid_usd=prev_usd,
@@ -104,6 +108,26 @@ async def _build_engine_input(
         withholding_credits_zig=data.withholding_credits_zig,
         sports_expenditure_credit_usd=data.sports_expenditure_credit_usd,
         sports_expenditure_credit_zig=data.sports_expenditure_credit_zig,
+        sports_activity_type=data.sports_activity_type,
+        sports_programme_name=data.sports_programme_name,
+        sports_programme_registration_reference=data.sports_programme_registration_reference,
+        sports_rural_location=data.sports_rural_location,
+        sports_rural_academy_qualification_confirmed=data.sports_rural_academy_qualification_confirmed,
+        sports_expenditure_date=data.sports_expenditure_date,
+        sports_prior_year_tax_compliant=data.sports_prior_year_tax_compliant,
+        sports_nssa_compliant=data.sports_nssa_compliant,
+        sports_evidence_reference=data.sports_evidence_reference,
+        sports_corporate_taxpayer_confirmed=data.sports_corporate_taxpayer_confirmed,
+        sports_credit_brought_forward_usd=data.sports_credit_brought_forward_usd,
+        sports_credit_brought_forward_zig=data.sports_credit_brought_forward_zig,
+        sports_credit_brought_forward_tax_year=data.sports_credit_brought_forward_tax_year,
+        sports_credit_brought_forward_reference=data.sports_credit_brought_forward_reference,
+        taxpayer_category=business.taxpayer_category,
+        special_qpd_case=business.special_qpd_case,
+        registered_with_zimra=business.registered_with_zimra,
+        notice58_trade_type=business.notice58_trade_type,
+        years_in_operation=business.years_in_operation,
+        manufacturing_export_percent=business.manufacturing_export_percent,
     )
 
 

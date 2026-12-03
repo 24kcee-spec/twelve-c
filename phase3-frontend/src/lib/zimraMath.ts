@@ -68,6 +68,149 @@ export function getTaxRules(taxYear: number): TaxRuleSet {
   throw new Error(`Twelve C does not yet support tax year ${taxYear}. Available tax years: ${Object.keys(TAX_RULE_REGISTRY).sort().join(", ")}.`);
 }
 
+export type TaxpayerCategory =
+  | "company_or_trust" | "individual_trade" | "pension_fund"
+  | "licensed_investor" | "special_mining_lease" | "mining_company_or_trust"
+  | "boot_bot_operator" | "industrial_park_developer" | "tourist_development_zone_operator"
+  | "manufacturing_exporter" | "special_economic_zone_operator";
+
+export type SpecialQpdCase = "standard" | "migrated_transport_operator" | "migrated_professional" | "notice58_unregistered_trade";
+
+const NOTICE58_FIXED_AMOUNTS: Record<string, number> = { spare_parts_dealer: 9000, car_dealer: 15000, groceries_kitchenware_merchandiser: 9000, fabric_merchandiser: 12000, clothing_merchandiser_or_boutique: 12000, hardware_operator: 15000, tourism_lodge: 5000 };
+
+export function getNotice58FixedQpdAmount(taxYear: number, specialCase: SpecialQpdCase = "standard", registeredWithZimra = true, tradeType?: string | null): number | null {
+  if (["migrated_transport_operator", "migrated_professional"].includes(specialCase) && taxYear !== 2026) throw new Error("Migrated self-assessment QPD treatment is configured for 2026 only.");
+  if (specialCase !== "notice58_unregistered_trade") {
+    if (!registeredWithZimra && !["migrated_transport_operator", "migrated_professional"].includes(specialCase)) throw new Error("This unregistered profile has no configured fixed QPD amount. Register or apply for registration with ZIMRA, or obtain tax advice.");
+    return null;
+  }
+  if (taxYear !== 2026) throw new Error("Public Notice 58 fixed quarterly amounts are configured for 2026 only.");
+  if (registeredWithZimra) throw new Error("The fixed Public Notice 58 amount applies only where the trader has not applied for or obtained ZIMRA registration by the QPD due date.");
+  const amount = tradeType ? NOTICE58_FIXED_AMOUNTS[tradeType] : undefined;
+  if (amount === undefined) throw new Error("Select the matching Public Notice 58 unregistered-trader category.");
+  return amount;
+}
+
+const TAXPAYER_CATEGORIES: ReadonlySet<TaxpayerCategory> = new Set([
+  "company_or_trust",
+  "individual_trade",
+  "pension_fund",
+  "licensed_investor",
+  "special_mining_lease",
+  "mining_company_or_trust",
+  "boot_bot_operator",
+  "industrial_park_developer",
+  "tourist_development_zone_operator",
+  "manufacturing_exporter",
+  "special_economic_zone_operator",
+]);
+
+const SPECIAL_QPD_CASES: ReadonlySet<SpecialQpdCase> = new Set([
+  "standard",
+  "migrated_transport_operator",
+  "migrated_professional",
+  "notice58_unregistered_trade",
+]);
+
+export function validateTaxpayerProfile(
+  taxYear: number,
+  category: TaxpayerCategory = "company_or_trust",
+  specialCase: SpecialQpdCase = "standard",
+  registeredWithZimra = true,
+  notice58TradeType?: string | null,
+  yearsInOperation?: number | null,
+  manufacturingExportPercent?: number | null
+): void {
+  if (!TAXPAYER_CATEGORIES.has(category)) {
+    throw new Error(`Unsupported taxpayer category: ${category}`);
+  }
+  if (!SPECIAL_QPD_CASES.has(specialCase)) {
+    throw new Error(`Unsupported QPD special case: ${specialCase}`);
+  }
+  getTaxRules(taxYear);
+
+  if (specialCase === "notice58_unregistered_trade") {
+    getNotice58FixedQpdAmount(taxYear, specialCase, registeredWithZimra, notice58TradeType);
+    return;
+  }
+
+  if (notice58TradeType !== null && notice58TradeType !== undefined && notice58TradeType !== "") {
+    throw new Error("A Notice 58 trader category is only used with its fixed-QPD regime.");
+  }
+  if (!registeredWithZimra && !["migrated_transport_operator", "migrated_professional"].includes(specialCase)) {
+    throw new Error("This unregistered profile has no configured fixed QPD amount. Register or apply for registration with ZIMRA, or obtain tax advice.");
+  }
+  if (["migrated_transport_operator", "migrated_professional"].includes(specialCase) && taxYear !== 2026) {
+    throw new Error("Migrated self-assessment QPD treatment is configured for 2026 only.");
+  }
+  if (taxYear < 2026 && !["company_or_trust", "individual_trade", "mining_company_or_trust"].includes(category)) {
+    throw new Error(`The ${category} rate is not configured for tax year ${taxYear}.`);
+  }
+  const needsYears = ["licensed_investor", "boot_bot_operator", "industrial_park_developer", "tourist_development_zone_operator", "special_economic_zone_operator"].includes(category);
+  if (needsYears && (!Number.isInteger(yearsInOperation) || (yearsInOperation ?? 0) < 1 || (yearsInOperation ?? 0) > 100)) {
+    throw new Error("Enter the number of years in operation for this taxpayer category.");
+  }
+  if (category === "manufacturing_exporter" && (manufacturingExportPercent === null || manufacturingExportPercent === undefined || !Number.isFinite(manufacturingExportPercent) || manufacturingExportPercent < 0 || manufacturingExportPercent > 100)) {
+    throw new Error("Enter the percentage of the manufacturer's output exported.");
+  }
+  if (category !== "manufacturing_exporter" && manufacturingExportPercent !== null && manufacturingExportPercent !== undefined) {
+    throw new Error("Export percentage is only used for a manufacturing exporter.");
+  }
+}
+
+export function resolveTaxpayerTaxRate(taxYear: number, category: TaxpayerCategory = "company_or_trust", yearsInOperation?: number | null, manufacturingExportPercent?: number | null, specialCase: SpecialQpdCase = "standard", registeredWithZimra = true, notice58TradeType?: string | null): number {
+  validateTaxpayerProfile(taxYear, category, specialCase, registeredWithZimra, notice58TradeType, yearsInOperation, manufacturingExportPercent);
+  if (getNotice58FixedQpdAmount(taxYear, specialCase, registeredWithZimra, notice58TradeType) !== null) throw new Error("This taxpayer uses a fixed quarterly amount under Public Notice 58, not a profit-based tax rate.");
+  const years = yearsInOperation ?? 0;
+  switch (category) {
+    case "company_or_trust": case "individual_trade": case "mining_company_or_trust": return 0.25;
+    case "pension_fund": case "special_mining_lease": return 0.15;
+    case "licensed_investor": return years <= 5 ? 0 : 0.25;
+    case "boot_bot_operator": if (years <= 5) return 0; if (years <= 10) return 0.15; throw new Error("The BOOT/BOT rate beyond the second five-year period is not configured; obtain a reviewed rate before calculating.");
+    case "industrial_park_developer": case "tourist_development_zone_operator": return years <= 5 ? 0 : 0.25;
+    case "special_economic_zone_operator": return years <= 5 ? 0 : 0.15;
+    case "manufacturing_exporter": if ((manufacturingExportPercent ?? 0) >= 51) return 0.15; if ((manufacturingExportPercent ?? 0) >= 41) return 0.175; if ((manufacturingExportPercent ?? 0) >= 30) return 0.20; return 0.25;
+    default: throw new Error(`No verified tax rate is configured for taxpayer category ${category}.`);
+  }
+}
+
+function calculateSection13CExpenditure(data: EngineQpdInput, exchangeRate: number) {
+  const spendUsd = data.sports_expenditure_credit_usd ?? 0, spendZig = data.sports_expenditure_credit_zig ?? 0;
+  const openingUsd = data.sports_credit_brought_forward_usd ?? 0, openingZig = data.sports_credit_brought_forward_zig ?? 0;
+  const amounts = [spendUsd, spendZig, openingUsd, openingZig];
+  if (amounts.some((amount) => !Number.isFinite(amount) || amount < 0)) throw new Error("Section 13C expenditure and brought-forward balances must be finite and non-negative.");
+  if (amounts.every((amount) => amount === 0)) return { eligibleUsd: 0, eligibleZig: 0, openingUsd: 0, openingZig: 0 };
+  if (data.tax_year < 2026) throw new Error("Section 13C is available from the 2026 year of assessment.");
+  const corporateCategories: TaxpayerCategory[] = ["company_or_trust", "pension_fund", "licensed_investor", "special_mining_lease", "mining_company_or_trust", "boot_bot_operator", "industrial_park_developer", "tourist_development_zone_operator", "manufacturing_exporter", "special_economic_zone_operator"];
+  if (!corporateCategories.includes(data.taxpayer_category ?? "company_or_trust") || !data.sports_corporate_taxpayer_confirmed) throw new Error("Section 13C is only available to a corporate entity paying corporate tax on trade or investment income.");
+  if (!(data.registered_with_zimra ?? true) || data.special_qpd_case === "notice58_unregistered_trade") throw new Error("Section 13C requires a registered taxpayer and is unavailable to a fixed-QPD unregistered trader.");
+  if (!data.sports_prior_year_tax_compliant) throw new Error("Confirm that the taxpayer was tax compliant for the preceding year of assessment.");
+  if (!data.sports_nssa_compliant) throw new Error("Confirm compliance with applicable NSSA requirements.");
+  if (openingUsd > 0 || openingZig > 0) {
+    if (data.tax_year === 2026) throw new Error("No Section 13C balance can be brought forward into the first eligible year, 2026.");
+    if (data.sports_credit_brought_forward_tax_year !== data.tax_year - 1) throw new Error("A Section 13C balance may only be brought forward from the immediately preceding tax year.");
+    if (!data.sports_credit_brought_forward_reference?.trim()) throw new Error("Enter the prior-year tax working-paper reference supporting the Section 13C balance.");
+  }
+  if (spendUsd > 0 || spendZig > 0) {
+    const activity = data.sports_activity_type;
+    if (activity !== "rural_sports_academy" && activity !== "registered_youth_development_programme") throw new Error("Select a rural sports academy or a registered youth development programme.");
+    if (!data.sports_programme_name?.trim()) throw new Error("Enter the name of the rural sports academy or youth development programme.");
+    if (activity === "rural_sports_academy") {
+      if (!data.sports_rural_location?.trim()) throw new Error("Enter the Rural District Council area where the sports academy is located.");
+      if (!data.sports_rural_academy_qualification_confirmed) throw new Error("Confirm that the academy is in a Rural District Council area and systematically trains, educates or develops athletes.");
+    }
+    if (activity === "registered_youth_development_programme" && !data.sports_programme_registration_reference?.trim()) throw new Error("Enter the Sports and Recreation Commission registration reference for the programme.");
+    if (!data.sports_evidence_reference?.trim()) throw new Error("Enter a reference for evidence of qualifying expenditure furnished or retained for the Commissioner.");
+    const date = data.sports_expenditure_date ?? ""; const parsedDate = new Date(`${date}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number(date.slice(0, 4)) !== data.tax_year || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) throw new Error("Enter a valid expenditure date within the selected tax year (YYYY-MM-DD).");
+  }
+  const totalUsdEq = spendUsd + spendZig / exchangeRate, factor = totalUsdEq > 10000 ? 10000 / totalUsdEq : 1;
+  let eligibleUsd = roundHalfUpCents(spendUsd * factor), eligibleZig = roundHalfUpCents(spendZig * factor);
+  let excess = eligibleUsd + eligibleZig / exchangeRate - 10000;
+  if (excess > 0) { eligibleUsd = roundHalfUpCents(Math.max(0, eligibleUsd - Math.min(eligibleUsd, excess))); excess = eligibleUsd + eligibleZig / exchangeRate - 10000; if (excess > 0) eligibleZig = roundHalfUpCents(Math.max(0, eligibleZig - excess * exchangeRate)); }
+  return { eligibleUsd, eligibleZig, openingUsd: roundHalfUpCents(openingUsd), openingZig: roundHalfUpCents(openingZig) };
+}
+
 export function roundHalfUpCents(value: number): number {
   if (!Number.isFinite(value)) return 0;
   const sign = value < 0 ? -1 : 1;
@@ -102,6 +245,26 @@ export interface EngineQpdInput {
   withholding_credit_reference?: string | null;
   sports_expenditure_credit_usd?: number;
   sports_expenditure_credit_zig?: number;
+  sports_activity_type?: "rural_sports_academy" | "registered_youth_development_programme" | null;
+  sports_programme_name?: string | null;
+  sports_programme_registration_reference?: string | null;
+  sports_rural_location?: string | null;
+  sports_rural_academy_qualification_confirmed?: boolean;
+  sports_expenditure_date?: string | null;
+  sports_prior_year_tax_compliant?: boolean;
+  sports_nssa_compliant?: boolean;
+  sports_evidence_reference?: string | null;
+  sports_corporate_taxpayer_confirmed?: boolean;
+  sports_credit_brought_forward_usd?: number;
+  sports_credit_brought_forward_zig?: number;
+  sports_credit_brought_forward_tax_year?: number | null;
+  sports_credit_brought_forward_reference?: string | null;
+  taxpayer_category?: TaxpayerCategory;
+  special_qpd_case?: SpecialQpdCase;
+  registered_with_zimra?: boolean;
+  notice58_trade_type?: string | null;
+  years_in_operation?: number | null;
+  manufacturing_export_percent?: number | null;
 }
 
 function validateCurrencyAdjustments(
@@ -186,26 +349,24 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   }
 
   const rules = getTaxRules(data.tax_year);
-  if (Math.abs(data.tax_rate - rules.corporateTaxRate) > 1e-9) {
-    throw new Error("Corporate tax rate is controlled by the configured tax-year rules.");
+  if (!Number.isInteger(data.quarter) || !(data.quarter in rules.qpdCumulativePercentages)) throw new Error("quarter must be 1, 2, 3, or 4");
+  const taxpayerCategory = data.taxpayer_category ?? "company_or_trust";
+  const specialQpdCase = data.special_qpd_case ?? "standard";
+  const registeredWithZimra = data.registered_with_zimra ?? true;
+  const fixedQpdAmount = getNotice58FixedQpdAmount(data.tax_year, specialQpdCase, registeredWithZimra, data.notice58_trade_type);
+  if (fixedQpdAmount !== null) {
+    if ([data.sports_expenditure_credit_usd ?? 0, data.sports_expenditure_credit_zig ?? 0, data.sports_credit_brought_forward_usd ?? 0, data.sports_credit_brought_forward_zig ?? 0].some((value) => value > 0)) throw new Error("Section 13C credits cannot be claimed against a Public Notice 58 fixed-QPD amount.");
+    if (!Number.isFinite(data.previous_qpds_paid_usd) || data.previous_qpds_paid_usd < 0) throw new Error("previous_qpds_paid_usd must be finite and non-negative");
+    const schedule: QpdInstalmentOut[] = [1, 2, 3, 4].map((q) => { const rule = rules.qpdRules[q]; return { label: `Q${q} - ${rule.paymentDate}`, percentage: 0.25, usd: fixedQpdAmount, zig: 0, usd_paid: 0, zig_paid: 0, usd_balance: fixedQpdAmount, zig_balance: 0, income_tax_usd: 0, income_tax_zig: 0, aids_levy_usd: 0, aids_levy_zig: 0, return_date: rule.returnDate }; });
+    const cumulativeDue = roundHalfUpCents(fixedQpdAmount * data.quarter);
+    return { usd_ratio: 0, zig_ratio: 0, payment_ratio_usd: 1, payment_ratio_zig: 0, adjusted_income_usd: 0, adjusted_income_zig: 0, adjusted_deductions_usd: 0, adjusted_deductions_zig: 0, taxable_profit_usd: 0, taxable_profit_zig: 0, tax_payable_usd: 0, tax_payable_zig: 0, aids_levy_usd: 0, aids_levy_zig: 0, total_tax_usd: roundHalfUpCents(fixedQpdAmount * 4), total_tax_zig: 0, sports_credit_eligible_usd: 0, sports_credit_eligible_zig: 0, sports_credit_applied_usd: 0, sports_credit_applied_zig: 0, sports_credit_carried_forward_usd: 0, sports_credit_carried_forward_zig: 0, sports_credit_added_to_assessed_loss_usd: 0, sports_credit_added_to_assessed_loss_zig: 0, schedule, quarter: data.quarter, due_date: rules.qpdPaymentDates[data.quarter], cumulative_percentage: 0, cumulative_due_usd: cumulativeDue, cumulative_due_zig: 0, previous_paid_usd: roundHalfUpCents(data.previous_qpds_paid_usd), previous_paid_zig: roundHalfUpCents(data.previous_qpds_paid_zig), net_payable_usd: roundHalfUpCents(Math.max(0, cumulativeDue - data.previous_qpds_paid_usd)), net_payable_zig: 0, rule_mode: "notice58_fixed_quarterly", return_due_date: rules.qpdReturnDates[data.quarter], own_taxable_profit_usd: 0, own_taxable_profit_zig: 0 };
   }
-  if (Math.abs(data.aids_levy_rate - rules.aidsLevyRate) > 1e-9) {
-    throw new Error("AIDS levy rate is controlled by the configured tax-year rules.");
-  }
-  const sportsCreditUsd = data.sports_expenditure_credit_usd ?? 0;
-  const sportsCreditZig = data.sports_expenditure_credit_zig ?? 0;
-  if (!Number.isFinite(sportsCreditUsd) || !Number.isFinite(sportsCreditZig) || sportsCreditUsd < 0 || sportsCreditZig < 0) {
-    throw new Error("sports expenditure credits must be valid non-negative amounts");
-  }
-  if (data.tax_year < 2026 && (sportsCreditUsd > 0 || sportsCreditZig > 0)) {
-    throw new Error("The section 13C sports expenditure credit is available from the 2026 year of assessment");
-  }
-  if (sportsCreditUsd + sportsCreditZig / data.exchange_rate > 10000 + 1e-9) {
-    throw new Error("The section 13C sports expenditure credit cannot exceed USD 10,000 or its local-currency equivalent");
-  }
-  if (!Number.isInteger(data.quarter) || !(data.quarter in rules.qpdCumulativePercentages)) {
-    throw new Error("quarter must be 1, 2, 3, or 4");
-  }
+  const resolvedTaxRate = resolveTaxpayerTaxRate(data.tax_year, taxpayerCategory, data.years_in_operation, data.manufacturing_export_percent, specialQpdCase, registeredWithZimra, data.notice58_trade_type);
+  if (Math.abs(data.tax_rate - resolvedTaxRate) > 1e-9) throw new Error("Tax rate does not match the selected taxpayer classification and configured tax-year rules.");
+  if (Math.abs(data.aids_levy_rate - rules.aidsLevyRate) > 1e-9) throw new Error("AIDS levy rate is controlled by the configured tax-year rules.");
+  const sportsClaim = calculateSection13CExpenditure(data, data.exchange_rate);
+  const sportsCreditUsd = sportsClaim.eligibleUsd, sportsCreditZig = sportsClaim.eligibleZig;
+  const sportsCreditBroughtForwardUsd = sportsClaim.openingUsd, sportsCreditBroughtForwardZig = sportsClaim.openingZig;
   const creditAndLossValues = [
     data.assessed_loss_usd,
     data.assessed_loss_zig,
@@ -305,16 +466,19 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     taxableProfitZig = ownTaxableZig;
   }
 
-  const incomeTaxBeforeCreditUsd = taxableProfitUsd * data.tax_rate;
-  const incomeTaxBeforeCreditZig = taxableProfitZig * data.tax_rate;
-  const sportsCreditAddedToLossUsd = taxableProfitUsd <= 0 ? sportsCreditUsd : 0;
-  const sportsCreditAddedToLossZig = taxableProfitZig <= 0 ? sportsCreditZig : 0;
-  const eligibleSportsCreditUsd = taxableProfitUsd <= 0 ? 0 : sportsCreditUsd;
-  const eligibleSportsCreditZig = taxableProfitZig <= 0 ? 0 : sportsCreditZig;
-  const sportsCreditAppliedUsd = Math.min(incomeTaxBeforeCreditUsd, eligibleSportsCreditUsd);
-  const sportsCreditAppliedZig = Math.min(incomeTaxBeforeCreditZig, eligibleSportsCreditZig);
-  const sportsCreditCarriedForwardUsd = eligibleSportsCreditUsd - sportsCreditAppliedUsd;
-  const sportsCreditCarriedForwardZig = eligibleSportsCreditZig - sportsCreditAppliedZig;
+  const currentYearProfitUsdEq = rawIncomeUsd + rawIncomeZig / exchangeRate - rawDedUsd - rawDedZig / exchangeRate;
+  const assessedLossYearUsd = ruleMode === "50_50_basis" ? currentYearProfitUsdEq < 0 : rawIncomeUsd - rawDedUsd < 0;
+  const assessedLossYearZig = ruleMode === "50_50_basis" ? assessedLossYearUsd : rawIncomeZig - rawDedZig < 0;
+  const incomeTaxBeforeCreditUsd = taxableProfitUsd * resolvedTaxRate;
+  const incomeTaxBeforeCreditZig = taxableProfitZig * resolvedTaxRate;
+  const sportsCreditAddedToLossUsd = assessedLossYearUsd ? sportsCreditUsd : 0;
+  const sportsCreditAddedToLossZig = assessedLossYearZig ? sportsCreditZig : 0;
+  const availableSportsCreditUsd = assessedLossYearUsd ? sportsCreditBroughtForwardUsd : sportsCreditBroughtForwardUsd + sportsCreditUsd;
+  const availableSportsCreditZig = assessedLossYearZig ? sportsCreditBroughtForwardZig : sportsCreditBroughtForwardZig + sportsCreditZig;
+  const sportsCreditAppliedUsd = Math.min(incomeTaxBeforeCreditUsd, availableSportsCreditUsd);
+  const sportsCreditAppliedZig = Math.min(incomeTaxBeforeCreditZig, availableSportsCreditZig);
+  const sportsCreditCarriedForwardUsd = availableSportsCreditUsd - sportsCreditAppliedUsd;
+  const sportsCreditCarriedForwardZig = availableSportsCreditZig - sportsCreditAppliedZig;
   const taxPayableUsd = incomeTaxBeforeCreditUsd - sportsCreditAppliedUsd;
   const taxPayableZig = incomeTaxBeforeCreditZig - sportsCreditAppliedZig;
   const aidsLevyUsd = taxPayableUsd * data.aids_levy_rate;
@@ -366,6 +530,8 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     aids_levy_zig: aidsLevyZig,
     total_tax_usd: totalTaxUsd,
     total_tax_zig: totalTaxZig,
+    sports_credit_eligible_usd: roundHalfUpCents(sportsCreditUsd),
+    sports_credit_eligible_zig: roundHalfUpCents(sportsCreditZig),
     sports_credit_applied_usd: roundHalfUpCents(sportsCreditAppliedUsd),
     sports_credit_applied_zig: roundHalfUpCents(sportsCreditAppliedZig),
     sports_credit_carried_forward_usd: roundHalfUpCents(sportsCreditCarriedForwardUsd),

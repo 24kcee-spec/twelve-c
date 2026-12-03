@@ -8,7 +8,7 @@ import { TopBar } from "@/components/TopBar";
 import { OverdueDigest, DigestItem } from "@/components/OverdueDigest";
 import { SearchIcon } from "@/components/CommandPalette";
 import { Button, Card, ErrorNote, Eyebrow, Field, TrashIcon } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, extractApiErrorMessage } from "@/lib/api";
 import {
   computePortfolioSummary,
   filterPortfolioBusinesses,
@@ -16,7 +16,7 @@ import {
   PortfolioFilter,
 } from "@/lib/bankingWorkspace";
 import { getBusinessViewHref } from "@/lib/navigation";
-import { ApiError, Business, QpdCalculationOut } from "@/lib/types";
+import { Business, QpdCalculationOut } from "@/lib/types";
 import { money } from "@/lib/format";
 import { evaluatedQuarterObligations, splitObligations, startOfDay } from "@/lib/qpdStatus";
 
@@ -223,9 +223,7 @@ function DashboardContent() {
       await load(true);
     } catch (err) {
       setError(
-        err instanceof ApiError && typeof err.detail === "string"
-          ? err.detail
-          : "Couldn't create that business. Check the values and try again."
+        extractApiErrorMessage(err, "Couldn't create that business. Check the values and try again.")
       );
     } finally {
       setSubmitting(false);

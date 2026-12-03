@@ -64,9 +64,23 @@ class QpdCalculationCreate(BaseModel):
     withholding_credits_zig: float = Field(default=0.0, ge=0)
     withholding_credit_reference: str | None = Field(default=None, max_length=120)
 
-    # Section 13C Finance Act 2025; available from the 2026 year of assessment.
+    # Legacy field names: record qualifying expenditure incurred in this tax year.
     sports_expenditure_credit_usd: float = Field(default=0.0, ge=0)
     sports_expenditure_credit_zig: float = Field(default=0.0, ge=0)
+    sports_activity_type: str | None = Field(default=None, max_length=64)
+    sports_programme_name: str | None = Field(default=None, max_length=255)
+    sports_programme_registration_reference: str | None = Field(default=None, max_length=120)
+    sports_rural_location: str | None = Field(default=None, max_length=255)
+    sports_rural_academy_qualification_confirmed: bool = False
+    sports_expenditure_date: str | None = Field(default=None, max_length=10)
+    sports_prior_year_tax_compliant: bool = False
+    sports_nssa_compliant: bool = False
+    sports_evidence_reference: str | None = Field(default=None, max_length=255)
+    sports_corporate_taxpayer_confirmed: bool = False
+    sports_credit_brought_forward_usd: float = Field(default=0.0, ge=0)
+    sports_credit_brought_forward_zig: float = Field(default=0.0, ge=0)
+    sports_credit_brought_forward_tax_year: int | None = Field(default=None, ge=2026, le=2100)
+    sports_credit_brought_forward_reference: str | None = Field(default=None, max_length=120)
 
 
 class QpdInstalmentOut(BaseModel):
@@ -102,6 +116,8 @@ class QpdResultJson(BaseModel):
     aids_levy_zig: float
     total_tax_usd: float
     total_tax_zig: float
+    sports_credit_eligible_usd: float = 0.0
+    sports_credit_eligible_zig: float = 0.0
     sports_credit_applied_usd: float = 0.0
     sports_credit_applied_zig: float = 0.0
     sports_credit_carried_forward_usd: float = 0.0

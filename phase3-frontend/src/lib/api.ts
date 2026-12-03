@@ -18,9 +18,48 @@ import {
   QpdCalculationOut,
   TinyFishRunRequest,
   TokenPair,
+  TaxpayerCategory,
+  SpecialQpdCase,
   UserOut,
   ApiError,
 } from "./types";
+
+export function extractApiErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) {
+    if (err.status === 401) {
+      if (
+        typeof err.detail === "string" &&
+        err.detail.trim() &&
+        !["Not authenticated", "Session expired, please log in again", "Research session expired"].includes(err.detail.trim())
+      ) {
+        return err.detail.trim();
+      }
+      return "Your session expired. Refresh the page or sign in again to continue.";
+    }
+    if (err.status === 502 || err.status === 503) {
+      if (typeof err.detail === "string" && err.detail.trim()) return err.detail.trim();
+      return "The server is temporarily unreachable. Please try again in a moment.";
+    }
+    if (typeof err.detail === "string" && err.detail.trim()) {
+      return err.detail.trim();
+    }
+    if (Array.isArray(err.detail) && err.detail.length > 0) {
+      const messages = err.detail
+        .map((item) => {
+          if (item && typeof item === "object" && "msg" in item) {
+            return String((item as { msg?: unknown }).msg ?? "").replace(/^Value error,\s*/i, "").trim();
+          }
+          return typeof item === "string" ? item.trim() : "";
+        })
+        .filter(Boolean);
+      if (messages.length > 0) return messages.join(" · ");
+    }
+  }
+  if (err instanceof Error && err.message && err.message !== "Request failed") {
+    return err.message;
+  }
+  return fallback;
+}
 import {
   cacheKeys,
   cachedFetch,
@@ -432,6 +471,12 @@ export const api = {
       default_exchange_rate: number;
       default_tax_rate: number;
       default_aids_levy_rate: number;
+      taxpayer_category: TaxpayerCategory;
+      special_qpd_case: SpecialQpdCase;
+      registered_with_zimra: boolean;
+      notice58_trade_type: string | null;
+      years_in_operation: number | null;
+      manufacturing_export_percent: number | null;
     }>
   ) => {
     const updated = await request<Business>(`/businesses/${id}`, {
@@ -563,7 +608,7 @@ export const api = {
     return saved;
   },
 
-  // --- Year-end reconciliation (Section 72(11) accuracy check) ---
+  // --- QPD payment reconciliation; no statutory compliance or penalty determination. ---
   getCompliance: (businessId: string, taxYear: number, opts?: { force?: boolean }) =>
     cachedFetch(
       cacheKeys.compliance(businessId, taxYear),

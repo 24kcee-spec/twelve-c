@@ -153,15 +153,15 @@ def _read_me_sheet(wb: Workbook, business_name: str, tax_year: int, generated_on
     rows = [
         ("", ""),
         ("What a QPD is",
-         "Quarterly Payment Date: ZIMRA provisional tax paid on 25 March, 25 June, "
-         "25 September and 20 December."),
+         "Quarterly Payment Date: ZIMRA provisional tax due on 25 March, 25 June, "
+         "25 September and 20 December (returns due 20 March, 20 June, 20 September, 15 December)."),
         ("The rule",
          "25% corporate income tax + 3% AIDS levy charged on that tax = 25.75% effective, "
          "applied to taxable profit."),
         ("Two currencies",
-         "USD and ZiG are worked as separate legs and never netted. If USD is the dominant "
-         "trading currency, each leg is capped at a 50% payment ratio (Public Notice 71). If "
-         "ZiG is dominant, the real ratio is used."),
+         "USD and ZiG are worked as separate legs and never netted. Under Public Notices 17, 36 & 58 "
+         "of 2026, if estimated foreign-currency income exceeds 50%, the 50/50 basis applies (assessed "
+         "losses reduce the pre-split base). At 50% or less, each currency is taxed in the currency of trade."),
         ("Cumulative, not flat shares",
          "By each due date you must have paid a CUMULATIVE share of the whole year's tax: "
          "10%, 35%, 65%, 100%. Each quarter re-estimates the year, takes the cumulative "
@@ -235,7 +235,7 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
     ws = wb.create_sheet("Inputs")
     ws.sheet_view.showGridLines = False
     ws.column_dimensions["A"].width = 2
-    ws.column_dimensions["B"].width = 40
+    ws.column_dimensions["B"].width = 44
     for col in QUARTER_COLUMNS:
         ws.column_dimensions[col].width = 22
 
@@ -275,7 +275,15 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
     add("cap_zig", "Capital allowances \u2014 ZiG")
     r += 1
 
-    add("loss_usd", "Assessed loss brought forward \u2014 USD", section="Adjustments")
+    add("addback_usd", "Non-deductible add-backs (in other exp.) \u2014 USD", section="Adjustments & tax computation")
+    add("addback_zig", "Non-deductible add-backs (in other exp.) \u2014 ZiG")
+    add("recoup_usd", "Taxable recoupments \u2014 USD")
+    add("recoup_zig", "Taxable recoupments \u2014 ZiG")
+    add("exempt_usd", "Exempt / non-taxable income \u2014 USD")
+    add("exempt_zig", "Exempt / non-taxable income \u2014 ZiG")
+    add("fin_scrap_usd", "Finance costs & scrapping allowance \u2014 USD")
+    add("fin_scrap_zig", "Finance costs & scrapping allowance \u2014 ZiG")
+    add("loss_usd", "Assessed loss brought forward \u2014 USD")
     add("loss_zig", "Assessed loss brought forward \u2014 ZiG")
     add("wht_usd", "Withholding tax credits, cumulative to date \u2014 USD")
     add("wht_zig", "Withholding tax credits, cumulative to date \u2014 ZiG")
@@ -291,9 +299,10 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
 
     for col, q in zip(QUARTER_COLUMNS, quarters):
         i = q.input or {}
-        res = q.result or {}
         usd_exp = i.get("usd_expenses") or {}
         zig_exp = i.get("zig_expenses") or {}
+        usd_adj = i.get("usd_adjustments") or {}
+        zig_adj = i.get("zig_adjustments") or {}
 
         def put(row_key: str, value, fmt: str):
             cell = f"{col}{rows[row_key]}"
@@ -316,6 +325,30 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
         put("sal_zig", zig_exp.get("salaries"), ZIG_FMT)
         put("oth_zig", zig_exp.get("other_expenses"), ZIG_FMT)
         put("cap_zig", zig_exp.get("capital_allowances"), ZIG_FMT)
+
+        addback_usd = (
+            float(usd_adj.get("depreciation") or 0)
+            + float(usd_adj.get("unapproved_donations") or 0)
+            + float(usd_adj.get("entertainment") or 0)
+            + float(usd_adj.get("fines_penalties") or 0)
+        )
+        addback_zig = (
+            float(zig_adj.get("depreciation") or 0)
+            + float(zig_adj.get("unapproved_donations") or 0)
+            + float(zig_adj.get("entertainment") or 0)
+            + float(zig_adj.get("fines_penalties") or 0)
+        )
+        fin_scrap_usd = float(usd_adj.get("finance_costs") or 0) + float(usd_adj.get("scrapping_allowance") or 0)
+        fin_scrap_zig = float(zig_adj.get("finance_costs") or 0) + float(zig_adj.get("scrapping_allowance") or 0)
+
+        put("addback_usd", addback_usd, USD_FMT)
+        put("addback_zig", addback_zig, ZIG_FMT)
+        put("recoup_usd", usd_adj.get("recoupments") or 0, USD_FMT)
+        put("recoup_zig", zig_adj.get("recoupments") or 0, ZIG_FMT)
+        put("exempt_usd", usd_adj.get("exempt_income") or 0, USD_FMT)
+        put("exempt_zig", zig_adj.get("exempt_income") or 0, ZIG_FMT)
+        put("fin_scrap_usd", fin_scrap_usd, USD_FMT)
+        put("fin_scrap_zig", fin_scrap_zig, ZIG_FMT)
 
         put("loss_usd", i.get("assessed_loss_usd"), USD_FMT)
         put("loss_zig", i.get("assessed_loss_zig"), ZIG_FMT)
@@ -344,11 +377,11 @@ def _working_papers_sheet(
     ws = wb.create_sheet("Working Papers")
     ws.sheet_view.showGridLines = False
     ws.column_dimensions["A"].width = 2
-    ws.column_dimensions["B"].width = 46
+    ws.column_dimensions["B"].width = 48
     for col in QUARTER_COLUMNS:
-        ws.column_dimensions[col].width = 22
+        ws.column_dimensions[col].width = 24
 
-    IR = inputs_rows  # short alias
+    IR = inputs_rows
     r = 1
     _quarter_headers(ws, quarters, r)
     r += 2
@@ -369,26 +402,26 @@ def _working_papers_sheet(
     label_row("aids_levy_rate", "AIDS levy rate")
     r += 1
 
-    label_row("zig_in_usd", "ZiG sales converted to USD", section="B. Currency split and the 50/50 payment-ratio rule")
-    label_row("total_income", "Total income, USD equivalent")
+    label_row("net_inc_usd", "Taxable turnover (after exempt & recoupments) \u2014 USD", section="B. Currency split (Public Notices 17, 36 & 58 of 2026)")
+    label_row("net_inc_zig", "Taxable turnover (after exempt & recoupments) \u2014 ZiG")
+    label_row("zig_in_usd", "ZiG turnover converted to USD")
+    label_row("total_income", "Total turnover, USD equivalent")
     label_row("usd_share", "USD share of income")
     label_row("zig_share", "ZiG share of income")
-    label_row("ratio_usd", "Payment ratio \u2014 USD (capped at 50% if USD is dominant)")
+    label_row("ratio_usd", "Payment ratio \u2014 USD (50% cap if USD > 50%)")
     label_row("ratio_zig", "Payment ratio \u2014 ZiG")
     label_row("rule_applied", "Rule applied")
     r += 1
 
-    label_row("cos", "Cost of sales", section="C. Deductions \u2014 annual estimates, USD equivalent")
-    label_row("sal", "Salaries and wages")
-    label_row("oth", "Other allowable expenses")
-    label_row("cap", "Capital allowances")
-    label_row("total_ded", "Total deductions, USD equivalent")
+    label_row("ded_usd_raw", "Net allowable deductions \u2014 USD", section="C. Net allowable deductions by currency & combined USD equivalent")
+    label_row("ded_zig_raw", "Net allowable deductions \u2014 ZiG")
+    label_row("total_ded", "Combined deductions, USD equivalent")
     r += 1
 
     label_row("adj_inc_usd", "Adjusted income \u2014 USD", section="D. Adjusted taxable profit, tax and AIDS levy \u2014 USD leg")
     label_row("adj_ded_usd", "Adjusted deductions \u2014 USD")
     label_row("profit_pre_loss_usd", "Profit before loss \u2014 USD")
-    label_row("loss_usd", "Less: assessed loss b/f \u2014 USD")
+    label_row("loss_usd", "Less: assessed loss applied \u2014 USD")
     label_row("taxable_profit_usd", "TAXABLE PROFIT \u2014 USD")
     label_row("income_tax_before_credit_usd", "Income tax before Section 13C credit \u2014 USD")
     label_row("sports_credit_applied_usd", "Less: Section 13C credit applied \u2014 USD")
@@ -402,7 +435,7 @@ def _working_papers_sheet(
     label_row("adj_inc_zig", "Adjusted income \u2014 ZiG", section="D. Adjusted taxable profit, tax and AIDS levy \u2014 ZiG leg")
     label_row("adj_ded_zig", "Adjusted deductions \u2014 ZiG")
     label_row("profit_pre_loss_zig", "Profit before loss \u2014 ZiG")
-    label_row("loss_zig", "Less: assessed loss b/f \u2014 ZiG")
+    label_row("loss_zig", "Less: assessed loss applied \u2014 ZiG")
     label_row("taxable_profit_zig", "TAXABLE PROFIT \u2014 ZiG")
     label_row("income_tax_before_credit_zig", "Income tax before Section 13C credit \u2014 ZiG")
     label_row("sports_credit_applied_zig", "Less: Section 13C credit applied \u2014 ZiG")
@@ -429,7 +462,7 @@ def _working_papers_sheet(
     label_row("owing_zig", "Still owing after this payment \u2014 ZiG")
 
     for col, q in zip(QUARTER_COLUMNS, quarters):
-        IN = f"Inputs!{col}"  # e.g. "Inputs!C"
+        IN = f"Inputs!{col}"
 
         def f(row_key: str, formula: str, fmt: str, bold: bool = False, gold: bool = False):
             cell = f"{col}{rows[row_key]}"
@@ -441,45 +474,55 @@ def _working_papers_sheet(
         f("aids_levy_rate", f"={IN}{IR['aids_levy_rate']}", PCT_FMT)
 
         exr = f"{col}{rows['exchange_rate']}"
-        f("zig_in_usd", f"={IN}{IR['sales_zig']}/{exr}", USD_FMT)
-        f("total_income", f"={IN}{IR['sales_usd']}+{col}{rows['zig_in_usd']}", USD_FMT)
+        f("net_inc_usd", f"=MAX(0,{IN}{IR['sales_usd']}-{IN}{IR['exempt_usd']}+{IN}{IR['recoup_usd']})", USD_FMT)
+        f("net_inc_zig", f"=MAX(0,{IN}{IR['sales_zig']}-{IN}{IR['exempt_zig']}+{IN}{IR['recoup_zig']})", ZIG_FMT)
+        nu = f"{col}{rows['net_inc_usd']}"
+        nz = f"{col}{rows['net_inc_zig']}"
+
+        f("zig_in_usd", f"={nz}/{exr}", USD_FMT)
+        f("total_income", f"={nu}+{col}{rows['zig_in_usd']}", USD_FMT)
         ti = f"{col}{rows['total_income']}"
-        f("usd_share", f"=IF({ti}=0,0,{IN}{IR['sales_usd']}/{ti})", PCT_FMT)
+        f("usd_share", f"=IF({ti}=0,0,{nu}/{ti})", PCT_FMT)
         f("zig_share", f"=IF({ti}=0,0,{col}{rows['zig_in_usd']}/{ti})", PCT_FMT)
-        us, zs = f"{col}{rows['usd_share']}", f"{col}{rows['zig_share']}"
-        f("ratio_usd", f"=IF({ti}=0,0.5,IF({us}>{zs},0.5,{us}))", PCT_FMT)
-        f("ratio_zig", f"=1-{col}{rows['ratio_usd']}", PCT_FMT)
+        us = f"{col}{rows['usd_share']}"
+        f("ratio_usd", f"=IF({ti}=0,0,IF({us}>0.5,0.5,{us}))", PCT_FMT)
+        f("ratio_zig", f"=IF({ti}=0,0,1-{col}{rows['ratio_usd']})", PCT_FMT)
         f(
             "rule_applied",
-            f'=IF({ti}=0,"No income yet",IF({us}>{zs},"USD dominant: 50/50 cap","ZiG dominant: real ratio"))',
+            f'=IF({ti}=0,"No income yet",IF({us}>0.5,"USD > 50%: 50/50 basis","<=50% USD: Currency of trade"))',
             "@",
         )
 
-        f("cos", f"={IN}{IR['cos_usd']}+{IN}{IR['cos_zig']}/{exr}", USD_FMT)
-        f("sal", f"={IN}{IR['sal_usd']}+{IN}{IR['sal_zig']}/{exr}", USD_FMT)
-        f("oth", f"={IN}{IR['oth_usd']}+{IN}{IR['oth_zig']}/{exr}", USD_FMT)
-        f("cap", f"={IN}{IR['cap_usd']}+{IN}{IR['cap_zig']}/{exr}", USD_FMT)
         f(
-            "total_ded",
-            f"=SUM({col}{rows['cos']}:{col}{rows['cap']})",
+            "ded_usd_raw",
+            f"={IN}{IR['cos_usd']}+{IN}{IR['sal_usd']}+MAX(0,{IN}{IR['oth_usd']}-{IN}{IR['addback_usd']})+{IN}{IR['fin_scrap_usd']}+{IN}{IR['cap_usd']}",
             USD_FMT,
-            bold=True,
         )
+        f(
+            "ded_zig_raw",
+            f"={IN}{IR['cos_zig']}+{IN}{IR['sal_zig']}+MAX(0,{IN}{IR['oth_zig']}-{IN}{IR['addback_zig']})+{IN}{IR['fin_scrap_zig']}+{IN}{IR['cap_zig']}",
+            ZIG_FMT,
+        )
+        du = f"{col}{rows['ded_usd_raw']}"
+        dz = f"{col}{rows['ded_zig_raw']}"
+        f("total_ded", f"={du}+{dz}/{exr}", USD_FMT, bold=True)
         td = f"{col}{rows['total_ded']}"
-        ru = f"{col}{rows['ratio_usd']}"
-        rz = f"{col}{rows['ratio_zig']}"
 
-        f("adj_inc_usd", f"={ru}*{ti}", USD_FMT)
-        f("adj_ded_usd", f"={ru}*{td}", USD_FMT)
+        f("adj_inc_usd", f"=IF({ti}=0,0,IF({us}>0.5,0.5*{ti},{nu}))", USD_FMT)
+        f("adj_ded_usd", f"=IF({ti}=0,{du},IF({us}>0.5,0.5*{td},{du}))", USD_FMT)
         f(
             "profit_pre_loss_usd",
             f"=MAX(0,{col}{rows['adj_inc_usd']}-{col}{rows['adj_ded_usd']})",
             USD_FMT,
         )
-        f("loss_usd", f"={IN}{IR['loss_usd']}", USD_FMT)
+        f(
+            "loss_usd",
+            f"=IF({ti}=0,{IN}{IR['loss_usd']},IF({us}>0.5,0.5*({IN}{IR['loss_usd']}+{IN}{IR['loss_zig']}/{exr}),{IN}{IR['loss_usd']}))",
+            USD_FMT,
+        )
         f(
             "taxable_profit_usd",
-            f"=MAX(0,{col}{rows['profit_pre_loss_usd']}-{col}{rows['loss_usd']})",
+            f"=IF({ti}=0,0,MAX(0,{col}{rows['profit_pre_loss_usd']}-{col}{rows['loss_usd']}))",
             USD_FMT,
             bold=True,
         )
@@ -496,17 +539,21 @@ def _working_papers_sheet(
             bold=True,
         )
 
-        f("adj_inc_zig", f"={rz}*{ti}*{exr}", ZIG_FMT)
-        f("adj_ded_zig", f"={rz}*{td}*{exr}", ZIG_FMT)
+        f("adj_inc_zig", f"=IF({ti}=0,0,IF({us}>0.5,0.5*{ti}*{exr},{nz}))", ZIG_FMT)
+        f("adj_ded_zig", f"=IF({ti}=0,{dz},IF({us}>0.5,0.5*{td}*{exr},{dz}))", ZIG_FMT)
         f(
             "profit_pre_loss_zig",
             f"=MAX(0,{col}{rows['adj_inc_zig']}-{col}{rows['adj_ded_zig']})",
             ZIG_FMT,
         )
-        f("loss_zig", f"={IN}{IR['loss_zig']}", ZIG_FMT)
+        f(
+            "loss_zig",
+            f"=IF({ti}=0,{IN}{IR['loss_zig']},IF({us}>0.5,0.5*({IN}{IR['loss_usd']}*{exr}+{IN}{IR['loss_zig']}),{IN}{IR['loss_zig']}))",
+            ZIG_FMT,
+        )
         f(
             "taxable_profit_zig",
-            f"=MAX(0,{col}{rows['profit_pre_loss_zig']}-{col}{rows['loss_zig']})",
+            f"=IF({ti}=0,0,MAX(0,{col}{rows['profit_pre_loss_zig']}-{col}{rows['loss_zig']}))",
             ZIG_FMT,
             bold=True,
         )

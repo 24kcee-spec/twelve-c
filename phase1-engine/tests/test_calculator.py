@@ -1,3 +1,4 @@
+from decimal import Decimal
 """
 These tests check the engine against the EXACT figures already computed by
 the user's own 'ITF12C 2025' sheet, cell by cell (rows 6-39), so a pass here
@@ -261,3 +262,23 @@ def test_tax_adjustments_addbacks_recoupments_and_2026_dates():
     assert result.schedule[0].income_tax_usd > 0
     assert result.schedule[0].aids_levy_usd > 0
 
+
+
+def test_taxpayer_profile_resolves_verified_categories_and_fails_closed_for_boot_after_year_ten():
+    from decimal import Decimal
+    from zimra_qpd.tax_rules import resolve_taxpayer_tax_rate
+    assert resolve_taxpayer_tax_rate(2026, "pension_fund") == Decimal("0.15")
+    assert resolve_taxpayer_tax_rate(2026, "manufacturing_exporter", manufacturing_export_percent=51) == Decimal("0.15")
+    with pytest.raises(ValueError, match="beyond the second five-year period"):
+        resolve_taxpayer_tax_rate(2026, "boot_bot_operator", years_in_operation=11)
+
+
+def test_notice58_fixed_qpd_is_quarterly_and_migrated_professional_uses_self_assessment():
+    from zimra_qpd.calculator import QpdInput, calculate_qpd
+    fixed = calculate_qpd(QpdInput(usd_sales=0, zig_sales=0, quarter=2, special_qpd_case="notice58_unregistered_trade", registered_with_zimra=False, notice58_trade_type="spare_parts_dealer"))
+    assert fixed.rule_mode == "notice58_fixed_quarterly"
+    assert fixed.net_payable_usd == pytest.approx(18000)
+    assert fixed.total_tax_usd == pytest.approx(36000)
+    migrated = calculate_qpd(QpdInput(usd_sales=100000, zig_sales=0, special_qpd_case="migrated_professional", taxpayer_category="individual_trade"))
+    assert migrated.rule_mode == "50_50_basis"
+    assert migrated.total_tax_usd > 0

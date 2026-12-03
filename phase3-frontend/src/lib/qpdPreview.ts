@@ -84,6 +84,26 @@ export interface LivePreviewInput {
   withholdingCreditReference?: string;
   sportsCreditUsd?: number;
   sportsCreditZig?: number;
+  sportsActivityType?: "rural_sports_academy" | "registered_youth_development_programme";
+  sportsProgrammeName?: string;
+  sportsProgrammeRegistrationReference?: string;
+  sportsRuralLocation?: string;
+  sportsRuralAcademyQualificationConfirmed?: boolean;
+  sportsExpenditureDate?: string;
+  sportsPriorYearTaxCompliant?: boolean;
+  sportsNssaCompliant?: boolean;
+  sportsEvidenceReference?: string;
+  sportsCorporateTaxpayerConfirmed?: boolean;
+  sportsCreditBroughtForwardUsd?: number;
+  sportsCreditBroughtForwardZig?: number;
+  sportsCreditBroughtForwardTaxYear?: number | null;
+  sportsCreditBroughtForwardReference?: string;
+  taxpayerCategory?: Business["taxpayer_category"];
+  specialQpdCase?: Business["special_qpd_case"];
+  registeredWithZimra?: boolean;
+  notice58TradeType?: string | null;
+  yearsInOperation?: number | null;
+  manufacturingExportPercent?: number | null;
   calculations: QpdCalculationOut[];
 }
 
@@ -163,6 +183,26 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
       withholding_credit_reference: input.withholdingCreditReference?.trim() || null,
       sports_expenditure_credit_usd: Math.max(0, input.sportsCreditUsd || 0),
       sports_expenditure_credit_zig: Math.max(0, input.sportsCreditZig || 0),
+      sports_activity_type: input.sportsActivityType ?? null,
+      sports_programme_name: input.sportsProgrammeName ?? null,
+      sports_programme_registration_reference: input.sportsProgrammeRegistrationReference ?? null,
+      sports_rural_location: input.sportsRuralLocation ?? null,
+      sports_rural_academy_qualification_confirmed: Boolean(input.sportsRuralAcademyQualificationConfirmed),
+      sports_expenditure_date: input.sportsExpenditureDate ?? null,
+      sports_prior_year_tax_compliant: Boolean(input.sportsPriorYearTaxCompliant),
+      sports_nssa_compliant: Boolean(input.sportsNssaCompliant),
+      sports_evidence_reference: input.sportsEvidenceReference ?? null,
+      sports_corporate_taxpayer_confirmed: Boolean(input.sportsCorporateTaxpayerConfirmed),
+      sports_credit_brought_forward_usd: input.sportsCreditBroughtForwardUsd ?? 0,
+      sports_credit_brought_forward_zig: input.sportsCreditBroughtForwardZig ?? 0,
+      sports_credit_brought_forward_tax_year: input.sportsCreditBroughtForwardTaxYear ?? null,
+      sports_credit_brought_forward_reference: input.sportsCreditBroughtForwardReference ?? null,
+      taxpayer_category: input.taxpayerCategory ?? "company_or_trust",
+      special_qpd_case: input.specialQpdCase ?? "standard",
+      registered_with_zimra: input.registeredWithZimra ?? true,
+      notice58_trade_type: input.notice58TradeType ?? null,
+      years_in_operation: input.yearsInOperation ?? null,
+      manufacturing_export_percent: input.manufacturingExportPercent ?? null,
     });
 
     const totalSalesUsdEq =
@@ -458,6 +498,20 @@ export interface RevisePrefill {
   withholdingCreditReference: string;
   sportsCreditUsd: number;
   sportsCreditZig: number;
+  sportsActivityType: "rural_sports_academy" | "registered_youth_development_programme" | "";
+  sportsProgrammeName: string;
+  sportsProgrammeRegistrationReference: string;
+  sportsRuralLocation: string;
+  sportsRuralAcademyQualificationConfirmed: boolean;
+  sportsExpenditureDate: string;
+  sportsPriorYearTaxCompliant: boolean;
+  sportsNssaCompliant: boolean;
+  sportsEvidenceReference: string;
+  sportsCorporateTaxpayerConfirmed: boolean;
+  sportsCreditBroughtForwardUsd: number;
+  sportsCreditBroughtForwardZig: number;
+  sportsCreditBroughtForwardTaxYear: number | null;
+  sportsCreditBroughtForwardReference: string;
   confirmedPayment: { actualUsdPaid: number; actualZigPaid: number } | null;
 }
 
@@ -486,6 +540,20 @@ export function buildRevisePrefill(
     withholdingCreditReference: inp.withholding_credit_reference ?? "",
     sportsCreditUsd: inp.sports_expenditure_credit_usd ?? 0,
     sportsCreditZig: inp.sports_expenditure_credit_zig ?? 0,
+    sportsActivityType: (inp.sports_activity_type as RevisePrefill["sportsActivityType"]) ?? "",
+    sportsProgrammeName: inp.sports_programme_name ?? "",
+    sportsProgrammeRegistrationReference: inp.sports_programme_registration_reference ?? "",
+    sportsRuralLocation: inp.sports_rural_location ?? "",
+    sportsRuralAcademyQualificationConfirmed: inp.sports_rural_academy_qualification_confirmed ?? false,
+    sportsExpenditureDate: inp.sports_expenditure_date ?? "",
+    sportsPriorYearTaxCompliant: inp.sports_prior_year_tax_compliant ?? false,
+    sportsNssaCompliant: inp.sports_nssa_compliant ?? false,
+    sportsEvidenceReference: inp.sports_evidence_reference ?? "",
+    sportsCorporateTaxpayerConfirmed: inp.sports_corporate_taxpayer_confirmed ?? false,
+    sportsCreditBroughtForwardUsd: inp.sports_credit_brought_forward_usd ?? 0,
+    sportsCreditBroughtForwardZig: inp.sports_credit_brought_forward_zig ?? 0,
+    sportsCreditBroughtForwardTaxYear: inp.sports_credit_brought_forward_tax_year ?? null,
+    sportsCreditBroughtForwardReference: inp.sports_credit_brought_forward_reference ?? "",
     confirmedPayment:
       calc.payment_confirmed_at !== null
         ? {

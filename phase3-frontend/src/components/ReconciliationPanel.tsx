@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { api, extractApiErrorMessage } from "@/lib/api";
 import { money, percent } from "@/lib/format";
 import { parsePaymentAmountDraft } from "@/lib/qpdStatus";
-import { ApiError, BusinessCompliance, QpdCalculationOut, QuarterBreakdown } from "@/lib/types";
+import { BusinessCompliance, QpdCalculationOut, QuarterBreakdown } from "@/lib/types";
 import { Button } from "@/components/ui";
 
 function moneyOrDash(value: number | null, currency: "USD" | "ZIG"): string {
@@ -133,8 +133,7 @@ export function ReconciliationPanel({
         await api.downloadWorkingPapersPdf(businessId, taxYear);
       }
     } catch (err) {
-      const message = err instanceof ApiError ? String(err.detail ?? "Download failed.") : "Download failed.";
-      setDownloadError(message);
+      setDownloadError(extractApiErrorMessage(err, "Download failed."));
     } finally {
       setDownloading(null);
     }
@@ -210,10 +209,7 @@ export function ReconciliationPanel({
     } catch (err) {
       setRowError((prev) => ({
         ...prev,
-        [calcId]:
-          err instanceof ApiError && typeof err.detail === "string"
-            ? err.detail
-            : "Couldn't save payment.",
+        [calcId]: extractApiErrorMessage(err, "Couldn't save payment."),
       }));
     } finally {
       setSavingCalcId(null);

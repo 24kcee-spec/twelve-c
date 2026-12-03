@@ -48,6 +48,35 @@ export function LiveQpdPreview({
   const hasSportsCredit =
     sportsAppliedUsd + sportsAppliedZig + sportsCarryUsd + sportsCarryZig + sportsLossUsd + sportsLossZig > 0;
 
+  if (ruleMode === "notice58_fixed_quarterly") {
+    const perQuarter = result.schedule[0]?.usd ?? result.net_payable_usd;
+    return (
+      <Card letterhead className="space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <Eyebrow>Public Notice 58 · fixed QPD</Eyebrow>
+          <span className="font-mono text-xs text-ink-faint">QPD{result.quarter} · {taxYear}</span>
+        </div>
+        <div className="rounded-md border border-line bg-surface-2/70 p-4">
+          <span className="block text-xs font-medium text-ink-faint">Net fixed amount due</span>
+          <div className="mt-2 font-mono text-2xl font-semibold text-usd">{money(result.net_payable_usd, "USD")}</div>
+          <p className="mt-1 text-xs text-ink-faint">Fixed amount at each QPD: {money(perQuarter, "USD")}</p>
+        </div>
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-ink-faint">Cumulative fixed obligations through QPD{result.quarter}</span>
+          <span className="font-mono text-ink">{money(result.cumulative_due_usd, "USD")}</span>
+        </div>
+        {(previousPaidUsd > 0 || previousPaidZig > 0) && (
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-ink-faint">Confirmed prior payments</span>
+            <span className="font-mono text-ink">{money(previousPaidUsd, "USD")}</span>
+          </div>
+        )}
+        <p className="text-xs leading-relaxed text-ink-faint">
+          This is a fixed provisional-tax amount payable at each QPD for the selected unregistered-trader category. It is not calculated from estimated profit or the standard 10% / 25% / 30% / 35% instalment percentages. Eligibility depends on registration status on the relevant QPD due date.
+        </p>
+      </Card>
+    );
+  }
   if (compact) {
     return (
       <Card className="border-seal/40">

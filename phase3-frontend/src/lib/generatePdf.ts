@@ -106,11 +106,13 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   const alternateRowStyles = { fillColor: PAPER };
 
   const ruleModeLabel =
-    r.rule_mode === "50_50_basis"
-      ? "Par. 1A (50:50 basis · PN 17/36/58 of 2026)"
-      : r.rule_mode === "currency_of_trade"
-        ? "Par. 1B (Currency of trade · PN 17/36/58 of 2026)"
-        : "Zero income (separated by currency)";
+    r.rule_mode === "notice58_fixed_quarterly"
+      ? "Public Notice 58 fixed quarterly USD (unregistered)"
+      : r.rule_mode === "50_50_basis"
+        ? "Par. 1A (50:50 basis · PN 17/36/58 of 2026)"
+        : r.rule_mode === "currency_of_trade"
+          ? "Par. 1B (Currency of trade · PN 17/36/58 of 2026)"
+          : "Zero income (separated by currency)";
 
   // --- Rates applied ---
   autoTable(doc, {

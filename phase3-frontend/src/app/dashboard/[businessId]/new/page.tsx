@@ -11,10 +11,10 @@ import { CurrencyPairInput } from "@/components/CurrencyPairInput";
 import { LiveQpdPreview } from "@/components/LiveQpdPreview";
 import { MonthlyIncomeCalculator, MonthlyIncomeHandle } from "@/components/MonthlyIncomeCalculator";
 import { Button, Card, ErrorNote, Eyebrow, Field } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, extractApiErrorMessage } from "@/lib/api";
 import { useBusinessData } from "@/lib/useBusinessData";
 import { formatDateTime, money } from "@/lib/format";
-import { getTaxRules } from "@/lib/zimraMath";
+import { getTaxRules, resolveTaxpayerTaxRate } from "@/lib/zimraMath";
 import {
   buildRevisePrefill,
   computeLiveQpdPreview,
@@ -22,7 +22,6 @@ import {
 import {
   emptyAdjustments,
   emptyExpenses,
-  ApiError,
   CurrencyExpensesIn,
   CurrencyTaxAdjustmentsIn,
   QpdCalculationOut,
@@ -90,6 +89,20 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [withholdingCreditReference, setWithholdingCreditReference] = useState("");
   const [sportsCreditUsd, setSportsCreditUsd] = useState(0);
   const [sportsCreditZig, setSportsCreditZig] = useState(0);
+  const [sportsActivityType, setSportsActivityType] = useState<"rural_sports_academy" | "registered_youth_development_programme" | "">("");
+  const [sportsProgrammeName, setSportsProgrammeName] = useState("");
+  const [sportsProgrammeRegistrationReference, setSportsProgrammeRegistrationReference] = useState("");
+  const [sportsRuralLocation, setSportsRuralLocation] = useState("");
+  const [sportsRuralAcademyQualificationConfirmed, setSportsRuralAcademyQualificationConfirmed] = useState(false);
+  const [sportsExpenditureDate, setSportsExpenditureDate] = useState("");
+  const [sportsPriorYearTaxCompliant, setSportsPriorYearTaxCompliant] = useState(false);
+  const [sportsNssaCompliant, setSportsNssaCompliant] = useState(false);
+  const [sportsEvidenceReference, setSportsEvidenceReference] = useState("");
+  const [sportsCorporateTaxpayerConfirmed, setSportsCorporateTaxpayerConfirmed] = useState(false);
+  const [sportsCreditBroughtForwardUsd, setSportsCreditBroughtForwardUsd] = useState(0);
+  const [sportsCreditBroughtForwardZig, setSportsCreditBroughtForwardZig] = useState(0);
+  const [sportsCreditBroughtForwardTaxYear, setSportsCreditBroughtForwardTaxYear] = useState<number | null>(null);
+  const [sportsCreditBroughtForwardReference, setSportsCreditBroughtForwardReference] = useState("");
 
   const [exchangeRate, setExchangeRate] = useState<number | null>(null);
   const [taxRatePct, setTaxRatePct] = useState<number | null>(null);
@@ -110,8 +123,19 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   function syncTaxRules(year: number) {
     try {
       const rules = getTaxRules(year);
-      setTaxRatePct(rules.corporateTaxRate * 100);
-      setAidsLevyPct(rules.aidsLevyRate * 100);
+      const rate = business?.special_qpd_case === "notice58_unregistered_trade"
+        ? Number(rules.corporateTaxRate)
+        : resolveTaxpayerTaxRate(
+            year,
+            (business?.taxpayer_category ?? "company_or_trust") as Parameters<typeof resolveTaxpayerTaxRate>[1],
+            business?.years_in_operation ?? null,
+            business?.manufacturing_export_percent ?? null,
+            (business?.special_qpd_case ?? "standard") as Parameters<typeof resolveTaxpayerTaxRate>[4],
+            business?.registered_with_zimra ?? true,
+            business?.notice58_trade_type ?? null,
+          );
+      setTaxRatePct(rate * 100);
+      setAidsLevyPct(Number(rules.aidsLevyRate) * 100);
     } catch {
       setTaxRatePct(null);
       setAidsLevyPct(null);
@@ -121,7 +145,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   useEffect(() => {
     syncTaxRules(taxYear);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taxYear]);
+  }, [taxYear, business]);
 
   function syncRateDrafts(rate: number, year = taxYear) {
     setExchangeRate(rate);
@@ -150,6 +174,20 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     setWithholdingCreditReference(prefill.withholdingCreditReference);
     setSportsCreditUsd(prefill.sportsCreditUsd);
     setSportsCreditZig(prefill.sportsCreditZig);
+    setSportsActivityType(prefill.sportsActivityType);
+    setSportsProgrammeName(prefill.sportsProgrammeName);
+    setSportsProgrammeRegistrationReference(prefill.sportsProgrammeRegistrationReference);
+    setSportsRuralLocation(prefill.sportsRuralLocation);
+    setSportsRuralAcademyQualificationConfirmed(prefill.sportsRuralAcademyQualificationConfirmed);
+    setSportsExpenditureDate(prefill.sportsExpenditureDate);
+    setSportsPriorYearTaxCompliant(prefill.sportsPriorYearTaxCompliant);
+    setSportsNssaCompliant(prefill.sportsNssaCompliant);
+    setSportsEvidenceReference(prefill.sportsEvidenceReference);
+    setSportsCorporateTaxpayerConfirmed(prefill.sportsCorporateTaxpayerConfirmed);
+    setSportsCreditBroughtForwardUsd(prefill.sportsCreditBroughtForwardUsd);
+    setSportsCreditBroughtForwardZig(prefill.sportsCreditBroughtForwardZig);
+    setSportsCreditBroughtForwardTaxYear(prefill.sportsCreditBroughtForwardTaxYear);
+    setSportsCreditBroughtForwardReference(prefill.sportsCreditBroughtForwardReference);
     const hasComputeAdj =
       Object.values(prefill.usdAdjustments).some((v) => v > 0) ||
       Object.values(prefill.zigAdjustments).some((v) => v > 0);
@@ -160,6 +198,8 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       prefill.withholdingCreditsZig ||
       prefill.sportsCreditUsd ||
       prefill.sportsCreditZig ||
+      prefill.sportsCreditBroughtForwardUsd ||
+      prefill.sportsCreditBroughtForwardZig ||
       hasComputeAdj
     ) {
       setShowAdjustments(true);
@@ -272,9 +312,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       setCalculations((prev) => prev?.filter((c) => c.id !== blockingDuplicate.id) ?? null);
     } catch (err) {
       setError(
-        err instanceof ApiError && typeof err.detail === "string"
-          ? err.detail
-          : "Couldn't delete that calculation. Try again in a moment."
+        extractApiErrorMessage(err, "Couldn't delete that calculation. Try again in a moment.")
       );
     } finally {
       setDeletingDuplicate(false);
@@ -321,6 +359,26 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         withholdingCreditReference,
         sportsCreditUsd,
         sportsCreditZig,
+        sportsActivityType: sportsActivityType || undefined,
+        sportsProgrammeName,
+        sportsProgrammeRegistrationReference,
+        sportsRuralLocation,
+        sportsRuralAcademyQualificationConfirmed,
+        sportsExpenditureDate,
+        sportsPriorYearTaxCompliant,
+        sportsNssaCompliant,
+        sportsEvidenceReference,
+        sportsCorporateTaxpayerConfirmed,
+        sportsCreditBroughtForwardUsd,
+        sportsCreditBroughtForwardZig,
+        sportsCreditBroughtForwardTaxYear,
+        sportsCreditBroughtForwardReference,
+        taxpayerCategory: (business?.taxpayer_category ?? "company_or_trust") as NonNullable<typeof business>["taxpayer_category"],
+        specialQpdCase: (business?.special_qpd_case ?? "standard") as NonNullable<typeof business>["special_qpd_case"],
+        registeredWithZimra: business?.registered_with_zimra ?? true,
+        notice58TradeType: business?.notice58_trade_type ?? null,
+        yearsInOperation: business?.years_in_operation ?? null,
+        manufacturingExportPercent: business?.manufacturing_export_percent ?? null,
         calculations: calculations ?? [],
       }),
     [
@@ -342,6 +400,21 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       withholdingCreditReference,
       sportsCreditUsd,
       sportsCreditZig,
+      sportsActivityType,
+      sportsProgrammeName,
+      sportsProgrammeRegistrationReference,
+      sportsRuralLocation,
+      sportsRuralAcademyQualificationConfirmed,
+      sportsExpenditureDate,
+      sportsPriorYearTaxCompliant,
+      sportsNssaCompliant,
+      sportsEvidenceReference,
+      sportsCorporateTaxpayerConfirmed,
+      sportsCreditBroughtForwardUsd,
+      sportsCreditBroughtForwardZig,
+      sportsCreditBroughtForwardTaxYear,
+      sportsCreditBroughtForwardReference,
+      business,
       calculations,
     ]
   );
@@ -399,15 +472,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     ) {
       return "Enter the withholding certificate or official statement reference.";
     }
-    if (taxYear < 2026 && (sportsCreditUsd > 0 || sportsCreditZig > 0)) {
-      return "The section 13C sports expenditure credit is only available from tax year 2026.";
-    }
-    if (
-      exchangeRate !== null &&
-      sportsCreditUsd + sportsCreditZig / exchangeRate > 10000 + 1e-9
-    ) {
-      return "The section 13C sports expenditure credit cannot exceed USD 10,000 equivalent.";
-    }
+
     return null;
   })();
 
@@ -423,7 +488,11 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     ? salesError
     : rateError
     ? rateError
-    : adjustmentError;
+    : adjustmentError
+    ? adjustmentError
+    : !livePreview.ok
+    ? livePreview.reason
+    : null;
 
   const canSubmit = !blockingReason;
 
@@ -465,6 +534,20 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         withholding_credit_reference: withholdingCreditReference.trim() || null,
         sports_expenditure_credit_usd: taxYear >= 2026 ? sportsCreditUsd : 0,
         sports_expenditure_credit_zig: taxYear >= 2026 ? sportsCreditZig : 0,
+        sports_activity_type: sportsActivityType || null,
+        sports_programme_name: sportsProgrammeName.trim() || null,
+        sports_programme_registration_reference: sportsProgrammeRegistrationReference.trim() || null,
+        sports_rural_location: sportsRuralLocation.trim() || null,
+        sports_rural_academy_qualification_confirmed: sportsRuralAcademyQualificationConfirmed,
+        sports_expenditure_date: sportsExpenditureDate || null,
+        sports_prior_year_tax_compliant: sportsPriorYearTaxCompliant,
+        sports_nssa_compliant: sportsNssaCompliant,
+        sports_evidence_reference: sportsEvidenceReference.trim() || null,
+        sports_corporate_taxpayer_confirmed: sportsCorporateTaxpayerConfirmed,
+        sports_credit_brought_forward_usd: sportsCreditBroughtForwardUsd,
+        sports_credit_brought_forward_zig: sportsCreditBroughtForwardZig,
+        sports_credit_brought_forward_tax_year: sportsCreditBroughtForwardTaxYear,
+        sports_credit_brought_forward_reference: sportsCreditBroughtForwardReference.trim() || null,
       };
 
       const created = await api.createCalculation(businessId, payload);
@@ -488,9 +571,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       router.push(`/dashboard/${businessId}`);
     } catch (err) {
       setError(
-        err instanceof ApiError && typeof err.detail === "string"
-          ? err.detail
-          : "Couldn't run that calculation. Check the figures and try again."
+        extractApiErrorMessage(err, "Couldn't run that calculation. Check the figures and try again.")
       );
       setCalculating(false);
     }
@@ -595,6 +676,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                             setSportsCreditUsd(0);
                             setSportsCreditZig(0);
                           }
+                          if (nextYear <= 2026) {
+                            setSportsCreditBroughtForwardUsd(0);
+                            setSportsCreditBroughtForwardZig(0);
+                            setSportsCreditBroughtForwardTaxYear(null);
+                            setSportsCreditBroughtForwardReference("");
+                          }
                         } catch {
                           // Keep the last supported calculation state; the inline
                           // validation message explains which tax years are available.
@@ -662,6 +749,13 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       {deletingDuplicate ? "Deleting\u2026" : "Delete existing calculation"}
                     </button>
                   </div>
+                </div>
+              )}
+
+              {business?.special_qpd_case === "notice58_unregistered_trade" && (
+                <div className="rounded-md border border-seal/40 bg-seal-soft px-3 py-2.5 text-xs text-ink-soft">
+                  This business uses a <span className="font-semibold text-ink">Public Notice 58 fixed quarterly USD obligation</span>{" "}
+                  for unregistered traders. Sales, deductions, and Section 13C credits do not alter the fixed quarterly charge.
                 </div>
               )}
 
@@ -821,21 +915,61 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       placeholder="Enter the document reference"
                     />
                   )}
-                  {taxYear >= 2026 && (
+                  {taxYear >= 2026 && business?.special_qpd_case !== "notice58_unregistered_trade" && (
                     <div className="border-t border-line pt-3">
+                      {business?.taxpayer_category === "individual_trade" && (
+                        <p className="mb-2 rounded border border-line bg-paper px-3 py-2 text-xs text-ink-soft">
+                          Note: Section 13C sports development tax credits apply only to qualifying corporate entities, not individual trades.
+                        </p>
+                      )}
                       <CurrencyPairInput
-                        label="Section 13C sports expenditure tax credit (qualifying companies only)"
+                        label="Section 13C qualifying expenditure incurred this tax year (not the credit amount)"
                         usdValue={sportsCreditUsd}
                         zigValue={sportsCreditZig}
                         onUsdChange={setSportsCreditUsd}
                         onZigChange={setSportsCreditZig}
                       />
-                      <p className="mt-1 text-xs text-ink-faint">
-                        For qualifying expenditure on a rural sports academy or registered youth
-                        development programme. Prior-year tax compliance, NSSA compliance and proof
-                        are required. Maximum USD 10,000 equivalent. Excess over tax payable can be
-                        carried forward; in an assessed-loss year, the amount is added to the assessed
-                        loss. Twelve C shows these amounts but does not roll them into a later year.
+                      {(sportsCreditUsd > 0 || sportsCreditZig > 0) && (
+                        <div className="space-y-3 rounded-md border border-line bg-paper/30 p-3">
+                          <label htmlFor="sports-activity-type" className="block text-xs font-medium text-ink-soft">Qualifying activity</label>
+                          <select id="sports-activity-type" value={sportsActivityType} onChange={(e) => setSportsActivityType(e.target.value as typeof sportsActivityType)} className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
+                            <option value="">Select qualifying activity</option>
+                            <option value="rural_sports_academy">Establishment or maintenance of a rural sports academy</option>
+                            <option value="registered_youth_development_programme">Registered youth development programme</option>
+                          </select>
+                          <Field label="Academy / programme name" required value={sportsProgrammeName} onChange={(e) => setSportsProgrammeName(e.target.value)} />
+                          {sportsActivityType === "rural_sports_academy" && (
+                            <>
+                              <Field label="Rural District Council area / location" required value={sportsRuralLocation} onChange={(e) => setSportsRuralLocation(e.target.value)} />
+                              <label className="flex items-start gap-2 text-xs text-ink-soft"><input type="checkbox" checked={sportsRuralAcademyQualificationConfirmed} onChange={(e) => setSportsRuralAcademyQualificationConfirmed(e.target.checked)} className="mt-0.5" /><span>Confirm the academy is in a Rural District Council area and systematically trains, educates or develops athletes in one or more sports.</span></label>
+                            </>
+                          )}
+                          {sportsActivityType === "registered_youth_development_programme" && <Field label="Sports and Recreation Commission registration reference" required value={sportsProgrammeRegistrationReference} onChange={(e) => setSportsProgrammeRegistrationReference(e.target.value)} />}
+                          <Field label="Date expenditure was incurred" type="date" required value={sportsExpenditureDate} onChange={(e) => setSportsExpenditureDate(e.target.value)} />
+                          <Field label="Evidence reference for the expenditure" required value={sportsEvidenceReference} onChange={(e) => setSportsEvidenceReference(e.target.value)} placeholder="Invoice, payment record or ZIMRA working-paper reference" />
+                        </div>
+                      )}
+                      {(sportsCreditUsd > 0 || sportsCreditZig > 0 || sportsCreditBroughtForwardUsd > 0 || sportsCreditBroughtForwardZig > 0) && (
+                        <div className="space-y-2 rounded-md border border-line p-3">
+                          <label className="flex items-start gap-2 text-xs text-ink-soft"><input type="checkbox" checked={sportsCorporateTaxpayerConfirmed} onChange={(e) => setSportsCorporateTaxpayerConfirmed(e.target.checked)} className="mt-0.5" /><span>Confirm this claimant is a corporate entity paying corporate tax on income from trade or investment.</span></label>
+                          <label className="flex items-start gap-2 text-xs text-ink-soft"><input type="checkbox" checked={sportsPriorYearTaxCompliant} onChange={(e) => setSportsPriorYearTaxCompliant(e.target.checked)} className="mt-0.5" /><span>Confirm the taxpayer was registered and tax compliant for the preceding year of assessment.</span></label>
+                          <label className="flex items-start gap-2 text-xs text-ink-soft"><input type="checkbox" checked={sportsNssaCompliant} onChange={(e) => setSportsNssaCompliant(e.target.checked)} className="mt-0.5" /><span>Confirm compliance with applicable National Social Security Act requirements.</span></label>
+                        </div>
+                      )}
+                      {taxYear > 2026 && (
+                        <div className="space-y-3 border-t border-line pt-3">
+                          <p className="text-xs font-medium text-ink-soft">Section 13C credit brought forward from the immediately preceding tax year</p>
+                          <CurrencyPairInput label="Prior-year unused credit balance" usdValue={sportsCreditBroughtForwardUsd} zigValue={sportsCreditBroughtForwardZig} onUsdChange={setSportsCreditBroughtForwardUsd} onZigChange={setSportsCreditBroughtForwardZig} />
+                          {(sportsCreditBroughtForwardUsd > 0 || sportsCreditBroughtForwardZig > 0) && (
+                            <>
+                              <Field label="Brought-forward tax year" type="number" required min={2026} max={taxYear - 1} value={sportsCreditBroughtForwardTaxYear ?? taxYear - 1} onChange={(e) => setSportsCreditBroughtForwardTaxYear(Number(e.target.value))} />
+                              <Field label="Prior-year tax working-paper reference" required value={sportsCreditBroughtForwardReference} onChange={(e) => setSportsCreditBroughtForwardReference(e.target.value)} />
+                            </>
+                          )}
+                        </div>
+                      )}
+                      <p className="text-xs leading-relaxed text-ink-faint">
+                        Current-year qualifying expenditure is capped at US$10,000 (or local-currency equivalent). An excess credit is carried to the next year; if the current year has an assessed loss, that year's credit is added to the assessed loss. Keep evidence supporting the claim and any brought-forward balance.
                       </p>
                     </div>
                   )}

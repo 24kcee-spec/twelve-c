@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, String, Uuid, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -31,6 +31,12 @@ class Business(Base):
     default_exchange_rate: Mapped[float] = mapped_column(Float, default=26.8, nullable=False)
     default_tax_rate: Mapped[float] = mapped_column(Float, default=float(DEFAULT_TAX_RULES.corporate_tax_rate), nullable=False)
     default_aids_levy_rate: Mapped[float] = mapped_column(Float, default=float(DEFAULT_TAX_RULES.aids_levy_rate), nullable=False)
+    taxpayer_category: Mapped[str] = mapped_column(String(64), default="company_or_trust", nullable=False)
+    special_qpd_case: Mapped[str] = mapped_column(String(64), default="standard", nullable=False)
+    registered_with_zimra: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    notice58_trade_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    years_in_operation: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    manufacturing_export_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

@@ -64,7 +64,11 @@ export function CurrencySplitBars({
         <div className="mb-1.5 flex items-center justify-between text-sm">
           <span className="flex items-center gap-2 text-ink-soft">
             <span className="font-semibold text-ink">Payment split</span>
-            {mode === "50_50_basis" ? (
+            {mode === "notice58_fixed_quarterly" ? (
+              <span className="rounded-full bg-seal-soft px-2 py-0.5 text-[10.5px] font-semibold text-seal">
+                Notice 58 · Fixed USD
+              </span>
+            ) : mode === "50_50_basis" ? (
               <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[10.5px] font-semibold text-danger">
                 Par. 1A · 50:50 basis
               </span>
@@ -85,6 +89,12 @@ export function CurrencySplitBars({
         <Bar usdPct={paymentUsd} zigPct={paymentZig} mounted={mounted} />
       </div>
 
+      {mode === "notice58_fixed_quarterly" && (
+        <p className="border-l-2 border-ink/15 pl-3 text-xs italic text-ink-faint">
+          ZIMRA Public Notice 58 of 2026: fixed quarterly provisional tax payable in USD for this unregistered trader
+          category; not split from estimated profit.
+        </p>
+      )}
       {mode === "50_50_basis" && (
         <p className="border-l-2 border-ink/15 pl-3 text-xs italic text-ink-faint">
           ZIMRA Public Notices 17, 36 &amp; 58 of 2026 (Par. 1A): USD turnover exceeds 50% ({percent(rawUsd, 1)}),

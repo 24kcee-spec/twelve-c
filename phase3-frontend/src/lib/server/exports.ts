@@ -93,13 +93,15 @@ export function buildWorkingPapersPdf(
   const rows = quarters.map((q) => {
     const r = q.calc?.result_json;
     const basis =
-      r?.rule_mode === "50_50_basis"
-        ? "Par. 1A 50:50"
-        : r?.rule_mode === "currency_of_trade"
-          ? "Par. 1B Trade"
-          : r?.rule_mode === "zero_income"
-            ? "Zero income"
-            : "—";
+      r?.rule_mode === "notice58_fixed_quarterly"
+        ? "Notice 58 fixed"
+        : r?.rule_mode === "50_50_basis"
+          ? "Par. 1A 50:50"
+          : r?.rule_mode === "currency_of_trade"
+            ? "Par. 1B Trade"
+            : r?.rule_mode === "zero_income"
+              ? "Zero income"
+              : "—";
     return [
       `${q.quarterLabel}${basis !== "—" ? `\n(${basis})` : ""}`,
       `Ret ${q.returnDate}\nPay ${q.dueDate}`,
@@ -309,6 +311,8 @@ export function buildWorkingPapersWorkbook(
       "Withholding ZiG",
       "Prior Confirmed USD",
       "Prior Confirmed ZiG",
+      "Section 13C Applied USD",
+      "Section 13C Applied ZiG",
     ],
   ];
   const wpRows: CellValue[][] = [
@@ -386,6 +390,8 @@ export function buildWorkingPapersWorkbook(
       inp?.withholding_credits_zig ?? 0,
       inp?.previous_qpds_paid_usd ?? 0,
       inp?.previous_qpds_paid_zig ?? 0,
+      res?.sports_credit_applied_usd ?? 0,
+      res?.sports_credit_applied_zig ?? 0,
     ]);
 
     const cumPct = res?.cumulative_percentage ?? [0.1, 0.35, 0.65, 1.0][idx];
@@ -406,10 +412,10 @@ export function buildWorkingPapersWorkbook(
       {
         formula: `IF((${totalUsdEq})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEq})*Inputs!D${rNum},MAX(0,Inputs!H${rNum}-Inputs!J${rNum}-Inputs!L${rNum})))`,
       },
-      { formula: `G${rNum}*Inputs!E${rNum}` },
+      { formula: `MAX(0,G${rNum}*Inputs!E${rNum}-Inputs!Q${rNum})` },
       { formula: `I${rNum}*Inputs!F${rNum}` },
       { formula: `I${rNum}+J${rNum}` },
-      { formula: `H${rNum}*Inputs!E${rNum}` },
+      { formula: `MAX(0,H${rNum}*Inputs!E${rNum}-Inputs!R${rNum})` },
       { formula: `L${rNum}*Inputs!F${rNum}` },
       { formula: `L${rNum}+M${rNum}` },
       { formula: `K${rNum}*D${rNum}` },

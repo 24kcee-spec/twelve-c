@@ -171,3 +171,152 @@ def get_tax_rules(tax_year: int) -> TaxRuleSet:
 DEFAULT_TAX_RULES = TAX_RULES_2026
 QUARTER_CUMULATIVE_PERCENTAGE = DEFAULT_TAX_RULES.qpd_cumulative_percentages
 QUARTER_DUE_DATES = DEFAULT_TAX_RULES.qpd_payment_dates
+
+# Taxpayer tax-rate categories and the separate special-QPD regime selector.
+TAXPAYER_CATEGORIES = {
+    "company_or_trust", "individual_trade", "pension_fund",
+    "licensed_investor", "special_mining_lease", "mining_company_or_trust",
+    "boot_bot_operator", "industrial_park_developer", "tourist_development_zone_operator",
+    "manufacturing_exporter", "special_economic_zone_operator", 
+}
+
+SPECIAL_QPD_CASES = {
+    "standard", "migrated_transport_operator", "migrated_professional",
+    "notice58_unregistered_trade",
+}
+
+NOTICE58_UNREGISTERED_TRADE_TYPES: Mapping[str, Decimal] = {
+    "spare_parts_dealer": Decimal("9000"),
+    "car_dealer": Decimal("15000"),
+    "groceries_kitchenware_merchandiser": Decimal("9000"),
+    "fabric_merchandiser": Decimal("12000"),
+    "clothing_merchandiser_or_boutique": Decimal("12000"),
+    "hardware_operator": Decimal("15000"),
+    "tourism_lodge": Decimal("5000"),
+}
+
+CORPORATE_TAXPAYER_CATEGORIES = {
+    "company_or_trust", "pension_fund", "licensed_investor",
+    "special_mining_lease", "mining_company_or_trust", "boot_bot_operator",
+    "industrial_park_developer", "tourist_development_zone_operator",
+    "manufacturing_exporter", "special_economic_zone_operator", 
+}
+
+_PROFILE_REQUIRES_OPERATION_YEARS = {
+    "licensed_investor", "boot_bot_operator", "industrial_park_developer",
+    "tourist_development_zone_operator", "special_economic_zone_operator",
+}
+
+def validate_taxpayer_profile(
+    tax_year: int,
+    taxpayer_category: str = "company_or_trust",
+    special_qpd_case: str = "standard",
+    registered_with_zimra: bool = True,
+    notice58_trade_type: str | None = None,
+    years_in_operation: int | None = None,
+    manufacturing_export_percent: float | None = None,
+) -> None:
+    """Validate a tax-rate category separately from the taxpayer's QPD regime."""
+    if taxpayer_category not in TAXPAYER_CATEGORIES:
+        raise ValueError(f"Unsupported taxpayer category: {taxpayer_category}")
+    if special_qpd_case not in SPECIAL_QPD_CASES:
+        raise ValueError(f"Unsupported QPD special case: {special_qpd_case}")
+    get_tax_rules(tax_year)
+
+    if special_qpd_case == "notice58_unregistered_trade":
+        if tax_year != 2026:
+            raise ValueError("Public Notice 58 fixed quarterly amounts are configured for 2026 only.")
+        if registered_with_zimra:
+            raise ValueError(
+                "The Public Notice 58 fixed amount applies only where the trader has not applied "
+                "for or obtained ZIMRA registration by the QPD due date."
+            )
+        if notice58_trade_type not in NOTICE58_UNREGISTERED_TRADE_TYPES:
+            raise ValueError("Select the matching Public Notice 58 unregistered-trader category.")
+        return
+
+    if notice58_trade_type is not None:
+        raise ValueError("A Notice 58 trader category is only used with its fixed-QPD regime.")
+    if not registered_with_zimra and special_qpd_case not in {
+        "migrated_transport_operator", "migrated_professional",
+    }:
+        raise ValueError(
+            "This unregistered taxpayer category has no configured fixed QPD amount. "
+            "Register or apply for ZIMRA registration, or obtain tax advice before calculating."
+        )
+    if special_qpd_case in {"migrated_transport_operator", "migrated_professional"} and tax_year != 2026:
+        raise ValueError("The migrated self-assessment QPD cases are configured for 2026 only.")
+    if tax_year < 2026 and taxpayer_category not in {
+        "company_or_trust", "individual_trade", "mining_company_or_trust",
+    }:
+        raise ValueError(f"The {taxpayer_category} rate is not configured for tax year {tax_year}.")
+    if taxpayer_category in _PROFILE_REQUIRES_OPERATION_YEARS:
+        if years_in_operation is None or not 1 <= int(years_in_operation) <= 100:
+            raise ValueError("Enter the number of years in operation for this taxpayer category.")
+    if taxpayer_category == "manufacturing_exporter":
+        if manufacturing_export_percent is None or not 0 <= float(manufacturing_export_percent) <= 100:
+            raise ValueError("Enter the percentage of the manufacturer's output exported.")
+    elif manufacturing_export_percent is not None:
+        raise ValueError("Export percentage is only used for a manufacturing exporter.")
+
+def resolve_taxpayer_tax_rate(
+    tax_year: int,
+    taxpayer_category: str = "company_or_trust",
+    special_qpd_case: str = "standard",
+    registered_with_zimra: bool = True,
+    notice58_trade_type: str | None = None,
+    years_in_operation: int | None = None,
+    manufacturing_export_percent: float | None = None,
+) -> Decimal:
+    """Return the tax rate published for a validated taxpayer profile."""
+    validate_taxpayer_profile(
+        tax_year, taxpayer_category, special_qpd_case, registered_with_zimra,
+        notice58_trade_type, years_in_operation, manufacturing_export_percent,
+    )
+    if special_qpd_case == "notice58_unregistered_trade":
+        raise ValueError("This taxpayer uses a fixed quarterly amount, not a profit-based tax rate.")
+    fixed_rates = {
+        "company_or_trust": Decimal("0.25"),
+        "individual_trade": Decimal("0.25"),
+        "pension_fund": Decimal("0.15"),
+        "special_mining_lease": Decimal("0.15"),
+        "mining_company_or_trust": Decimal("0.25"),
+    }
+    if taxpayer_category in fixed_rates:
+        return fixed_rates[taxpayer_category]
+    years = int(years_in_operation or 0)
+    if taxpayer_category == "licensed_investor":
+        return Decimal("0") if years <= 5 else Decimal("0.25")
+    if taxpayer_category == "boot_bot_operator":
+        if years <= 5:
+            return Decimal("0")
+        if years <= 10:
+            return Decimal("0.15")
+        raise ValueError("The BOOT/BOT rate beyond the second five-year period is not configured; obtain a reviewed rate before calculating.")
+    if taxpayer_category in {"industrial_park_developer", "tourist_development_zone_operator"}:
+        return Decimal("0") if years <= 5 else Decimal("0.25")
+    if taxpayer_category == "special_economic_zone_operator":
+        return Decimal("0") if years <= 5 else Decimal("0.15")
+    if taxpayer_category == "manufacturing_exporter":
+        export_percent = Decimal(str(manufacturing_export_percent))
+        if export_percent >= 51:
+            return Decimal("0.15")
+        if export_percent >= 41:
+            return Decimal("0.175")
+        if export_percent >= 30:
+            return Decimal("0.20")
+        return Decimal("0.25")
+    raise ValueError(f"No verified rate is configured for taxpayer category: {taxpayer_category}")
+
+def get_notice58_fixed_qpd_amount(
+    tax_year: int,
+    special_qpd_case: str,
+    registered_with_zimra: bool,
+    notice58_trade_type: str | None,
+) -> Decimal | None:
+    validate_taxpayer_profile(
+        tax_year, "individual_trade", special_qpd_case, registered_with_zimra, notice58_trade_type,
+    )
+    if special_qpd_case != "notice58_unregistered_trade":
+        return None
+    return NOTICE58_UNREGISTERED_TRADE_TYPES[notice58_trade_type]
