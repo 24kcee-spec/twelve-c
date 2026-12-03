@@ -40,10 +40,12 @@ class QpdCalculationCreate(BaseModel):
     usd_adjustments: CurrencyTaxAdjustmentsIn = Field(default_factory=CurrencyTaxAdjustmentsIn)
     zig_adjustments: CurrencyTaxAdjustmentsIn = Field(default_factory=CurrencyTaxAdjustmentsIn)
 
-    # None -> fall back to the business's saved defaults (see crud._build_engine_input).
-    exchange_rate: float | None = Field(default=None, gt=0)
-    tax_rate: float | None = Field(default=None, ge=0, le=1)
-    aids_levy_rate: float | None = Field(default=None, ge=0, le=1)
+    # Required for each QPD: user enters the applicable quarterly average auction rate.
+    exchange_rate: float = Field(gt=0)
+    # Deprecated legacy request fields are accepted but ignored. The engine
+    # always obtains these rates from the verified tax-year registry.
+    tax_rate: float | None = Field(default=None, ge=0, le=1, exclude=True)
+    aids_levy_rate: float | None = Field(default=None, ge=0, le=1, exclude=True)
 
     # Leave both undefined/None to let the backend auto-sum this business's
     # CONFIRMED prior-quarter payments for this tax_year. Only pass these to
