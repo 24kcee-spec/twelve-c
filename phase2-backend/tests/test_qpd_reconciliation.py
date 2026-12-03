@@ -29,6 +29,7 @@ def _calc_payload(quarter: int, quarter_label: str, usd_sales: float = 100_000) 
         "tax_year": 2026,
         "quarter_label": quarter_label,
         "quarter": quarter,
+        "exchange_rate": 26.8,
         "usd_sales": usd_sales,
         "zig_sales": 0,
         "usd_expenses": {"cost_of_sales": 20_000, "salaries": 10_000, "other_expenses": 5_000, "capital_allowances": 0},
