@@ -91,14 +91,76 @@ export function getNotice58FixedQpdAmount(taxYear: number, specialCase: SpecialQ
   return amount;
 }
 
-export function resolveTaxpayerTaxRate(taxYear: number, category: TaxpayerCategory = "company_or_trust", yearsInOperation?: number | null, manufacturingExportPercent?: number | null, specialCase: SpecialQpdCase = "standard", registeredWithZimra = true, notice58TradeType?: string | null): number {
+const TAXPAYER_CATEGORIES: ReadonlySet<TaxpayerCategory> = new Set([
+  "company_or_trust",
+  "individual_trade",
+  "pension_fund",
+  "licensed_investor",
+  "special_mining_lease",
+  "mining_company_or_trust",
+  "boot_bot_operator",
+  "industrial_park_developer",
+  "tourist_development_zone_operator",
+  "manufacturing_exporter",
+  "special_economic_zone_operator",
+]);
+
+const SPECIAL_QPD_CASES: ReadonlySet<SpecialQpdCase> = new Set([
+  "standard",
+  "migrated_transport_operator",
+  "migrated_professional",
+  "notice58_unregistered_trade",
+]);
+
+export function validateTaxpayerProfile(
+  taxYear: number,
+  category: TaxpayerCategory = "company_or_trust",
+  specialCase: SpecialQpdCase = "standard",
+  registeredWithZimra = true,
+  notice58TradeType?: string | null,
+  yearsInOperation?: number | null,
+  manufacturingExportPercent?: number | null
+): void {
+  if (!TAXPAYER_CATEGORIES.has(category)) {
+    throw new Error(`Unsupported taxpayer category: ${category}`);
+  }
+  if (!SPECIAL_QPD_CASES.has(specialCase)) {
+    throw new Error(`Unsupported QPD special case: ${specialCase}`);
+  }
   getTaxRules(taxYear);
-  if (getNotice58FixedQpdAmount(taxYear, specialCase, registeredWithZimra, notice58TradeType) !== null) throw new Error("This taxpayer uses a fixed quarterly amount under Public Notice 58, not a profit-based tax rate.");
-  if (taxYear < 2026 && !["company_or_trust", "individual_trade", "mining_company_or_trust"].includes(category)) throw new Error(`The ${category} rate is not configured for tax year ${taxYear}.`);
+
+  if (specialCase === "notice58_unregistered_trade") {
+    getNotice58FixedQpdAmount(taxYear, specialCase, registeredWithZimra, notice58TradeType);
+    return;
+  }
+
+  if (notice58TradeType !== null && notice58TradeType !== undefined && notice58TradeType !== "") {
+    throw new Error("A Notice 58 trader category is only used with its fixed-QPD regime.");
+  }
+  if (!registeredWithZimra && !["migrated_transport_operator", "migrated_professional"].includes(specialCase)) {
+    throw new Error("This unregistered profile has no configured fixed QPD amount. Register or apply for registration with ZIMRA, or obtain tax advice.");
+  }
+  if (["migrated_transport_operator", "migrated_professional"].includes(specialCase) && taxYear !== 2026) {
+    throw new Error("Migrated self-assessment QPD treatment is configured for 2026 only.");
+  }
+  if (taxYear < 2026 && !["company_or_trust", "individual_trade", "mining_company_or_trust"].includes(category)) {
+    throw new Error(`The ${category} rate is not configured for tax year ${taxYear}.`);
+  }
   const needsYears = ["licensed_investor", "boot_bot_operator", "industrial_park_developer", "tourist_development_zone_operator", "special_economic_zone_operator"].includes(category);
-  if (needsYears && (!Number.isInteger(yearsInOperation) || (yearsInOperation ?? 0) < 1 || (yearsInOperation ?? 0) > 100)) throw new Error("Enter the number of years in operation for this taxpayer category.");
-  if (category === "manufacturing_exporter" && (manufacturingExportPercent === null || manufacturingExportPercent === undefined || !Number.isFinite(manufacturingExportPercent) || manufacturingExportPercent < 0 || manufacturingExportPercent > 100)) throw new Error("Enter the percentage of the manufacturer's output exported.");
-  if (category !== "manufacturing_exporter" && manufacturingExportPercent !== null && manufacturingExportPercent !== undefined) throw new Error("Export percentage is only used for a manufacturing exporter.");
+  if (needsYears && (!Number.isInteger(yearsInOperation) || (yearsInOperation ?? 0) < 1 || (yearsInOperation ?? 0) > 100)) {
+    throw new Error("Enter the number of years in operation for this taxpayer category.");
+  }
+  if (category === "manufacturing_exporter" && (manufacturingExportPercent === null || manufacturingExportPercent === undefined || !Number.isFinite(manufacturingExportPercent) || manufacturingExportPercent < 0 || manufacturingExportPercent > 100)) {
+    throw new Error("Enter the percentage of the manufacturer's output exported.");
+  }
+  if (category !== "manufacturing_exporter" && manufacturingExportPercent !== null && manufacturingExportPercent !== undefined) {
+    throw new Error("Export percentage is only used for a manufacturing exporter.");
+  }
+}
+
+export function resolveTaxpayerTaxRate(taxYear: number, category: TaxpayerCategory = "company_or_trust", yearsInOperation?: number | null, manufacturingExportPercent?: number | null, specialCase: SpecialQpdCase = "standard", registeredWithZimra = true, notice58TradeType?: string | null): number {
+  validateTaxpayerProfile(taxYear, category, specialCase, registeredWithZimra, notice58TradeType, yearsInOperation, manufacturingExportPercent);
+  if (getNotice58FixedQpdAmount(taxYear, specialCase, registeredWithZimra, notice58TradeType) !== null) throw new Error("This taxpayer uses a fixed quarterly amount under Public Notice 58, not a profit-based tax rate.");
   const years = yearsInOperation ?? 0;
   switch (category) {
     case "company_or_trust": case "individual_trade": case "mining_company_or_trust": return 0.25;
@@ -119,9 +181,11 @@ function calculateSection13CExpenditure(data: EngineQpdInput, exchangeRate: numb
   if (amounts.some((amount) => !Number.isFinite(amount) || amount < 0)) throw new Error("Section 13C expenditure and brought-forward balances must be finite and non-negative.");
   if (amounts.every((amount) => amount === 0)) return { eligibleUsd: 0, eligibleZig: 0, openingUsd: 0, openingZig: 0 };
   if (data.tax_year < 2026) throw new Error("Section 13C is available from the 2026 year of assessment.");
-  const corporateCategories: TaxpayerCategory[] = ["company_or_trust", "pension_fund", "licensed_investor", "special_mining_lease", "mining_company_or_trust", "boot_bot_operator", "industrial_park_developer", "tourist_development_zone_operator", "manufacturing_exporter", "special_economic_zone_operator", ""];
+  const corporateCategories: TaxpayerCategory[] = ["company_or_trust", "pension_fund", "licensed_investor", "special_mining_lease", "mining_company_or_trust", "boot_bot_operator", "industrial_park_developer", "tourist_development_zone_operator", "manufacturing_exporter", "special_economic_zone_operator"];
   if (!corporateCategories.includes(data.taxpayer_category ?? "company_or_trust") || !data.sports_corporate_taxpayer_confirmed) throw new Error("Section 13C is only available to a corporate entity paying corporate tax on trade or investment income.");
   if (!(data.registered_with_zimra ?? true) || data.special_qpd_case === "notice58_unregistered_trade") throw new Error("Section 13C requires a registered taxpayer and is unavailable to a fixed-QPD unregistered trader.");
+  if (!data.sports_prior_year_tax_compliant) throw new Error("Confirm that the taxpayer was tax compliant for the preceding year of assessment.");
+  if (!data.sports_nssa_compliant) throw new Error("Confirm compliance with applicable NSSA requirements.");
   if (openingUsd > 0 || openingZig > 0) {
     if (data.tax_year === 2026) throw new Error("No Section 13C balance can be brought forward into the first eligible year, 2026.");
     if (data.sports_credit_brought_forward_tax_year !== data.tax_year - 1) throw new Error("A Section 13C balance may only be brought forward from the immediately preceding tax year.");
@@ -136,8 +200,6 @@ function calculateSection13CExpenditure(data: EngineQpdInput, exchangeRate: numb
       if (!data.sports_rural_academy_qualification_confirmed) throw new Error("Confirm that the academy is in a Rural District Council area and systematically trains, educates or develops athletes.");
     }
     if (activity === "registered_youth_development_programme" && !data.sports_programme_registration_reference?.trim()) throw new Error("Enter the Sports and Recreation Commission registration reference for the programme.");
-    if (!data.sports_prior_year_tax_compliant) throw new Error("Confirm that the taxpayer was tax compliant for the preceding year of assessment.");
-    if (!data.sports_nssa_compliant) throw new Error("Confirm compliance with applicable NSSA requirements.");
     if (!data.sports_evidence_reference?.trim()) throw new Error("Enter a reference for evidence of qualifying expenditure furnished or retained for the Commissioner.");
     const date = data.sports_expenditure_date ?? ""; const parsedDate = new Date(`${date}T00:00:00Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number(date.slice(0, 4)) !== data.tax_year || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) throw new Error("Enter a valid expenditure date within the selected tax year (YYYY-MM-DD).");

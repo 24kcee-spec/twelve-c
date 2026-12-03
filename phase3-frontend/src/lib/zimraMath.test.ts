@@ -45,7 +45,7 @@ test("calculateQpd rejects non-finite, out-of-range rates, negative fields, and 
   assert.throws(() => calculateQpd({ ...baseInput(), exchange_rate: 0 }), /exchange_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: -0.01 }), /tax_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: 1.05 }), /tax_rate/i);
-  assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: 0.24 }), /controlled by the configured tax-year rules/i);
+  assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: 0.24 }), /taxpayer classification and configured tax-year rules/i);
   assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: 0.04 }), /controlled by the configured tax-year rules/i);
   assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: NaN }), /aids_levy_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: 1.2 }), /aids_levy_rate/i);
@@ -189,4 +189,62 @@ test("taxpayer classification rates and special QPD cases are explicit and fail 
   const migrated = calculateQpd({ ...baseInput(), special_qpd_case: "migrated_professional", taxpayer_category: "individual_trade", registered_with_zimra: false });
   assert.equal(migrated.rule_mode, "50_50_basis");
   assert.ok(migrated.total_tax_usd > 0);
+});
+
+test("Section 13C supports rural sports academies, rejects individuals, and enforces compliance on brought-forward balances", () => {
+  const academy = calculateQpd({
+    ...baseInput(),
+    usd_sales: 100000,
+    usd_expenses: emptyExpenses(),
+    taxpayer_category: "company_or_trust",
+    sports_corporate_taxpayer_confirmed: true,
+    sports_activity_type: "rural_sports_academy",
+    sports_programme_name: "Matobo Rural Academy",
+    sports_rural_location: "Matobo Rural District Council",
+    sports_rural_academy_qualification_confirmed: true,
+    sports_expenditure_date: "2026-08-01",
+    sports_prior_year_tax_compliant: true,
+    sports_nssa_compliant: true,
+    sports_evidence_reference: "INV-RDC-01",
+    sports_expenditure_credit_usd: 2500,
+  });
+  assert.equal(academy.sports_credit_applied_usd, 2500);
+
+  assert.throws(
+    () =>
+      calculateQpd({
+        ...baseInput(),
+        ...validSection13C,
+        taxpayer_category: "individual_trade",
+        sports_expenditure_credit_usd: 500,
+      }),
+    /corporate entity/i
+  );
+
+  assert.throws(
+    () =>
+      calculateQpd({
+        ...baseInput(),
+        tax_year: 2026,
+        sports_corporate_taxpayer_confirmed: true,
+        sports_prior_year_tax_compliant: true,
+        sports_nssa_compliant: true,
+        sports_credit_brought_forward_usd: 500,
+        sports_credit_brought_forward_tax_year: 2025,
+        sports_credit_brought_forward_reference: "WP-2025",
+      }),
+    /first eligible year, 2026/i
+  );
+
+  assert.throws(
+    () =>
+      calculateQpd({
+        ...baseInput(),
+        sports_corporate_taxpayer_confirmed: true,
+        sports_prior_year_tax_compliant: false,
+        sports_nssa_compliant: true,
+        sports_credit_brought_forward_usd: 500,
+      }),
+    /preceding year/i
+  );
 });

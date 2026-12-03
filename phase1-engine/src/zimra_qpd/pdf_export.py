@@ -192,7 +192,9 @@ def _quarter_section(q: QuarterExportData) -> list:
 
     rule_mode = res.get("rule_mode") or ("50_50_basis" if res.get("payment_ratio_usd") == 0.5 else "currency_of_trade")
     rule_label = (
-        "50:50 basis (USD > 50%)"
+        "Public Notice 58 fixed quarterly USD"
+        if rule_mode == "notice58_fixed_quarterly"
+        else "50:50 basis (USD > 50%)"
         if rule_mode == "50_50_basis"
         else "Currency of trade (<= 50% USD)"
         if rule_mode == "currency_of_trade"

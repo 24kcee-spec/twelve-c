@@ -166,6 +166,14 @@ export function ResultsPanel({
       : result.usd_ratio > 0.5
         ? "50_50_basis"
         : "currency_of_trade");
+  const isNotice58 = ruleMode === "notice58_fixed_quarterly";
+  const hasSportsCredit =
+    (result.sports_credit_applied_usd ?? 0) > 0 ||
+    (result.sports_credit_applied_zig ?? 0) > 0 ||
+    (result.sports_credit_carried_forward_usd ?? 0) > 0 ||
+    (result.sports_credit_carried_forward_zig ?? 0) > 0 ||
+    (result.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
+    (result.sports_credit_added_to_assessed_loss_zig ?? 0) > 0;
 
   // Effective rates, derived from the actual figures rather than
   // hardcoded - a business's tax_rate/aids_levy_rate are configurable, so
@@ -285,6 +293,34 @@ export function ResultsPanel({
                 />
                 <SectionLabel>Computation</SectionLabel>
                 <Row label="Taxable profit" usd={result.taxable_profit_usd} zig={result.taxable_profit_zig} strong />
+                {hasSportsCredit && (
+                  <>
+                    <Row
+                      label="Section 13C credit applied"
+                      usd={result.sports_credit_applied_usd ?? 0}
+                      zig={result.sports_credit_applied_zig ?? 0}
+                      muted
+                    />
+                    {((result.sports_credit_carried_forward_usd ?? 0) > 0 ||
+                      (result.sports_credit_carried_forward_zig ?? 0) > 0) && (
+                      <Row
+                        label="Section 13C excess credit c/f"
+                        usd={result.sports_credit_carried_forward_usd ?? 0}
+                        zig={result.sports_credit_carried_forward_zig ?? 0}
+                        muted
+                      />
+                    )}
+                    {((result.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
+                      (result.sports_credit_added_to_assessed_loss_zig ?? 0) > 0) && (
+                      <Row
+                        label="Section 13C added to assessed loss"
+                        usd={result.sports_credit_added_to_assessed_loss_usd ?? 0}
+                        zig={result.sports_credit_added_to_assessed_loss_zig ?? 0}
+                        muted
+                      />
+                    )}
+                  </>
+                )}
                 <Row label="Tax payable" usd={result.tax_payable_usd} zig={result.tax_payable_zig} muted />
                 <Row label="AIDS levy" usd={result.aids_levy_usd} zig={result.aids_levy_zig} muted />
                 <Row label="Total tax due" usd={result.total_tax_usd} zig={result.total_tax_zig} strong />
@@ -292,6 +328,27 @@ export function ResultsPanel({
 
               <div className="mt-4 border-t border-line pt-1">
                 <Disclosure summary="How was this calculated?">
+                  {isNotice58 ? (
+                    <ol className="list-decimal space-y-2 pl-4 text-xs leading-relaxed text-ink-soft">
+                      <li>
+                        Public Notice 58 of 2026 applies a fixed quarterly provisional tax obligation of{" "}
+                        {money(result.schedule[0]?.usd ?? result.net_payable_usd, "USD")} per QPD for the selected
+                        unregistered trader category (not derived from estimated profits or the 10%/35%/65%/100% schedule).
+                      </li>
+                      <li>
+                        Cumulative fixed obligation through Q{result.quarter} ={" "}
+                        {money(result.cumulative_due_usd, "USD")}.
+                      </li>
+                      <li>
+                        Net payable now = cumulative due − {money(result.previous_paid_usd, "USD")} already paid in
+                        prior quarters ={" "}
+                        <span className="font-medium text-ink">
+                          {money(result.net_payable_usd, "USD")}
+                        </span>
+                        .
+                      </li>
+                    </ol>
+                  ) : (
                   <ol className="list-decimal space-y-2 pl-4 text-xs leading-relaxed text-ink-soft">
                     <li>
                       Sales split {percent(result.usd_ratio)} USD / {percent(result.zig_ratio)} ZiG.{" "}
@@ -344,6 +401,7 @@ export function ResultsPanel({
                       .
                     </li>
                   </ol>
+                  )}
                 </Disclosure>
               </div>
             </div>

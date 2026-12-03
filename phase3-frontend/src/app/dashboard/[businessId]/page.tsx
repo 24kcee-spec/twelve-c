@@ -14,10 +14,30 @@ import { ReconciliationPanel } from "@/components/ReconciliationPanel";
 import { EditBusinessModal } from "@/components/EditBusinessModal";
 import { downloadTaxSummaryPdf } from "@/lib/generatePdf";
 import { Badge, Button, Card, ChevronDown, ErrorNote, Eyebrow, TrashIcon } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, extractApiErrorMessage } from "@/lib/api";
 import { extractTaxYears } from "@/lib/bankingWorkspace";
 import { formatDateTime, money } from "@/lib/format";
-import { Business, QpdCalculationOut } from "@/lib/types";
+import { Business, QpdCalculationOut, SpecialQpdCase, TaxpayerCategory } from "@/lib/types";
+
+const CATEGORY_LABELS: Record<TaxpayerCategory, string> = {
+  company_or_trust: "Company / trust",
+  individual_trade: "Individual trade",
+  pension_fund: "Pension fund",
+  licensed_investor: "Licensed investor",
+  special_mining_lease: "Special mining lease",
+  mining_company_or_trust: "Mining company / trust",
+  boot_bot_operator: "BOOT / BOT operator",
+  industrial_park_developer: "Industrial park developer",
+  tourist_development_zone_operator: "TDZ operator",
+  manufacturing_exporter: "Manufacturing exporter",
+  special_economic_zone_operator: "SEZ operator",
+};
+
+const SPECIAL_CASE_LABELS: Partial<Record<SpecialQpdCase, string>> = {
+  migrated_transport_operator: "Migrated transport operator",
+  migrated_professional: "Migrated professional",
+  notice58_unregistered_trade: "Public Notice 58 fixed QPD",
+};
 
 // This page used to also hold the "New QPD calculation" wizard, with
 // results squeezed into a sticky column beside it. That form now lives at
@@ -171,8 +191,8 @@ function BusinessContent({ businessId }: { businessId: string }) {
         return next;
       });
       setConfirmingDeleteCalcId(null);
-    } catch {
-      setError("Couldn't delete that calculation. Try again in a moment.");
+    } catch (err) {
+      setError(extractApiErrorMessage(err, "Couldn't delete that calculation. Try again in a moment."));
     } finally {
       setDeletingCalcId(null);
     }
@@ -279,8 +299,15 @@ function BusinessContent({ businessId }: { businessId: string }) {
           </Button>
         </div>
         <p className="mt-2 font-mono text-xs text-ink-faint sm:text-sm">
-          ZiG {business.default_exchange_rate} / USD · {(business.default_tax_rate * 100).toFixed(0)}% tax
-          + {(business.default_aids_levy_rate * 100).toFixed(0)}% AIDS levy
+          {CATEGORY_LABELS[business.taxpayer_category ?? "company_or_trust"]}
+          {SPECIAL_CASE_LABELS[business.special_qpd_case ?? "standard"]
+            ? ` · ${SPECIAL_CASE_LABELS[business.special_qpd_case ?? "standard"]}`
+            : ""}
+          {" · "}
+          ZiG {business.default_exchange_rate} / USD
+          {business.special_qpd_case === "notice58_unregistered_trade"
+            ? " · Fixed USD per QPD"
+            : ` · ${Number((business.default_tax_rate * 100).toFixed(2))}% tax + ${Number((business.default_aids_levy_rate * 100).toFixed(2))}% AIDS levy`}
         </p>
 
         <EditBusinessModal

@@ -309,7 +309,7 @@ export function buildCommandActions({
       id: "ref-learn",
       group: "Reference",
       title: "Know your taxes (Tax guide)",
-      subtitle: "ZIMRA rules, 50/50 split & Section 72(11)",
+      subtitle: "ZIMRA business types, VAT & QPD rules",
       href: "/learn",
       shortcut: "G L",
       keywords: "learn tax guide zimra rules public notice 71",

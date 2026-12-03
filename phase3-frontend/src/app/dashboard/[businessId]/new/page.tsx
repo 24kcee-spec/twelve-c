@@ -11,7 +11,7 @@ import { CurrencyPairInput } from "@/components/CurrencyPairInput";
 import { LiveQpdPreview } from "@/components/LiveQpdPreview";
 import { MonthlyIncomeCalculator, MonthlyIncomeHandle } from "@/components/MonthlyIncomeCalculator";
 import { Button, Card, ErrorNote, Eyebrow, Field } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, extractApiErrorMessage } from "@/lib/api";
 import { useBusinessData } from "@/lib/useBusinessData";
 import { formatDateTime, money } from "@/lib/format";
 import { getTaxRules, resolveTaxpayerTaxRate } from "@/lib/zimraMath";
@@ -22,7 +22,6 @@ import {
 import {
   emptyAdjustments,
   emptyExpenses,
-  ApiError,
   CurrencyExpensesIn,
   CurrencyTaxAdjustmentsIn,
   QpdCalculationOut,
@@ -199,6 +198,8 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       prefill.withholdingCreditsZig ||
       prefill.sportsCreditUsd ||
       prefill.sportsCreditZig ||
+      prefill.sportsCreditBroughtForwardUsd ||
+      prefill.sportsCreditBroughtForwardZig ||
       hasComputeAdj
     ) {
       setShowAdjustments(true);
@@ -311,9 +312,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       setCalculations((prev) => prev?.filter((c) => c.id !== blockingDuplicate.id) ?? null);
     } catch (err) {
       setError(
-        err instanceof ApiError && typeof err.detail === "string"
-          ? err.detail
-          : "Couldn't delete that calculation. Try again in a moment."
+        extractApiErrorMessage(err, "Couldn't delete that calculation. Try again in a moment.")
       );
     } finally {
       setDeletingDuplicate(false);
@@ -572,9 +571,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       router.push(`/dashboard/${businessId}`);
     } catch (err) {
       setError(
-        err instanceof ApiError && typeof err.detail === "string"
-          ? err.detail
-          : "Couldn't run that calculation. Check the figures and try again."
+        extractApiErrorMessage(err, "Couldn't run that calculation. Check the figures and try again.")
       );
       setCalculating(false);
     }
@@ -679,6 +676,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                             setSportsCreditUsd(0);
                             setSportsCreditZig(0);
                           }
+                          if (nextYear <= 2026) {
+                            setSportsCreditBroughtForwardUsd(0);
+                            setSportsCreditBroughtForwardZig(0);
+                            setSportsCreditBroughtForwardTaxYear(null);
+                            setSportsCreditBroughtForwardReference("");
+                          }
                         } catch {
                           // Keep the last supported calculation state; the inline
                           // validation message explains which tax years are available.
@@ -746,6 +749,13 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       {deletingDuplicate ? "Deleting\u2026" : "Delete existing calculation"}
                     </button>
                   </div>
+                </div>
+              )}
+
+              {business?.special_qpd_case === "notice58_unregistered_trade" && (
+                <div className="rounded-md border border-seal/40 bg-seal-soft px-3 py-2.5 text-xs text-ink-soft">
+                  This business uses a <span className="font-semibold text-ink">Public Notice 58 fixed quarterly USD obligation</span>{" "}
+                  for unregistered traders. Sales, deductions, and Section 13C credits do not alter the fixed quarterly charge.
                 </div>
               )}
 
@@ -905,8 +915,13 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       placeholder="Enter the document reference"
                     />
                   )}
-                  {taxYear >= 2026 && (
+                  {taxYear >= 2026 && business?.special_qpd_case !== "notice58_unregistered_trade" && (
                     <div className="border-t border-line pt-3">
+                      {business?.taxpayer_category === "individual_trade" && (
+                        <p className="mb-2 rounded border border-line bg-paper px-3 py-2 text-xs text-ink-soft">
+                          Note: Section 13C sports development tax credits apply only to qualifying corporate entities, not individual trades.
+                        </p>
+                      )}
                       <CurrencyPairInput
                         label="Section 13C qualifying expenditure incurred this tax year (not the credit amount)"
                         usdValue={sportsCreditUsd}
@@ -916,8 +931,8 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       />
                       {(sportsCreditUsd > 0 || sportsCreditZig > 0) && (
                         <div className="space-y-3 rounded-md border border-line bg-paper/30 p-3">
-                          <label className="block text-xs font-medium text-ink-soft">Qualifying activity</label>
-                          <select value={sportsActivityType} onChange={(e) => setSportsActivityType(e.target.value as typeof sportsActivityType)} className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
+                          <label htmlFor="sports-activity-type" className="block text-xs font-medium text-ink-soft">Qualifying activity</label>
+                          <select id="sports-activity-type" value={sportsActivityType} onChange={(e) => setSportsActivityType(e.target.value as typeof sportsActivityType)} className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
                             <option value="">Select qualifying activity</option>
                             <option value="rural_sports_academy">Establishment or maintenance of a rural sports academy</option>
                             <option value="registered_youth_development_programme">Registered youth development programme</option>

@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import { PluginId } from "@/lib/types";
+import { PluginId, SpecialQpdCase, TaxpayerCategory } from "@/lib/types";
 import {
   StoredAsset,
   StoredBusiness,
@@ -94,9 +94,22 @@ export async function ensurePgSchema(): Promise<boolean> {
           default_exchange_rate DOUBLE PRECISION NOT NULL,
           default_tax_rate DOUBLE PRECISION NOT NULL,
           default_aids_levy_rate DOUBLE PRECISION NOT NULL,
+          taxpayer_category TEXT NOT NULL DEFAULT 'company_or_trust',
+          special_qpd_case TEXT NOT NULL DEFAULT 'standard',
+          registered_with_zimra BOOLEAN NOT NULL DEFAULT TRUE,
+          notice58_trade_type TEXT,
+          years_in_operation INTEGER,
+          manufacturing_export_percent DOUBLE PRECISION,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
+
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS taxpayer_category TEXT NOT NULL DEFAULT 'company_or_trust';
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS special_qpd_case TEXT NOT NULL DEFAULT 'standard';
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS registered_with_zimra BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS notice58_trade_type TEXT;
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS years_in_operation INTEGER;
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS manufacturing_export_percent DOUBLE PRECISION;
 
         CREATE TABLE IF NOT EXISTS app_qpd_calculations (
           id TEXT PRIMARY KEY,
@@ -200,6 +213,12 @@ function mapBusinessRow(r: Record<string, unknown>): StoredBusiness {
     default_exchange_rate: Number(r.default_exchange_rate),
     default_tax_rate: Number(r.default_tax_rate),
     default_aids_levy_rate: Number(r.default_aids_levy_rate),
+    taxpayer_category: (r.taxpayer_category ? String(r.taxpayer_category) : "company_or_trust") as TaxpayerCategory,
+    special_qpd_case: (r.special_qpd_case ? String(r.special_qpd_case) : "standard") as SpecialQpdCase,
+    registered_with_zimra: r.registered_with_zimra !== undefined && r.registered_with_zimra !== null ? Boolean(r.registered_with_zimra) : true,
+    notice58_trade_type: r.notice58_trade_type ? String(r.notice58_trade_type) : null,
+    years_in_operation: r.years_in_operation !== undefined && r.years_in_operation !== null ? Number(r.years_in_operation) : null,
+    manufacturing_export_percent: r.manufacturing_export_percent !== undefined && r.manufacturing_export_percent !== null ? Number(r.manufacturing_export_percent) : null,
     created_at: String(r.created_at),
     updated_at: String(r.updated_at),
   };
@@ -326,15 +345,41 @@ export async function pgGetOwnedBusiness(userId: string, businessId: string): Pr
 export async function pgUpsertBusiness(b: StoredBusiness): Promise<void> {
   await ensurePgSchema();
   await getPool().query(
-    `INSERT INTO app_businesses (id, user_id, name, default_exchange_rate, default_tax_rate, default_aids_levy_rate, created_at, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    `INSERT INTO app_businesses (
+       id, user_id, name, default_exchange_rate, default_tax_rate, default_aids_levy_rate,
+       taxpayer_category, special_qpd_case, registered_with_zimra,
+       notice58_trade_type, years_in_operation, manufacturing_export_percent,
+       created_at, updated_at
+     )
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      ON CONFLICT (id) DO UPDATE SET
        name = EXCLUDED.name,
        default_exchange_rate = EXCLUDED.default_exchange_rate,
        default_tax_rate = EXCLUDED.default_tax_rate,
        default_aids_levy_rate = EXCLUDED.default_aids_levy_rate,
+       taxpayer_category = EXCLUDED.taxpayer_category,
+       special_qpd_case = EXCLUDED.special_qpd_case,
+       registered_with_zimra = EXCLUDED.registered_with_zimra,
+       notice58_trade_type = EXCLUDED.notice58_trade_type,
+       years_in_operation = EXCLUDED.years_in_operation,
+       manufacturing_export_percent = EXCLUDED.manufacturing_export_percent,
        updated_at = EXCLUDED.updated_at`,
-    [b.id, b.userId, b.name, b.default_exchange_rate, b.default_tax_rate, b.default_aids_levy_rate, b.created_at, b.updated_at]
+    [
+      b.id,
+      b.userId,
+      b.name,
+      b.default_exchange_rate,
+      b.default_tax_rate,
+      b.default_aids_levy_rate,
+      b.taxpayer_category,
+      b.special_qpd_case,
+      b.registered_with_zimra,
+      b.notice58_trade_type,
+      b.years_in_operation,
+      b.manufacturing_export_percent,
+      b.created_at,
+      b.updated_at,
+    ]
   );
 }
 

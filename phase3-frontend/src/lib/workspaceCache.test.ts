@@ -23,6 +23,12 @@ function makeBiz(id: string, name: string): Business {
     default_exchange_rate: 26.8,
     default_tax_rate: 0.25,
     default_aids_levy_rate: 0.03,
+    taxpayer_category: "company_or_trust",
+    special_qpd_case: "standard",
+    registered_with_zimra: true,
+    notice58_trade_type: null,
+    years_in_operation: null,
+    manufacturing_export_percent: null,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
   };

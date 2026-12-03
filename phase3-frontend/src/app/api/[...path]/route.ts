@@ -60,10 +60,14 @@ import {
   VALID_ASSET_CATEGORIES,
 } from "@/lib/server/store";
 import {
+  type EngineQpdInput,
   assessAccuracyDual,
   calculateQpd,
   computeCapitalAllowance,
+  getNotice58FixedQpdAmount,
   getTaxRules,
+  resolveTaxpayerTaxRate,
+  validateTaxpayerProfile,
 } from "@/lib/server/zimraEngine";
 import {
   isValidPluginId,
@@ -80,6 +84,9 @@ import {
   MonthlyIncomeEntry,
   MonthlyIncomeEntryOut,
   PluginLinkUpdate,
+  QpdStoredInput,
+  SpecialQpdCase,
+  TaxpayerCategory,
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -493,12 +500,8 @@ async function tryProxyToBackend(
   req: NextRequest,
   segments: string[]
 ): Promise<NextResponse | null> {
-  const rawBase = (
-    process.env.BACKEND_URL ||
-    process.env.API_INTERNAL_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    ""
-  ).trim();
+  const explicitBackend = (process.env.BACKEND_URL || process.env.API_INTERNAL_URL || "").trim();
+  const rawBase = (explicitBackend || process.env.NEXT_PUBLIC_API_URL || "").trim();
   if (!rawBase) return null;
   if (segments[0] === "plugins") return null;
 
@@ -507,6 +510,16 @@ async function tryProxyToBackend(
     baseUrl = new URL(rawBase);
     if (baseUrl.protocol !== "http:" && baseUrl.protocol !== "https:") return null;
   } catch {
+    return null;
+  }
+
+  const controlPlanePort = (process.env.CONTROL_PLANE_PORT || "").trim();
+  if (
+    !explicitBackend &&
+    controlPlanePort &&
+    (baseUrl.hostname === "localhost" || baseUrl.hostname === "127.0.0.1") &&
+    (baseUrl.port || (baseUrl.protocol === "https:" ? "443" : "80")) === controlPlanePort
+  ) {
     return null;
   }
 
@@ -1042,11 +1055,50 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     const name = (body?.name || "").trim();
     if (!name) return jsonError(422, "Business name is required");
     const rate = Number(body?.default_exchange_rate ?? 26.8);
-    const taxRate = Number(body?.default_tax_rate ?? 0.25);
     const aidsRate = Number(body?.default_aids_levy_rate ?? 0.03);
     if (!Number.isFinite(rate) || !(rate > 0)) return jsonError(422, "Exchange rate must be greater than zero");
-    if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1) return jsonError(422, "Tax rate must be between 0 and 1");
     if (!Number.isFinite(aidsRate) || aidsRate < 0 || aidsRate > 1) return jsonError(422, "AIDS levy rate must be between 0 and 1");
+
+    const taxpayerCategory = (body?.taxpayer_category ?? "company_or_trust") as TaxpayerCategory;
+    const specialQpdCase = (body?.special_qpd_case ?? "standard") as SpecialQpdCase;
+    const registeredWithZimra = body?.registered_with_zimra ?? true;
+    const notice58TradeType = typeof body?.notice58_trade_type === "string" && body.notice58_trade_type.trim()
+      ? body.notice58_trade_type.trim()
+      : null;
+    const yearsInOperation = body?.years_in_operation !== undefined && body?.years_in_operation !== null
+      ? Number(body.years_in_operation)
+      : null;
+    const manufacturingExportPercent = body?.manufacturing_export_percent !== undefined && body?.manufacturing_export_percent !== null
+      ? Number(body.manufacturing_export_percent)
+      : null;
+
+    let resolvedDefaultTaxRate = Number(body?.default_tax_rate ?? 0.25);
+    try {
+      validateTaxpayerProfile(
+        2026,
+        taxpayerCategory,
+        specialQpdCase,
+        registeredWithZimra,
+        notice58TradeType,
+        yearsInOperation,
+        manufacturingExportPercent
+      );
+      if (getNotice58FixedQpdAmount(2026, specialQpdCase, registeredWithZimra, notice58TradeType) !== null) {
+        resolvedDefaultTaxRate = 0.25;
+      } else {
+        resolvedDefaultTaxRate = resolveTaxpayerTaxRate(
+          2026,
+          taxpayerCategory,
+          yearsInOperation,
+          manufacturingExportPercent,
+          specialQpdCase,
+          registeredWithZimra,
+          notice58TradeType
+        );
+      }
+    } catch (err) {
+      return jsonError(422, err instanceof Error ? err.message : "Invalid taxpayer profile");
+    }
 
     const now = new Date().toISOString();
     const business: StoredBusiness = {
@@ -1054,8 +1106,14 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       userId: user.id,
       name,
       default_exchange_rate: rate,
-      default_tax_rate: taxRate,
+      default_tax_rate: resolvedDefaultTaxRate,
       default_aids_levy_rate: aidsRate,
+      taxpayer_category: taxpayerCategory,
+      special_qpd_case: specialQpdCase,
+      registered_with_zimra: registeredWithZimra,
+      notice58_trade_type: notice58TradeType,
+      years_in_operation: yearsInOperation,
+      manufacturing_export_percent: manufacturingExportPercent,
       created_at: now,
       updated_at: now,
     };
@@ -1092,6 +1150,64 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           if (!Number.isFinite(al) || al < 0 || al > 1) return jsonError(422, "AIDS levy rate must be between 0 and 1");
           business.default_aids_levy_rate = al;
         }
+        if (body?.taxpayer_category !== undefined) {
+          business.taxpayer_category = body.taxpayer_category;
+        }
+        if (body?.special_qpd_case !== undefined) {
+          business.special_qpd_case = body.special_qpd_case;
+        }
+        if (body?.registered_with_zimra !== undefined) {
+          business.registered_with_zimra = Boolean(body.registered_with_zimra);
+        }
+        if (body?.notice58_trade_type !== undefined) {
+          business.notice58_trade_type =
+            typeof body.notice58_trade_type === "string" && body.notice58_trade_type.trim()
+              ? body.notice58_trade_type.trim()
+              : null;
+        }
+        if (body?.years_in_operation !== undefined) {
+          business.years_in_operation =
+            body.years_in_operation !== null ? Number(body.years_in_operation) : null;
+        }
+        if (body?.manufacturing_export_percent !== undefined) {
+          business.manufacturing_export_percent =
+            body.manufacturing_export_percent !== null ? Number(body.manufacturing_export_percent) : null;
+        }
+
+        try {
+          validateTaxpayerProfile(
+            2026,
+            business.taxpayer_category,
+            business.special_qpd_case,
+            business.registered_with_zimra,
+            business.notice58_trade_type,
+            business.years_in_operation,
+            business.manufacturing_export_percent
+          );
+          if (
+            getNotice58FixedQpdAmount(
+              2026,
+              business.special_qpd_case,
+              business.registered_with_zimra,
+              business.notice58_trade_type
+            ) !== null
+          ) {
+            business.default_tax_rate = 0.25;
+          } else {
+            business.default_tax_rate = resolveTaxpayerTaxRate(
+              2026,
+              business.taxpayer_category,
+              business.years_in_operation,
+              business.manufacturing_export_percent,
+              business.special_qpd_case,
+              business.registered_with_zimra,
+              business.notice58_trade_type
+            );
+          }
+        } catch (err) {
+          return jsonError(422, err instanceof Error ? err.message : "Invalid taxpayer profile");
+        }
+
         business.updated_at = new Date().toISOString();
         await dbSaveBusiness(business);
         return NextResponse.json(business);
@@ -1137,9 +1253,32 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         if (!Number.isFinite(exchangeRate) || !(exchangeRate > 0)) {
           return jsonError(422, "Enter the quarterly average auction exchange rate for this QPD.");
         }
-        // Rates are never supplied by the browser. Use the server-side
-        // tax-year registry, even if a caller sends legacy override fields.
-        const taxRate = taxRules.corporateTaxRate;
+        // Rates are never supplied by the browser. Resolve from the saved
+        // business's taxpayer classification + tax-year rules (or fixed
+        // quarterly amount under Notice 58).
+        let taxRate: number;
+        try {
+          const fixedQpd = getNotice58FixedQpdAmount(
+            taxYear,
+            business.special_qpd_case,
+            business.registered_with_zimra,
+            business.notice58_trade_type
+          );
+          taxRate =
+            fixedQpd !== null
+              ? taxRules.corporateTaxRate
+              : resolveTaxpayerTaxRate(
+                  taxYear,
+                  business.taxpayer_category,
+                  business.years_in_operation,
+                  business.manufacturing_export_percent,
+                  business.special_qpd_case,
+                  business.registered_with_zimra,
+                  business.notice58_trade_type
+                );
+        } catch (err) {
+          return jsonError(422, err instanceof Error ? err.message : "Invalid taxpayer profile");
+        }
         const aidsLevyRate = taxRules.aidsLevyRate;
 
         let prevUsd = 0;
@@ -1174,7 +1313,27 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           prevZig = parsedPrevZig;
         }
 
-        const engineInput = {
+        const sportsActivityType: QpdStoredInput["sports_activity_type"] =
+          body.sports_activity_type === "rural_sports_academy"
+            ? "rural_sports_academy"
+            : body.sports_activity_type === "registered_youth_development_programme"
+              ? "registered_youth_development_programme"
+              : null;
+        if (
+          typeof body.sports_activity_type === "string" &&
+          body.sports_activity_type.trim() !== "" &&
+          sportsActivityType === null
+        ) {
+          return jsonError(422, "Select a rural sports academy or a registered youth development programme.");
+        }
+        const sportsBroughtForwardTaxYear =
+          body.sports_credit_brought_forward_tax_year !== null &&
+          body.sports_credit_brought_forward_tax_year !== undefined &&
+          body.sports_credit_brought_forward_tax_year !== ""
+            ? Number(body.sports_credit_brought_forward_tax_year)
+            : null;
+
+        const engineInput: EngineQpdInput & QpdStoredInput = {
           usd_sales: usdSales,
           zig_sales: zigSales,
           tax_year: taxYear,
@@ -1202,6 +1361,54 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
               : null,
           sports_expenditure_credit_usd: parseSafeAmount(body.sports_expenditure_credit_usd),
           sports_expenditure_credit_zig: parseSafeAmount(body.sports_expenditure_credit_zig),
+          sports_activity_type: sportsActivityType,
+          sports_programme_name:
+            typeof body.sports_programme_name === "string"
+              ? body.sports_programme_name.trim()
+              : null,
+          sports_programme_registration_reference:
+            typeof body.sports_programme_registration_reference === "string"
+              ? body.sports_programme_registration_reference.trim()
+              : null,
+          sports_rural_location:
+            typeof body.sports_rural_location === "string"
+              ? body.sports_rural_location.trim()
+              : null,
+          sports_rural_academy_qualification_confirmed: Boolean(
+            body.sports_rural_academy_qualification_confirmed
+          ),
+          sports_expenditure_date:
+            typeof body.sports_expenditure_date === "string"
+              ? body.sports_expenditure_date.trim()
+              : null,
+          sports_prior_year_tax_compliant: Boolean(body.sports_prior_year_tax_compliant),
+          sports_nssa_compliant: Boolean(body.sports_nssa_compliant),
+          sports_evidence_reference:
+            typeof body.sports_evidence_reference === "string"
+              ? body.sports_evidence_reference.trim()
+              : null,
+          sports_corporate_taxpayer_confirmed: Boolean(
+            body.sports_corporate_taxpayer_confirmed
+          ),
+          sports_credit_brought_forward_usd: parseSafeAmount(
+            body.sports_credit_brought_forward_usd
+          ),
+          sports_credit_brought_forward_zig: parseSafeAmount(
+            body.sports_credit_brought_forward_zig
+          ),
+          sports_credit_brought_forward_tax_year: Number.isInteger(sportsBroughtForwardTaxYear)
+            ? sportsBroughtForwardTaxYear
+            : null,
+          sports_credit_brought_forward_reference:
+            typeof body.sports_credit_brought_forward_reference === "string"
+              ? body.sports_credit_brought_forward_reference.trim()
+              : null,
+          taxpayer_category: business.taxpayer_category,
+          special_qpd_case: business.special_qpd_case,
+          registered_with_zimra: business.registered_with_zimra,
+          notice58_trade_type: business.notice58_trade_type,
+          years_in_operation: business.years_in_operation,
+          manufacturing_export_percent: business.manufacturing_export_percent,
         };
 
         try {

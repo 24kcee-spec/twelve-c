@@ -8,4 +8,7 @@ export {
   computeCapitalAllowance,
   assessAccuracy,
   assessAccuracyDual,
+  validateTaxpayerProfile,
+  resolveTaxpayerTaxRate,
+  getNotice58FixedQpdAmount,
 } from "@/lib/zimraMath";

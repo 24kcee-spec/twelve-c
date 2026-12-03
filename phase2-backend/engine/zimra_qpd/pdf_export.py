@@ -190,11 +190,21 @@ def _quarter_section(q: QuarterExportData) -> list:
     usd_exp = i.get("usd_expenses") or {}
     zig_exp = i.get("zig_expenses") or {}
 
+    rule_mode = res.get("rule_mode") or ("50_50_basis" if res.get("payment_ratio_usd") == 0.5 else "currency_of_trade")
+    rule_label = (
+        "Public Notice 58 fixed quarterly USD"
+        if rule_mode == "notice58_fixed_quarterly"
+        else "50:50 basis (USD > 50%)"
+        if rule_mode == "50_50_basis"
+        else "Currency of trade (<= 50% USD)"
+        if rule_mode == "currency_of_trade"
+        else "Zero turnover"
+    )
     story.append(
         Paragraph(
             f"Exchange rate {i.get('exchange_rate', 0):,.2f} ZiG/USD  \u00b7  "
             f"Tax rate {_pct(i.get('tax_rate'))}  \u00b7  AIDS levy {_pct(i.get('aids_levy_rate'))}  \u00b7  "
-            f"{_pct(res.get('cumulative_percentage'))} cumulative due by this date",
+            f"{_pct(res.get('cumulative_percentage'))} cumulative  \u00b7  {rule_label}",
             _STYLE_FAINT,
         )
     )
@@ -289,14 +299,15 @@ def build_qpd_pdf(
     story.append(Paragraph("What a QPD is", _STYLE_H2))
     story.append(
         Paragraph(
-            "Quarterly Payment Date: ZIMRA provisional tax paid on 25 March, 25 June, "
-            "25 September and 20 December. 25% corporate income tax + 3% AIDS levy charged "
-            "on that tax = 25.75% effective, applied to taxable profit. USD and ZiG are worked "
-            "as separate legs and never netted \u2014 if USD is the dominant trading currency, "
-            "each leg is capped at a 50% payment ratio (Public Notice 71); if ZiG is dominant, "
-            "the real ratio is used. Each quarter re-estimates the whole year, takes the "
-            "cumulative share due (10% / 35% / 65% / 100%), and subtracts what has genuinely "
-            "been paid already.",
+            "Quarterly Payment Date: ZIMRA provisional tax due on 25 March, 25 June, "
+            "25 September and 20 December (returns due 20 March, 20 June, 20 September, "
+            "15 December). 25% corporate income tax + 3% AIDS levy charged on that tax = "
+            "25.75% effective, applied to taxable profit. Under ZIMRA Public Notices 17, "
+            "36 & 58 of 2026, where estimated foreign-currency income exceeds 50%, the "
+            "50:50 basis applies (assessed losses reduce the pre-split base); at 50% or "
+            "less, each currency is taxed independently in the currency of trade. Each "
+            "quarter re-estimates the year, takes the cumulative share due (10% / 35% / "
+            "65% / 100%), and subtracts confirmed prior payments and withholding credits.",
             _STYLE_BODY,
         )
     )

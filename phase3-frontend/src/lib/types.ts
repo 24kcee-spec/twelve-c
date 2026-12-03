@@ -217,6 +217,20 @@ export interface QpdStoredInput {
   withholding_credit_reference?: string | null;
   sports_expenditure_credit_usd?: number;
   sports_expenditure_credit_zig?: number;
+  sports_activity_type?: "rural_sports_academy" | "registered_youth_development_programme" | null;
+  sports_programme_name?: string | null;
+  sports_programme_registration_reference?: string | null;
+  sports_rural_location?: string | null;
+  sports_rural_academy_qualification_confirmed?: boolean;
+  sports_expenditure_date?: string | null;
+  sports_prior_year_tax_compliant?: boolean;
+  sports_nssa_compliant?: boolean;
+  sports_evidence_reference?: string | null;
+  sports_corporate_taxpayer_confirmed?: boolean;
+  sports_credit_brought_forward_usd?: number;
+  sports_credit_brought_forward_zig?: number;
+  sports_credit_brought_forward_tax_year?: number | null;
+  sports_credit_brought_forward_reference?: string | null;
 }
 
 export interface QpdCalculationOut {
