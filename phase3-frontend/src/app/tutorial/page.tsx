@@ -58,9 +58,9 @@ const METHOD_STEPS = [
   },
   {
     n: "03",
-    title: "Taxable profit, Income Tax (25%), AIDS Levy (3%)",
-    body: "Taxable profit = adjusted income − adjusted deductions (floored at zero). Income Tax = taxable profit × 25%. AIDS levy = Income Tax × 3%.",
-    why: "25.75% effective is 25% Income Tax plus 3% AIDS Levy calculated on the tax payable, reported as separate lines per instalment on TaRMS.",
+    title: "Taxable profit, statutory rate (25% default), AIDS Levy (3%)",
+    body: "Taxable profit = adjusted income − adjusted deductions (floored at zero). Income Tax applies your taxpayer category rate (25% standard default, or 0% / 15% / 17.5% / 20% special rates), and AIDS levy = Income Tax × 3%. Unregistered traders under Public Notice 58 of 2026 owe fixed quarterly USD charges instead.",
+    why: "25.75% effective applies at the 25% standard rate, while special classifications apply reduced/exempt rates and Public Notice 58 fixes quarterly USD charges. Income Tax and AIDS Levy are reported on separate lines per instalment on TaRMS.",
   },
   {
     n: "04",
@@ -126,7 +126,7 @@ const FAQ = [
   },
   {
     q: "Where do the tax rate and AIDS levy figures come from?",
-    a: "25% corporate tax and 3% AIDS levy on tax payable, verified against ZIMRA's published corporate tax rates. Both are configurable per business in case a future budget changes them.",
+    a: "25% standard corporate tax and 3% AIDS levy on tax payable (25.75% effective), verified against ZIMRA's published rates. Twelve C also applies special statutory rates (0%, 15%, 17.5%, 20%) by taxpayer classification, fixed quarterly USD amounts for Public Notice 58 unregistered trader categories, and lets you configure custom rates per business.",
   },
   {
     q: "Can I run more than one business?",
@@ -175,7 +175,7 @@ export default function TutorialPage() {
             <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
                 <dt className="font-mono text-[11px] uppercase tracking-[0.1em] text-ink-faint">Rate</dt>
-                <dd className="mt-1 text-sm text-ink-soft">25% corporate tax + 3% AIDS levy — 25.75% effective</dd>
+                <dd className="mt-1 text-sm text-ink-soft">25% corporate tax + 3% AIDS levy (25.75% effective) standard; 0%–20% special categories &amp; Notice 58 fixed USD</dd>
               </div>
               <div>
                 <dt className="font-mono text-[11px] uppercase tracking-[0.1em] text-ink-faint">Currencies</dt>

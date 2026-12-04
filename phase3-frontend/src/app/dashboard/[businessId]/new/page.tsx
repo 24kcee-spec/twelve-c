@@ -18,6 +18,9 @@ import { getTaxRules, resolveTaxpayerTaxRate } from "@/lib/zimraMath";
 import {
   buildRevisePrefill,
   computeLiveQpdPreview,
+  resolveBroughtForwardTaxYear,
+  resolveDefaultExchangeRatePrefill,
+  resolveEffectiveExchangeRate,
 } from "@/lib/qpdPreview";
 import {
   emptyAdjustments,
@@ -116,6 +119,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [inputsInitialized, setInputsInitialized] = useState(false);
   const [quarterInitialized, setQuarterInitialized] = useState(paramQuarter !== null);
   const [reviseInitialized, setReviseInitialized] = useState(!wantRevise);
+  const [rateInitialized, setRateInitialized] = useState(false);
   const [revisingCalc, setRevisingCalc] = useState<QpdCalculationOut | null>(null);
   const [carryConfirmedPayment, setCarryConfirmedPayment] = useState(true);
   const [deletingDuplicate, setDeletingDuplicate] = useState(false);
@@ -146,6 +150,16 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     syncTaxRules(taxYear);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taxYear, business]);
+
+  useEffect(() => {
+    if (rateInitialized || !reviseInitialized || revisingCalc || !business) return;
+    const defaultRate = resolveDefaultExchangeRatePrefill(business);
+    if (defaultRate !== null) {
+      setExchangeRate(defaultRate);
+      setExchangeRateInput(String(defaultRate));
+    }
+    setRateInitialized(true);
+  }, [business, rateInitialized, reviseInitialized, revisingCalc]);
 
   function syncRateDrafts(rate: number, year = taxYear) {
     setExchangeRate(rate);
@@ -206,6 +220,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     }
     if (hasComputeAdj) setShowTaxComputeAdj(true);
     setCarryConfirmedPayment(prefill.confirmedPayment !== null);
+    setRateInitialized(true);
     setInputsInitialized(true);
     setQuarterInitialized(true);
     setError("");
@@ -436,12 +451,18 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       ? "Sales figures must be zero or positive."
       : null;
 
+  const isNotice58 = business?.special_qpd_case === "notice58_unregistered_trade";
+  const effectiveExchangeRate = resolveEffectiveExchangeRate(exchangeRate, business, isNotice58);
+  const rateDraftInvalid = exchangeRateInput.trim() !== "" && exchangeRate === null;
+
   const rateError =
-    exchangeRate === null || !Number.isFinite(exchangeRate) || exchangeRate <= 0
-      ? "Enter the quarterly average auction exchange rate before calculating."
-      : taxRatePct === null || aidsLevyPct === null
-        ? "Tax rules are not configured for this year."
-        : null;
+    rateDraftInvalid
+      ? "Exchange rate must be greater than zero."
+      : !isNotice58 && (exchangeRate === null || !Number.isFinite(exchangeRate) || exchangeRate <= 0)
+        ? "Enter the quarterly average auction exchange rate before calculating."
+        : taxRatePct === null || aidsLevyPct === null
+          ? "Tax rules are not configured for this year."
+          : null;
 
   const adjustmentError = (() => {
     const usdAddbacks =
@@ -508,10 +529,17 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     }
     // canSubmit is a runtime validation flag; repeat the narrow check here
     // so TypeScript and the API contract both see a definite numeric rate.
-    if (exchangeRate === null || !Number.isFinite(exchangeRate) || exchangeRate <= 0) {
+    const submitExchangeRate = effectiveExchangeRate;
+    if (submitExchangeRate === null || !Number.isFinite(submitExchangeRate) || submitExchangeRate <= 0) {
       setError("Enter the quarterly average auction exchange rate before calculating.");
       return;
     }
+    const resolvedBroughtForwardTaxYear = resolveBroughtForwardTaxYear(
+      taxYear,
+      sportsCreditBroughtForwardUsd,
+      sportsCreditBroughtForwardZig,
+      sportsCreditBroughtForwardTaxYear
+    );
     setError("");
     setCalculating(true);
     try {
@@ -526,7 +554,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         zig_expenses: zigExpenses,
         usd_adjustments: usdAdjustments,
         zig_adjustments: zigAdjustments,
-        exchange_rate: exchangeRate,
+        exchange_rate: submitExchangeRate,
         assessed_loss_usd: assessedLossUsd,
         assessed_loss_zig: assessedLossZig,
         withholding_credits_usd: withholdingCreditsUsd,
@@ -546,7 +574,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         sports_corporate_taxpayer_confirmed: sportsCorporateTaxpayerConfirmed,
         sports_credit_brought_forward_usd: sportsCreditBroughtForwardUsd,
         sports_credit_brought_forward_zig: sportsCreditBroughtForwardZig,
-        sports_credit_brought_forward_tax_year: sportsCreditBroughtForwardTaxYear,
+        sports_credit_brought_forward_tax_year: resolvedBroughtForwardTaxYear,
         sports_credit_brought_forward_reference: sportsCreditBroughtForwardReference.trim() || null,
       };
 
@@ -637,8 +665,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
               type="button"
               onClick={() => {
                 setRevisingCalc(null);
-                setExchangeRate(null);
-                setExchangeRateInput("");
+                const defaultRate = resolveDefaultExchangeRatePrefill(business);
+                setExchangeRate(defaultRate);
+                setExchangeRateInput(defaultRate !== null ? String(defaultRate) : "");
               }}
               className="text-xs font-semibold text-ink underline decoration-line underline-offset-4 hover:text-seal"
             >
@@ -856,8 +885,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                 type="number"
                 step="0.0001"
                 min="0.0001"
-                required
-                hint="Use the rate applicable to this QPD quarter."
+                required={!isNotice58}
+                hint={
+                  isNotice58
+                    ? "Optional for Public Notice 58 fixed USD regimes; falls back to your business default if left blank."
+                    : "Prefilled from your business default; adjust if this QPD quarter used a different rate."
+                }
                 value={exchangeRateInput}
                 onChange={(e) => {
                   const raw = e.target.value;
@@ -959,10 +992,42 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       {taxYear > 2026 && (
                         <div className="space-y-3 border-t border-line pt-3">
                           <p className="text-xs font-medium text-ink-soft">Section 13C credit brought forward from the immediately preceding tax year</p>
-                          <CurrencyPairInput label="Prior-year unused credit balance" usdValue={sportsCreditBroughtForwardUsd} zigValue={sportsCreditBroughtForwardZig} onUsdChange={setSportsCreditBroughtForwardUsd} onZigChange={setSportsCreditBroughtForwardZig} />
+                          <CurrencyPairInput
+                            label="Prior-year unused credit balance"
+                            usdValue={sportsCreditBroughtForwardUsd}
+                            zigValue={sportsCreditBroughtForwardZig}
+                            onUsdChange={(val) => {
+                              setSportsCreditBroughtForwardUsd(val);
+                              setSportsCreditBroughtForwardTaxYear((curr) =>
+                                resolveBroughtForwardTaxYear(taxYear, val, sportsCreditBroughtForwardZig, curr)
+                              );
+                            }}
+                            onZigChange={(val) => {
+                              setSportsCreditBroughtForwardZig(val);
+                              setSportsCreditBroughtForwardTaxYear((curr) =>
+                                resolveBroughtForwardTaxYear(taxYear, sportsCreditBroughtForwardUsd, val, curr)
+                              );
+                            }}
+                          />
                           {(sportsCreditBroughtForwardUsd > 0 || sportsCreditBroughtForwardZig > 0) && (
                             <>
-                              <Field label="Brought-forward tax year" type="number" required min={2026} max={taxYear - 1} value={sportsCreditBroughtForwardTaxYear ?? taxYear - 1} onChange={(e) => setSportsCreditBroughtForwardTaxYear(Number(e.target.value))} />
+                              <Field
+                                label="Brought-forward tax year"
+                                type="number"
+                                required
+                                min={2026}
+                                max={taxYear - 1}
+                                value={sportsCreditBroughtForwardTaxYear ?? ""}
+                                onChange={(e) => {
+                                  const trimmed = e.target.value.trim();
+                                  if (!trimmed) {
+                                    setSportsCreditBroughtForwardTaxYear(null);
+                                    return;
+                                  }
+                                  const parsed = parseInt(trimmed, 10);
+                                  setSportsCreditBroughtForwardTaxYear(Number.isInteger(parsed) ? parsed : null);
+                                }}
+                              />
                               <Field label="Prior-year tax working-paper reference" required value={sportsCreditBroughtForwardReference} onChange={(e) => setSportsCreditBroughtForwardReference(e.target.value)} />
                             </>
                           )}

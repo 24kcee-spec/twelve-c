@@ -6,7 +6,7 @@ import { CurrencySplitBars } from "@/components/CurrencySplitBars";
 import { Disclosure } from "@/components/ui";
 import { money, percent } from "@/lib/format";
 import { useCountUp } from "@/lib/useCountUp";
-import { QpdResultJson } from "@/lib/types";
+import { QpdResultJson, QpdStoredInput } from "@/lib/types";
 import { getConfirmedPaidAmounts, QUARTER_DATES, startOfDay } from "@/lib/qpdStatus";
 
 const RETURN_DATES = ["20 Mar", "20 Jun", "20 Sep", "15 Dec"];
@@ -91,6 +91,7 @@ type PaneId = "breakdown" | "split" | "schedule";
 
 export function ResultsPanel({
   result,
+  input,
   taxYear,
   actualUsdPaid,
   actualZigPaid,
@@ -98,6 +99,7 @@ export function ResultsPanel({
   paymentsSlot,
 }: {
   result: QpdResultJson;
+  input?: QpdStoredInput;
   taxYear: number;
   actualUsdPaid?: number | null;
   actualZigPaid?: number | null;
@@ -131,6 +133,46 @@ export function ResultsPanel({
   else if (currentOverdue) currentStatus = "overdue";
   else currentStatus = "active";
 
+  const isCapped = result.payment_ratio_usd === 0.5 && result.usd_ratio !== 0.5;
+  const ruleMode =
+    result.rule_mode ??
+    (result.usd_ratio === 0 && result.zig_ratio === 0
+      ? "zero_income"
+      : result.usd_ratio > 0.5
+        ? "50_50_basis"
+        : "currency_of_trade");
+  const isNotice58 = ruleMode === "notice58_fixed_quarterly";
+  const hasSportsCredit =
+    (result.sports_credit_applied_usd ?? 0) > 0 ||
+    (result.sports_credit_applied_zig ?? 0) > 0 ||
+    (result.sports_credit_carried_forward_usd ?? 0) > 0 ||
+    (result.sports_credit_carried_forward_zig ?? 0) > 0 ||
+    (result.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
+    (result.sports_credit_added_to_assessed_loss_zig ?? 0) > 0;
+
+  const whtUsd = input?.withholding_credits_usd ?? 0;
+  const whtZig = input?.withholding_credits_zig ?? 0;
+
+  // Effective rates, derived from actual figures or stored input_json rather
+  // than hardcoded — stays accurate across 0%/15%/17.5%/20%/25% regimes.
+  const taxRatePct =
+    result.taxable_profit_usd > 0
+      ? (result.tax_payable_usd / result.taxable_profit_usd) * 100
+      : result.taxable_profit_zig > 0
+        ? (result.tax_payable_zig / result.taxable_profit_zig) * 100
+        : input?.tax_rate !== undefined
+          ? input.tax_rate * 100
+          : null;
+  const aidsRatePct =
+    result.tax_payable_usd > 0
+      ? (result.aids_levy_usd / result.tax_payable_usd) * 100
+      : result.tax_payable_zig > 0
+        ? (result.aids_levy_zig / result.tax_payable_zig) * 100
+        : input?.aids_levy_rate !== undefined
+          ? input.aids_levy_rate * 100
+          : null;
+
+  const fallbackTaxRatio = 1 / (1 + (aidsRatePct ?? 3) / 100);
   const scheduleRows = result.schedule.map((inst, i) => {
     const isCurrentQuarter = i === currentQuarterIdx;
     const taxRatio =
@@ -138,7 +180,7 @@ export function ResultsPanel({
         ? result.tax_payable_usd / result.total_tax_usd
         : result.total_tax_zig > 0
           ? result.tax_payable_zig / result.total_tax_zig
-          : 1 / 1.03;
+          : fallbackTaxRatio;
     const incomeTaxUsd = inst.income_tax_usd ?? Math.round(inst.usd * taxRatio * 100) / 100;
     const aidsLevyUsd = inst.aids_levy_usd ?? Math.max(0, Math.round((inst.usd - incomeTaxUsd) * 100) / 100);
     const incomeTaxZig = inst.income_tax_zig ?? Math.round(inst.zig * taxRatio * 100) / 100;
@@ -158,39 +200,8 @@ export function ResultsPanel({
     };
   });
 
-  const isCapped = result.payment_ratio_usd === 0.5 && result.usd_ratio !== 0.5;
-  const ruleMode =
-    result.rule_mode ??
-    (result.usd_ratio === 0 && result.zig_ratio === 0
-      ? "zero_income"
-      : result.usd_ratio > 0.5
-        ? "50_50_basis"
-        : "currency_of_trade");
-  const isNotice58 = ruleMode === "notice58_fixed_quarterly";
-  const hasSportsCredit =
-    (result.sports_credit_applied_usd ?? 0) > 0 ||
-    (result.sports_credit_applied_zig ?? 0) > 0 ||
-    (result.sports_credit_carried_forward_usd ?? 0) > 0 ||
-    (result.sports_credit_carried_forward_zig ?? 0) > 0 ||
-    (result.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
-    (result.sports_credit_added_to_assessed_loss_zig ?? 0) > 0;
-
-  // Effective rates, derived from the actual figures rather than
-  // hardcoded - a business's tax_rate/aids_levy_rate are configurable, so
-  // this stays correct even if the ZIMRA defaults are overridden. Falls
-  // back to whichever currency has a non-zero base to divide by.
-  const taxRatePct =
-    result.taxable_profit_usd > 0
-      ? (result.tax_payable_usd / result.taxable_profit_usd) * 100
-      : result.taxable_profit_zig > 0
-        ? (result.tax_payable_zig / result.taxable_profit_zig) * 100
-        : null;
-  const aidsRatePct =
-    result.tax_payable_usd > 0
-      ? (result.aids_levy_usd / result.tax_payable_usd) * 100
-      : result.tax_payable_zig > 0
-        ? (result.aids_levy_zig / result.tax_payable_zig) * 100
-        : null;
+  const notice58PerQuarterUsd = result.schedule[0]?.usd ?? result.net_payable_usd;
+  const fmtRatePct = (pct: number) => `${Number(pct.toFixed(2))}%`;
 
   const panes: { id: PaneId; code: string; label: string }[] = [
     { id: "breakdown", code: "W1", label: "Breakdown" },
@@ -235,14 +246,18 @@ export function ResultsPanel({
           </div>
         </div>
         <div className="col-span-2 border-t border-ink/15 px-4 py-3 sm:col-span-1 sm:border-l sm:border-t-0 sm:px-5 sm:py-4">
-          <div className="text-xs text-ink-faint">Cumulative target reached</div>
+          <div className="text-xs text-ink-faint">
+            {isNotice58 ? "Public Notice 58 fixed" : "Cumulative target reached"}
+          </div>
           <div className="mt-1 font-display text-2xl font-medium tabular-nums text-ink">
-            {percent(result.cumulative_percentage)}
+            {isNotice58 ? `${result.quarter} of 4 QPDs` : percent(result.cumulative_percentage)}
           </div>
           <div className="mt-2 h-[3px] overflow-hidden rounded-full bg-line">
             <div
               className="h-full bg-ink"
-              style={{ width: `${Math.min(100, result.cumulative_percentage * 100)}%` }}
+              style={{
+                width: `${Math.min(100, isNotice58 ? result.quarter * 25 : result.cumulative_percentage * 100)}%`,
+              }}
             />
           </div>
         </div>
@@ -281,50 +296,92 @@ export function ResultsPanel({
                   <span className="w-32 text-right sm:w-36">ZiG</span>
                 </div>
               </div>
-              <div>
-                <SectionLabel>Income</SectionLabel>
-                <Row label="Adjusted income" usd={result.adjusted_income_usd} zig={result.adjusted_income_zig} />
-                <SectionLabel>Deductions</SectionLabel>
-                <Row
-                  label="Adjusted deductions"
-                  usd={result.adjusted_deductions_usd}
-                  zig={result.adjusted_deductions_zig}
-                  muted
-                />
-                <SectionLabel>Computation</SectionLabel>
-                <Row label="Taxable profit" usd={result.taxable_profit_usd} zig={result.taxable_profit_zig} strong />
-                {hasSportsCredit && (
-                  <>
+              {isNotice58 ? (
+                <div>
+                  <SectionLabel>Public Notice 58 fixed assessment</SectionLabel>
+                  <Row label="Fixed quarterly charge" usd={notice58PerQuarterUsd} zig={0} />
+                  <Row
+                    label="Annual fixed obligation (4 QPDs)"
+                    usd={result.total_tax_usd}
+                    zig={0}
+                    muted
+                  />
+                  <SectionLabel>Instalment reconciliation</SectionLabel>
+                  <Row
+                    label={`Cumulative obligation through Q${result.quarter}`}
+                    usd={result.cumulative_due_usd}
+                    zig={0}
+                  />
+                  <Row label="Less confirmed prior paid" usd={result.previous_paid_usd} zig={0} muted />
+                  <Row label="Net payable now" usd={result.net_payable_usd} zig={0} strong />
+                </div>
+              ) : (
+                <div>
+                  <SectionLabel>Income</SectionLabel>
+                  <Row label="Adjusted income" usd={result.adjusted_income_usd} zig={result.adjusted_income_zig} />
+                  <SectionLabel>Deductions</SectionLabel>
+                  <Row
+                    label="Adjusted deductions"
+                    usd={result.adjusted_deductions_usd}
+                    zig={result.adjusted_deductions_zig}
+                    muted
+                  />
+                  <SectionLabel>Computation</SectionLabel>
+                  <Row label="Taxable profit" usd={result.taxable_profit_usd} zig={result.taxable_profit_zig} strong />
+                  {hasSportsCredit && (
+                    <>
+                      <Row
+                        label="Section 13C credit applied"
+                        usd={result.sports_credit_applied_usd ?? 0}
+                        zig={result.sports_credit_applied_zig ?? 0}
+                        muted
+                      />
+                      {((result.sports_credit_carried_forward_usd ?? 0) > 0 ||
+                        (result.sports_credit_carried_forward_zig ?? 0) > 0) && (
+                        <Row
+                          label="Section 13C excess credit c/f"
+                          usd={result.sports_credit_carried_forward_usd ?? 0}
+                          zig={result.sports_credit_carried_forward_zig ?? 0}
+                          muted
+                        />
+                      )}
+                      {((result.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
+                        (result.sports_credit_added_to_assessed_loss_zig ?? 0) > 0) && (
+                        <Row
+                          label="Section 13C added to assessed loss"
+                          usd={result.sports_credit_added_to_assessed_loss_usd ?? 0}
+                          zig={result.sports_credit_added_to_assessed_loss_zig ?? 0}
+                          muted
+                        />
+                      )}
+                    </>
+                  )}
+                  <Row label="Tax payable" usd={result.tax_payable_usd} zig={result.tax_payable_zig} muted />
+                  <Row label="AIDS levy" usd={result.aids_levy_usd} zig={result.aids_levy_zig} muted />
+                  <Row label="Total tax due (annual)" usd={result.total_tax_usd} zig={result.total_tax_zig} strong />
+                  <SectionLabel>Instalment reconciliation</SectionLabel>
+                  <Row
+                    label={`Cumulative target (${percent(result.cumulative_percentage)})`}
+                    usd={result.cumulative_due_usd}
+                    zig={result.cumulative_due_zig}
+                  />
+                  <Row
+                    label="Less confirmed prior paid"
+                    usd={result.previous_paid_usd}
+                    zig={result.previous_paid_zig}
+                    muted
+                  />
+                  {(whtUsd > 0 || whtZig > 0) && (
                     <Row
-                      label="Section 13C credit applied"
-                      usd={result.sports_credit_applied_usd ?? 0}
-                      zig={result.sports_credit_applied_zig ?? 0}
+                      label="Less withholding tax credits"
+                      usd={whtUsd}
+                      zig={whtZig}
                       muted
                     />
-                    {((result.sports_credit_carried_forward_usd ?? 0) > 0 ||
-                      (result.sports_credit_carried_forward_zig ?? 0) > 0) && (
-                      <Row
-                        label="Section 13C excess credit c/f"
-                        usd={result.sports_credit_carried_forward_usd ?? 0}
-                        zig={result.sports_credit_carried_forward_zig ?? 0}
-                        muted
-                      />
-                    )}
-                    {((result.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
-                      (result.sports_credit_added_to_assessed_loss_zig ?? 0) > 0) && (
-                      <Row
-                        label="Section 13C added to assessed loss"
-                        usd={result.sports_credit_added_to_assessed_loss_usd ?? 0}
-                        zig={result.sports_credit_added_to_assessed_loss_zig ?? 0}
-                        muted
-                      />
-                    )}
-                  </>
-                )}
-                <Row label="Tax payable" usd={result.tax_payable_usd} zig={result.tax_payable_zig} muted />
-                <Row label="AIDS levy" usd={result.aids_levy_usd} zig={result.aids_levy_zig} muted />
-                <Row label="Total tax due" usd={result.total_tax_usd} zig={result.total_tax_zig} strong />
-              </div>
+                  )}
+                  <Row label="Net payable now" usd={result.net_payable_usd} zig={result.net_payable_zig} strong />
+                </div>
+              )}
 
               <div className="mt-4 border-t border-line pt-1">
                 <Disclosure summary="How was this calculated?">
@@ -332,7 +389,7 @@ export function ResultsPanel({
                     <ol className="list-decimal space-y-2 pl-4 text-xs leading-relaxed text-ink-soft">
                       <li>
                         Public Notice 58 of 2026 applies a fixed quarterly provisional tax obligation of{" "}
-                        {money(result.schedule[0]?.usd ?? result.net_payable_usd, "USD")} per QPD for the selected
+                        {money(notice58PerQuarterUsd, "USD")} per QPD for the selected
                         unregistered trader category (not derived from estimated profits or the 10%/35%/65%/100% schedule).
                       </li>
                       <li>
@@ -393,8 +450,12 @@ export function ResultsPanel({
                       cumulatively.
                     </li>
                     <li>
-                      Net payable now = cumulative due − {money(result.previous_paid_usd, "USD")} /{" "}
-                      {money(result.previous_paid_zig, "ZIG")} already paid in prior quarters ={" "}
+                      Net payable now = cumulative due &minus; {money(result.previous_paid_usd, "USD")} /{" "}
+                      {money(result.previous_paid_zig, "ZIG")} confirmed prior paid
+                      {(whtUsd > 0 || whtZig > 0) && (
+                        <> &minus; {money(whtUsd, "USD")} / {money(whtZig, "ZIG")} withholding credits</>
+                      )}{" "}
+                      ={" "}
                       <span className="font-medium text-ink">
                         {money(result.net_payable_usd, "USD")} / {money(result.net_payable_zig, "ZIG")}
                       </span>
@@ -423,7 +484,13 @@ export function ResultsPanel({
           {pane === "schedule" && (
             <div className="fade-in-up">
               <div className="mb-2 text-xs text-ink-faint">
-                Full-year projection, showing TaRMS Return due date, Payment due date, and Income Tax (25%) + AIDS Levy (3%) split
+                {isNotice58
+                  ? `Public Notice 58 fixed quarterly USD schedule (${money(notice58PerQuarterUsd, "USD")} per QPD, no profit-based Income Tax or AIDS Levy split)`
+                  : `Full-year projection, showing TaRMS Return due date, Payment due date, and ${
+                      taxRatePct !== null && aidsRatePct !== null
+                        ? `Income Tax (${fmtRatePct(taxRatePct)}) + AIDS Levy (${fmtRatePct(aidsRatePct)}) split`
+                        : "Income Tax + AIDS Levy split"
+                    }`}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[600px] border-collapse text-sm">
@@ -431,9 +498,13 @@ export function ResultsPanel({
                     <tr className="border-b border-ink/15 text-left text-xs text-ink-faint">
                       <th className="py-2 pr-3 font-medium">Qtr</th>
                       <th className="py-2 pr-3 font-medium">Return / Pay</th>
-                      <th className="py-2 pr-3 font-medium">Cumulative</th>
-                      <th className="py-2 pr-3 text-right font-medium">USD (IT + AL)</th>
-                      <th className="py-2 pr-3 text-right font-medium">ZiG (IT + AL)</th>
+                      <th className="py-2 pr-3 font-medium">{isNotice58 ? "Share" : "Cumulative"}</th>
+                      <th className="py-2 pr-3 text-right font-medium">
+                        {isNotice58 ? "Fixed USD" : "USD (IT + AL)"}
+                      </th>
+                      <th className="py-2 pr-3 text-right font-medium">
+                        {isNotice58 ? "ZiG" : "ZiG (IT + AL)"}
+                      </th>
                       <th className="py-2 pl-3 font-medium">Status</th>
                     </tr>
                   </thead>
@@ -458,15 +529,19 @@ export function ResultsPanel({
                           </td>
                           <td className="py-2.5 pr-3 text-right align-top tabular-nums">
                             <div className="font-medium text-brass">{money(row.amountUsd, "USD")}</div>
-                            <div className="text-[11px] text-ink-faint">
-                              {money(row.incomeTaxUsd, "USD")} + {money(row.aidsLevyUsd, "USD")}
-                            </div>
+                            {!isNotice58 && (
+                              <div className="text-[11px] text-ink-faint">
+                                {money(row.incomeTaxUsd, "USD")} + {money(row.aidsLevyUsd, "USD")}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 pr-3 text-right align-top tabular-nums">
                             <div className="font-medium text-zig">{money(row.amountZig, "ZIG")}</div>
-                            <div className="text-[11px] text-ink-faint">
-                              {money(row.incomeTaxZig, "ZIG")} + {money(row.aidsLevyZig, "ZIG")}
-                            </div>
+                            {!isNotice58 && (
+                              <div className="text-[11px] text-ink-faint">
+                                {money(row.incomeTaxZig, "ZIG")} + {money(row.aidsLevyZig, "ZIG")}
+                              </div>
+                            )}
                           </td>
                           <td className={`py-2.5 pl-3 align-top ${meta.className}`}>
                             <StatusIcon kind={meta.icon} /> <span className="align-middle">{meta.label}</span>

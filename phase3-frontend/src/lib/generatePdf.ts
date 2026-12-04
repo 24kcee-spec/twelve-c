@@ -114,17 +114,28 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
           ? "Par. 1B (Currency of trade · PN 17/36/58 of 2026)"
           : "Zero income (separated by currency)";
 
+  const isNotice58 = r.rule_mode === "notice58_fixed_quarterly";
+  const notice58PerQuarterUsd = r.schedule[0]?.usd ?? r.net_payable_usd;
+  const whtUsd = input.withholding_credits_usd ?? 0;
+  const whtZig = input.withholding_credits_zig ?? 0;
+
   // --- Rates applied ---
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
     head: [["Rates & basis applied", "Value"]],
-    body: [
-      ["Assessment basis", ruleModeLabel],
-      ["Exchange rate (ZiG per USD)", String(exchangeRate)],
-      ["Corporate tax rate", percent(taxRate)],
-      ["AIDS levy (on tax payable)", percent(aidsLevyRate)],
-    ],
+    body: isNotice58
+      ? [
+          ["Assessment basis", ruleModeLabel],
+          ["Fixed quarterly charge", money(notice58PerQuarterUsd, IS_USD)],
+          ["Exchange rate (reference)", String(exchangeRate)],
+        ]
+      : [
+          ["Assessment basis", ruleModeLabel],
+          ["Exchange rate (ZiG per USD)", String(exchangeRate)],
+          ["Income tax rate", percent(taxRate, 2)],
+          ["AIDS levy (on tax payable)", percent(aidsLevyRate, 2)],
+        ],
     theme: "plain",
     styles: bodyStyles,
     headStyles: sectionHeadStyles,
@@ -137,22 +148,49 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   // @ts-expect-error - jspdf-autotable attaches this at runtime
   y = doc.lastAutoTable.finalY + 24;
 
-  // --- Adjusted computation ---
+  // --- Adjusted computation & instalment reconciliation ---
+  const hasSportsCredit =
+    (r.sports_credit_applied_usd ?? 0) > 0 ||
+    (r.sports_credit_applied_zig ?? 0) > 0 ||
+    (r.sports_credit_carried_forward_usd ?? 0) > 0 ||
+    (r.sports_credit_carried_forward_zig ?? 0) > 0 ||
+    (r.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
+    (r.sports_credit_added_to_assessed_loss_zig ?? 0) > 0;
+
+  const computationRows: string[][] = isNotice58
+    ? [
+        ["Fixed quarterly obligation", money(notice58PerQuarterUsd, IS_USD), money(0, IS_ZIG)],
+        ["Annual fixed obligation (4 QPDs)", money(r.total_tax_usd, IS_USD), money(0, IS_ZIG)],
+        [`Cumulative obligation through Q${r.quarter}`, money(r.cumulative_due_usd, IS_USD), money(0, IS_ZIG)],
+        ["Less confirmed prior QPDs paid", money(r.previous_paid_usd, IS_USD), money(0, IS_ZIG)],
+      ]
+    : [
+        ["Adjusted income", money(r.adjusted_income_usd, IS_USD), money(r.adjusted_income_zig, IS_ZIG)],
+        ["Adjusted deductions", money(r.adjusted_deductions_usd, IS_USD), money(r.adjusted_deductions_zig, IS_ZIG)],
+        ["Taxable profit", money(r.taxable_profit_usd, IS_USD), money(r.taxable_profit_zig, IS_ZIG)],
+        ...(hasSportsCredit
+          ? [
+              ["Section 13C credit applied", money(r.sports_credit_applied_usd ?? 0, IS_USD), money(r.sports_credit_applied_zig ?? 0, IS_ZIG)],
+              ["Excess Section 13C credit to carry forward", money(r.sports_credit_carried_forward_usd ?? 0, IS_USD), money(r.sports_credit_carried_forward_zig ?? 0, IS_ZIG)],
+              ["Section 13C credit added to assessed loss", money(r.sports_credit_added_to_assessed_loss_usd ?? 0, IS_USD), money(r.sports_credit_added_to_assessed_loss_zig ?? 0, IS_ZIG)],
+            ]
+          : []),
+        ["Tax payable", money(r.tax_payable_usd, IS_USD), money(r.tax_payable_zig, IS_ZIG)],
+        ["AIDS levy", money(r.aids_levy_usd, IS_USD), money(r.aids_levy_zig, IS_ZIG)],
+        ["Total tax due (annual)", money(r.total_tax_usd, IS_USD), money(r.total_tax_zig, IS_ZIG)],
+        [`Cumulative target (${percent(r.cumulative_percentage)})`, money(r.cumulative_due_usd, IS_USD), money(r.cumulative_due_zig, IS_ZIG)],
+        ["Less confirmed prior QPDs paid", money(r.previous_paid_usd, IS_USD), money(r.previous_paid_zig, IS_ZIG)],
+        ...(whtUsd > 0 || whtZig > 0
+          ? [["Less withholding tax credits", money(whtUsd, IS_USD), money(whtZig, IS_ZIG)]]
+          : []),
+      ];
+
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
-    head: [["Adjusted computation", "USD", "ZiG"]],
-    body: [
-      ["Adjusted income", money(r.adjusted_income_usd, IS_USD), money(r.adjusted_income_zig, IS_ZIG)],
-      ["Adjusted deductions", money(r.adjusted_deductions_usd, IS_USD), money(r.adjusted_deductions_zig, IS_ZIG)],
-      ["Taxable profit", money(r.taxable_profit_usd, IS_USD), money(r.taxable_profit_zig, IS_ZIG)],
-      ["Section 13C credit applied", money(r.sports_credit_applied_usd ?? 0, IS_USD), money(r.sports_credit_applied_zig ?? 0, IS_ZIG)],
-      ["Tax payable after Section 13C credit", money(r.tax_payable_usd, IS_USD), money(r.tax_payable_zig, IS_ZIG)],
-      ["Excess Section 13C credit to carry forward", money(r.sports_credit_carried_forward_usd ?? 0, IS_USD), money(r.sports_credit_carried_forward_zig ?? 0, IS_ZIG)],
-      ["Section 13C credit added to assessed loss", money(r.sports_credit_added_to_assessed_loss_usd ?? 0, IS_USD), money(r.sports_credit_added_to_assessed_loss_zig ?? 0, IS_ZIG)],
-      ["AIDS levy", money(r.aids_levy_usd, IS_USD), money(r.aids_levy_zig, IS_ZIG)],
-    ],
-    foot: [["Total tax due", money(r.total_tax_usd, IS_USD), money(r.total_tax_zig, IS_ZIG)]],
+    head: [[isNotice58 ? "Public Notice 58 obligation" : "Adjusted computation", "USD", "ZiG"]],
+    body: computationRows,
+    foot: [["Net payable now", money(r.net_payable_usd, IS_USD), money(r.net_payable_zig, IS_ZIG)]],
     theme: "plain",
     styles: bodyStyles,
     headStyles: sectionHeadStyles,
@@ -169,7 +207,7 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
       ? r.tax_payable_usd / r.total_tax_usd
       : r.total_tax_zig > 0
         ? r.tax_payable_zig / r.total_tax_zig
-        : 1 / 1.03;
+        : 1 / (1 + aidsLevyRate);
 
   const scheduleRows = r.schedule.map((inst, i) => {
     const usdBalance = inst.usd_balance ?? inst.usd - (inst.usd_paid ?? 0);
@@ -185,8 +223,12 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
       `Q${i + 1}`,
       `Ret ${retDate}\nPay ${payDate}`,
       `${Math.round(inst.percentage * 100)}%`,
-      `${money(inst.usd, IS_USD)}\n(IT ${money(itUsd, IS_USD)} + AL ${money(alUsd, IS_USD)})`,
-      `${money(inst.zig, IS_ZIG)}\n(IT ${money(itZig, IS_ZIG)} + AL ${money(alZig, IS_ZIG)})`,
+      isNotice58
+        ? money(inst.usd, IS_USD)
+        : `${money(inst.usd, IS_USD)}\n(IT ${money(itUsd, IS_USD)} + AL ${money(alUsd, IS_USD)})`,
+      isNotice58
+        ? money(inst.zig, IS_ZIG)
+        : `${money(inst.zig, IS_ZIG)}\n(IT ${money(itZig, IS_ZIG)} + AL ${money(alZig, IS_ZIG)})`,
       paid ? "Paid" : `${money(usdBalance, IS_USD)} / ${money(zigBalance, IS_ZIG)}`,
     ];
   });
@@ -194,7 +236,14 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
-    head: [["QPD", "Return / Pay", "%", "USD (IT + AL)", "ZiG (IT + AL)", "Balance"]],
+    head: [[
+      "QPD",
+      "Return / Pay",
+      isNotice58 ? "Share" : "%",
+      isNotice58 ? "Fixed USD" : "USD (IT + AL)",
+      isNotice58 ? "ZiG" : "ZiG (IT + AL)",
+      "Balance",
+    ]],
     body: scheduleRows,
     theme: "plain",
     styles: { ...bodyStyles, fontSize: 8.5 },

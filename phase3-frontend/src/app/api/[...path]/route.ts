@@ -1249,7 +1249,18 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         if (!Number.isFinite(usdSales) || !Number.isFinite(zigSales) || usdSales < 0 || zigSales < 0) {
           return jsonError(422, "Sales figures must be non-negative finite numbers");
         }
-        const exchangeRate = Number(body.exchange_rate);
+        const isNotice58Business = business.special_qpd_case === "notice58_unregistered_trade";
+        const hasExplicitRate =
+          body.exchange_rate !== undefined &&
+          body.exchange_rate !== null &&
+          String(body.exchange_rate).trim() !== "";
+        let exchangeRate = hasExplicitRate ? Number(body.exchange_rate) : NaN;
+        if (!hasExplicitRate && isNotice58Business) {
+          exchangeRate =
+            Number.isFinite(business.default_exchange_rate) && business.default_exchange_rate > 0
+              ? business.default_exchange_rate
+              : 26.8;
+        }
         if (!Number.isFinite(exchangeRate) || !(exchangeRate > 0)) {
           return jsonError(422, "Enter the quarterly average auction exchange rate for this QPD.");
         }

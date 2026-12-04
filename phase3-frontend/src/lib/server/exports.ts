@@ -92,8 +92,9 @@ export function buildWorkingPapersPdf(
 
   const rows = quarters.map((q) => {
     const r = q.calc?.result_json;
+    const isNotice58 = r?.rule_mode === "notice58_fixed_quarterly";
     const basis =
-      r?.rule_mode === "notice58_fixed_quarterly"
+      isNotice58
         ? "Notice 58 fixed"
         : r?.rule_mode === "50_50_basis"
           ? "Par. 1A 50:50"
@@ -105,9 +106,11 @@ export function buildWorkingPapersPdf(
     return [
       `${q.quarterLabel}${basis !== "—" ? `\n(${basis})` : ""}`,
       `Ret ${q.returnDate}\nPay ${q.dueDate}`,
-      r ? `${Math.round(r.cumulative_percentage * 100)}%` : "—",
+      r ? (isNotice58 ? "Fixed" : `${Math.round(r.cumulative_percentage * 100)}%`) : "—",
       r
-        ? `${fmtMoney(r.total_tax_usd, "USD")} (IT ${fmtMoney(r.tax_payable_usd, "USD")})\n${fmtMoney(r.total_tax_zig, "ZIG")} (IT ${fmtMoney(r.tax_payable_zig, "ZIG")})`
+        ? isNotice58
+          ? `${fmtMoney(r.total_tax_usd, "USD")} annual\n(${fmtMoney(r.schedule[0]?.usd ?? r.net_payable_usd, "USD")}/QPD)`
+          : `${fmtMoney(r.total_tax_usd, "USD")} (IT ${fmtMoney(r.tax_payable_usd, "USD")})\n${fmtMoney(r.total_tax_zig, "ZIG")} (IT ${fmtMoney(r.tax_payable_zig, "ZIG")})`
         : "—",
       r ? `${fmtMoney(r.cumulative_due_usd, "USD")}\n${fmtMoney(r.cumulative_due_zig, "ZIG")}` : "—",
       q.calc
@@ -313,6 +316,11 @@ export function buildWorkingPapersWorkbook(
       "Prior Confirmed ZiG",
       "Section 13C Applied USD",
       "Section 13C Applied ZiG",
+      "Rule Mode",
+      "Fixed QPD USD",
+      "Confirmed Paid USD",
+      "Confirmed Paid ZiG",
+      "Payment Confirmed Date",
     ],
   ];
   const wpRows: CellValue[][] = [
@@ -373,6 +381,18 @@ export function buildWorkingPapersWorkbook(
         Math.max(0, inp.zig_expenses.capital_allowances)
       : 0;
 
+    const isNotice58 = res?.rule_mode === "notice58_fixed_quarterly";
+    const fixedQpdUsd = isNotice58
+      ? (res?.schedule?.[0]?.usd ?? res?.net_payable_usd ?? 0)
+      : 0;
+    const confirmedUsd = q.calc?.payment_confirmed_at ? (q.calc.actual_usd_paid ?? 0) : 0;
+    const confirmedZig = q.calc?.payment_confirmed_at ? (q.calc.actual_zig_paid ?? 0) : 0;
+    const confirmedDate = q.calc?.payment_confirmed_at
+      ? q.calc.payment_confirmed_at.slice(0, 10)
+      : q.hasCalculation
+        ? "Unconfirmed"
+        : "";
+
     inputsRows.push([
       q.quarterLabel,
       q.returnDate,
@@ -392,9 +412,14 @@ export function buildWorkingPapersWorkbook(
       inp?.previous_qpds_paid_zig ?? 0,
       res?.sports_credit_applied_usd ?? 0,
       res?.sports_credit_applied_zig ?? 0,
+      res?.rule_mode ?? "",
+      fixedQpdUsd,
+      confirmedUsd,
+      confirmedZig,
+      confirmedDate,
     ]);
 
-    const cumPct = res?.cumulative_percentage ?? [0.1, 0.35, 0.65, 1.0][idx];
+    const cumPct = isNotice58 ? 0 : (res?.cumulative_percentage ?? [0.1, 0.35, 0.65, 1.0][idx]);
     const totalUsdEq = `Inputs!G${rNum}+Inputs!H${rNum}/Inputs!D${rNum}`;
     const preSplitLossUsdEq = `Inputs!K${rNum}+Inputs!L${rNum}/Inputs!D${rNum}`;
     const preSplitProfitUsdEq = `MAX(0,(Inputs!G${rNum}-Inputs!I${rNum})+(Inputs!H${rNum}-Inputs!J${rNum})/Inputs!D${rNum}-(${preSplitLossUsdEq}))`;
@@ -404,24 +429,48 @@ export function buildWorkingPapersWorkbook(
       q.returnDate,
       q.dueDate,
       cumPct,
-      { formula: `IF((${totalUsdEq})=0,0,Inputs!G${rNum}/(${totalUsdEq}))` },
-      { formula: `IF((${totalUsdEq})=0,"zero_income",IF(E${rNum}>0.5,"Par. 1A 50:50 basis","Par. 1B Currency of trade"))` },
       {
-        formula: `IF((${totalUsdEq})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEq}),MAX(0,Inputs!G${rNum}-Inputs!I${rNum}-Inputs!K${rNum})))`,
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",1,IF((${totalUsdEq})=0,0,Inputs!G${rNum}/(${totalUsdEq})))`,
       },
       {
-        formula: `IF((${totalUsdEq})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEq})*Inputs!D${rNum},MAX(0,Inputs!H${rNum}-Inputs!J${rNum}-Inputs!L${rNum})))`,
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly","Notice 58 fixed",IF((${totalUsdEq})=0,"zero_income",IF(E${rNum}>0.5,"Par. 1A 50:50 basis","Par. 1B Currency of trade")))`,
       },
-      { formula: `MAX(0,G${rNum}*Inputs!E${rNum}-Inputs!Q${rNum})` },
-      { formula: `I${rNum}*Inputs!F${rNum}` },
-      { formula: `I${rNum}+J${rNum}` },
-      { formula: `MAX(0,H${rNum}*Inputs!E${rNum}-Inputs!R${rNum})` },
-      { formula: `L${rNum}*Inputs!F${rNum}` },
-      { formula: `L${rNum}+M${rNum}` },
-      { formula: `K${rNum}*D${rNum}` },
-      { formula: `N${rNum}*D${rNum}` },
-      { formula: `MAX(0,O${rNum}-Inputs!O${rNum}-Inputs!M${rNum})` },
-      { formula: `MAX(0,P${rNum}-Inputs!P${rNum}-Inputs!N${rNum})` },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,IF((${totalUsdEq})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEq}),MAX(0,Inputs!G${rNum}-Inputs!I${rNum}-Inputs!K${rNum}))))`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,IF((${totalUsdEq})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEq})*Inputs!D${rNum},MAX(0,Inputs!H${rNum}-Inputs!J${rNum}-Inputs!L${rNum}))))`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,G${rNum}*Inputs!E${rNum}-Inputs!Q${rNum}))`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,I${rNum}*Inputs!F${rNum})`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",4*Inputs!T${rNum},I${rNum}+J${rNum})`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,H${rNum}*Inputs!E${rNum}-Inputs!R${rNum}))`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,L${rNum}*Inputs!F${rNum})`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,L${rNum}+M${rNum})`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",${q.quarter}*Inputs!T${rNum},K${rNum}*D${rNum})`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,N${rNum}*D${rNum})`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",MAX(0,O${rNum}-Inputs!O${rNum}),MAX(0,O${rNum}-Inputs!O${rNum}-Inputs!M${rNum}))`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,P${rNum}-Inputs!P${rNum}-Inputs!N${rNum}))`,
+      },
     ]);
   });
 

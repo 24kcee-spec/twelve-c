@@ -29,12 +29,15 @@ const LINE_POINTS = CUM_PCT.map((pct, i) => {
 }).join(" ");
 const LINE_PATH_LENGTH = 110; // safely longer than the actual drawn path
 
-// One full breathing cycle: grow in -> hold (live) -> ease back down -> brief rest -> repeat.
-const GROW_MS = 2600;
-const HOLD_FULL_MS = 2400;
-const SHRINK_MS = 1500;
-const HOLD_EMPTY_MS = 500;
+// One full breathing cycle: settle hold -> subtle gather -> grow in -> settle hold.
+const GROW_MS = 2200;
+const HOLD_FULL_MS = 3200;
+const SHRINK_MS = 1000;
+const HOLD_EMPTY_MS = 200;
 const CYCLE_MS = GROW_MS + HOLD_FULL_MS + SHRINK_MS + HOLD_EMPTY_MS;
+
+const TOTAL_USD = USD_VALUES.reduce((a, b) => a + b, 0);
+const TOTAL_ZIG = ZIG_VALUES.reduce((a, b) => a + b, 0);
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -50,29 +53,10 @@ function easeInOutCubic(t: number): number {
 }
 
 /**
- * AnimatedScheduleReveal — a self-playing, infinitely looping visualization
- * of "the actual schedule" card on the landing page.
- *
- * Layout, top to bottom:
- *  - a running total (USD + ZiG) that counts up in sync with the bar,
- *    paired with a small USD/ZiG convergence marker settling on the 50/50
- *    cap point
- *  - a cumulative sparkline that draws in above the bar, visibly steeper
- *    across Q3-Q4 - proving the "back-loaded" claim before anyone reads a
- *    number
- *  - a slim proportional bar showing the real 10/25/30/35 split
- *  - a caliper-style bracket spanning Q3+Q4 labelled "65% of the year's
- *    tax lands here"
- *  - a 2x2 grid of equal-width stat cards (quarter, date, %, amount) so
- *    the narrow Q1 slice never has to cram real text into a 10%-wide box
- *
- * A contained, low-opacity usd/zig radial glow sits behind everything for
- * depth, fully within this component's own box - no bleed past the card.
- *
- * The whole thing breathes in, holds, eases back down, and repeats
- * forever with no button and no user interaction. Respects
- * prefers-reduced-motion by rendering the final settled frame once, with
- * no looping animation.
+ * AnimatedScheduleReveal — a self-playing visualization of "the actual
+ * schedule" card on the landing page. Starts populated on first paint so
+ * initial load never shows a blank box, then gently breathes the bar and
+ * convergence markers without hiding the stat cards.
  */
 export function AnimatedScheduleReveal() {
   const gradientId = useId();
@@ -89,7 +73,7 @@ export function AnimatedScheduleReveal() {
   const bracketRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<HTMLDivElement[]>([]);
   const rafRef = useRef<number | null>(null);
-  const wasFullRef = useRef(false);
+  const wasFullRef = useRef(true);
 
   const addSegment = (el: HTMLDivElement | null) => {
     if (el && !segmentRefs.current.includes(el)) segmentRefs.current.push(el);
@@ -109,31 +93,31 @@ export function AnimatedScheduleReveal() {
       const easedConverge = easeOutCubic(sConverge);
       if (usdDotRef.current) {
         usdDotRef.current.style.left = `${4 + easedConverge * 44}%`;
-        usdDotRef.current.style.opacity = String(sConverge);
+        usdDotRef.current.style.opacity = String(0.45 + 0.55 * sConverge);
       }
       if (zigDotRef.current) {
         zigDotRef.current.style.left = `${96 - easedConverge * 44}%`;
-        zigDotRef.current.style.opacity = String(sConverge);
+        zigDotRef.current.style.opacity = String(0.45 + 0.55 * sConverge);
       }
       if (capDotRef.current) {
-        capDotRef.current.style.opacity = String(seg(p, 0.22, 0.32));
+        capDotRef.current.style.opacity = String(0.35 + 0.65 * seg(p, 0.22, 0.32));
       }
       if (capLabelRef.current) {
-        capLabelRef.current.style.opacity = String(seg(p, 0.16, 0.3));
+        capLabelRef.current.style.opacity = String(0.7 + 0.3 * seg(p, 0.16, 0.3));
       }
 
-      // Quarter bar segments + running total (driven by the same per-quarter
-      // reveal progress, so the counter climbs exactly as each block fills)
+      // Quarter bar segments + running total
       let usdTotal = 0;
       let zigTotal = 0;
       segmentRefs.current.forEach((el, i) => {
-        const start = 0.3 + i * 0.1;
-        const local = easeOutCubic(seg(p, start, start + 0.22));
+        const start = 0.25 + i * 0.1;
+        const local = easeOutCubic(seg(p, start, start + 0.24));
         const pct = QUARTERS[i].pct * 100;
-        el.style.flexGrow = String(pct * local || 0.001);
-        el.style.opacity = String(local);
-        usdTotal += USD_VALUES[i] * local;
-        zigTotal += ZIG_VALUES[i] * local;
+        const vis = 0.22 + 0.78 * local;
+        el.style.flexGrow = String(pct * vis);
+        el.style.opacity = String(0.45 + 0.55 * local);
+        usdTotal += USD_VALUES[i] * vis;
+        zigTotal += ZIG_VALUES[i] * vis;
       });
       if (totalUsdRef.current) {
         totalUsdRef.current.textContent = money(usdTotal, "USD");
@@ -142,8 +126,8 @@ export function AnimatedScheduleReveal() {
         totalZigRef.current.textContent = money(zigTotal, "ZIG");
       }
 
-      // Cumulative sparkline draw-in
-      const lineReveal = easeOutCubic(seg(p, 0.05, 0.85));
+      // Cumulative sparkline draw-in (keep baseline trace visible so never empty)
+      const lineReveal = 0.25 + 0.75 * easeOutCubic(seg(p, 0.05, 0.85));
       if (lineRef.current) {
         lineRef.current.style.strokeDasharray = String(LINE_PATH_LENGTH);
         lineRef.current.style.strokeDashoffset = String(
@@ -151,20 +135,20 @@ export function AnimatedScheduleReveal() {
         );
       }
       if (lineDotRef.current) {
-        lineDotRef.current.style.opacity = String(seg(p, 0.78, 0.9));
+        lineDotRef.current.style.opacity = String(0.35 + 0.65 * seg(p, 0.78, 0.9));
       }
 
-      // 65% bracket annotation
+      // 65% bracket annotation stays readable throughout
       if (bracketRef.current) {
-        bracketRef.current.style.opacity = String(seg(p, 0.58, 0.74));
+        bracketRef.current.style.opacity = String(0.75 + 0.25 * seg(p, 0.4, 0.74));
       }
 
-      // Stat card grid
+      // Stat card grid stays crisp without dropping into an empty void
       cardRefs.current.forEach((el, i) => {
-        const start = 0.66 + i * 0.06;
-        const local = seg(p, start, start + 0.2);
-        el.style.opacity = String(local);
-        el.style.transform = `translateY(${(1 - local) * 6}px)`;
+        const start = 0.45 + i * 0.06;
+        const local = seg(p, start, start + 0.22);
+        el.style.opacity = String(0.84 + 0.16 * local);
+        el.style.transform = `translateY(${(1 - local) * 2}px)`;
       });
     };
 
@@ -173,7 +157,8 @@ export function AnimatedScheduleReveal() {
       return;
     }
 
-    const startTime = performance.now();
+    // Offset by GROW_MS so first paint starts in the full settled HOLD_FULL_MS window.
+    const startTime = performance.now() - GROW_MS;
 
     const tick = (now: number) => {
       const elapsed = (now - startTime) % CYCLE_MS;
@@ -222,13 +207,13 @@ export function AnimatedScheduleReveal() {
               ref={totalUsdRef}
               className="font-display text-2xl leading-none text-ink tabular-nums"
             >
-              $0.00
+              {money(TOTAL_USD, "USD")}
             </span>
             <span
               ref={totalZigRef}
               className="text-[11px] text-ink-faint tabular-nums"
             >
-              ZiG 0.00
+              {money(TOTAL_ZIG, "ZIG")}
             </span>
           </div>
         </div>
@@ -237,7 +222,7 @@ export function AnimatedScheduleReveal() {
           <span
             ref={capLabelRef}
             className="font-mono text-[9px] uppercase tracking-[0.12em] text-ink-faint"
-            style={{ opacity: 0 }}
+            style={{ opacity: 1 }}
           >
             50 / 50 basis · PN 17/36/58 of 2026
           </span>
@@ -246,17 +231,17 @@ export function AnimatedScheduleReveal() {
             <div
               ref={usdDotRef}
               className="absolute top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-usd"
-              style={{ left: "4%", opacity: 0 }}
+              style={{ left: "48%", opacity: 1 }}
             />
             <div
               ref={zigDotRef}
               className="absolute top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-zig"
-              style={{ left: "96%", opacity: 0 }}
+              style={{ left: "52%", opacity: 1 }}
             />
             <div
               ref={capDotRef}
-              className="aqs-cap-dot absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink"
-              style={{ opacity: 0 }}
+              className="aqs-cap-dot aqs-live-on absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink"
+              style={{ opacity: 1 }}
             />
           </div>
         </div>
@@ -285,7 +270,7 @@ export function AnimatedScheduleReveal() {
           vectorEffect="non-scaling-stroke"
           style={{
             strokeDasharray: LINE_PATH_LENGTH,
-            strokeDashoffset: LINE_PATH_LENGTH,
+            strokeDashoffset: 0,
           }}
         />
         <circle
@@ -294,7 +279,7 @@ export function AnimatedScheduleReveal() {
           cy="0"
           r="2.2"
           fill="rgb(var(--color-zig))"
-          style={{ opacity: 0 }}
+          style={{ opacity: 1 }}
         />
       </svg>
 
@@ -305,12 +290,12 @@ export function AnimatedScheduleReveal() {
             key={q.label}
             ref={addSegment}
             className={`${q.fill} h-full`}
-            style={{ flexGrow: 0.001, flexBasis: 0, opacity: 0 }}
+            style={{ flexGrow: q.pct * 100, flexBasis: 0, opacity: 1 }}
           />
         ))}
       </div>
 
-      <div ref={bracketRef} className="mt-3 flex w-full" style={{ opacity: 0 }}>
+      <div ref={bracketRef} className="mt-3 flex w-full" style={{ opacity: 1 }}>
         <div style={{ flexGrow: 0.35, flexBasis: 0 }} />
         <div
           style={{ flexGrow: 0.65, flexBasis: 0 }}
@@ -333,7 +318,7 @@ export function AnimatedScheduleReveal() {
             key={q.label}
             ref={addCard}
             className="rounded-lg border border-line/70 bg-surface/70 px-3 py-2.5 shadow-sm"
-            style={{ opacity: 0 }}
+            style={{ opacity: 1 }}
           >
             <div className="flex items-center gap-1.5">
               <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${q.fill}`} />

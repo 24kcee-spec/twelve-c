@@ -129,6 +129,40 @@ export function computeEffectiveTaxRatePct(taxRatePct: number, aidsLevyPct: numb
   return taxRatePct * (1 + aidsLevyPct / 100);
 }
 
+export function resolveDefaultExchangeRatePrefill(
+  business?: Pick<Business, "default_exchange_rate"> | null
+): number | null {
+  const rate = business?.default_exchange_rate;
+  return rate !== undefined && Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+export function resolveEffectiveExchangeRate(
+  inputRate: number | null,
+  business?: Pick<Business, "default_exchange_rate" | "special_qpd_case"> | null,
+  isNotice58?: boolean
+): number | null {
+  if (inputRate !== null && Number.isFinite(inputRate) && inputRate > 0) {
+    return inputRate;
+  }
+  if (isNotice58 || business?.special_qpd_case === "notice58_unregistered_trade") {
+    return resolveDefaultExchangeRatePrefill(business) ?? 26.8;
+  }
+  return null;
+}
+
+export function resolveBroughtForwardTaxYear(
+  taxYear: number,
+  broughtForwardUsd: number,
+  broughtForwardZig: number,
+  currentValue: number | null
+): number | null {
+  if (taxYear <= 2026) return null;
+  if (broughtForwardUsd > 0 || broughtForwardZig > 0) {
+    return currentValue ?? taxYear - 1;
+  }
+  return currentValue;
+}
+
 export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewResult {
   try {
     // Fail closed when this tax year has no reviewed rule set; do not clone
@@ -140,7 +174,14 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
   if (!Number.isInteger(input.quarter) || input.quarter < 1 || input.quarter > 4) {
     return { ok: false, reason: "Select a valid QPD quarter (1-4)." };
   }
-  if (input.exchangeRate === null || !Number.isFinite(input.exchangeRate) || !(input.exchangeRate > 0)) {
+  const isNotice58 = input.specialQpdCase === "notice58_unregistered_trade";
+  const effectiveExchangeRate =
+    input.exchangeRate !== null && Number.isFinite(input.exchangeRate) && input.exchangeRate > 0
+      ? input.exchangeRate
+      : isNotice58 && input.exchangeRate === null
+        ? 26.8
+        : null;
+  if (effectiveExchangeRate === null || !Number.isFinite(effectiveExchangeRate) || !(effectiveExchangeRate > 0)) {
     return { ok: false, reason: "Exchange rate must be greater than zero to preview." };
   }
   if (input.taxRatePct === null || !Number.isFinite(input.taxRatePct) || input.taxRatePct < 0 || input.taxRatePct > 100) {
@@ -170,7 +211,7 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
       zig_expenses: input.zigExpenses,
       usd_adjustments: usdAdjustments,
       zig_adjustments: zigAdjustments,
-      exchange_rate: input.exchangeRate,
+      exchange_rate: effectiveExchangeRate,
       tax_rate: input.taxRatePct / 100,
       aids_levy_rate: input.aidsLevyPct / 100,
       quarter: input.quarter,
@@ -207,7 +248,7 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
 
     const totalSalesUsdEq =
       Math.max(0, input.usdSales - usdAdjustments.exempt_income + usdAdjustments.recoupments) +
-      Math.max(0, input.zigSales - zigAdjustments.exempt_income + zigAdjustments.recoupments) / input.exchangeRate;
+      Math.max(0, input.zigSales - zigAdjustments.exempt_income + zigAdjustments.recoupments) / effectiveExchangeRate;
     const sumNetDed = (e: CurrencyExpensesIn, a: CurrencyTaxAdjustmentsIn) => {
       const addbacks = a.depreciation + a.unapproved_donations + a.entertainment + a.fines_penalties;
       return (
@@ -221,7 +262,7 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
     };
     const totalDeductionsUsdEq =
       sumNetDed(input.usdExpenses, usdAdjustments) +
-      sumNetDed(input.zigExpenses, zigAdjustments) / input.exchangeRate;
+      sumNetDed(input.zigExpenses, zigAdjustments) / effectiveExchangeRate;
 
     const ruleMode = result.rule_mode ?? (totalSalesUsdEq > 0 && result.usd_ratio > 0.5 ? "50_50_basis" : totalSalesUsdEq > 0 ? "currency_of_trade" : "zero_income");
     const capApplied = ruleMode === "50_50_basis";

@@ -18,6 +18,9 @@ export function EditBusinessModal({
   onSaved: (updated: Business) => void;
 }) {
   const [name, setName] = useState(business.name);
+  const [defaultExchangeRate, setDefaultExchangeRate] = useState(
+    business.default_exchange_rate?.toString() ?? "26.8"
+  );
   const [taxpayerCategory, setTaxpayerCategory] = useState<Business["taxpayer_category"]>(
     business.taxpayer_category ?? "company_or_trust"
   );
@@ -40,6 +43,7 @@ export function EditBusinessModal({
   useEffect(() => {
     if (!open) return;
     setName(business.name);
+    setDefaultExchangeRate(business.default_exchange_rate?.toString() ?? "26.8");
     setTaxpayerCategory(business.taxpayer_category ?? "company_or_trust");
     setSpecialQpdCase(business.special_qpd_case ?? "standard");
     setRegisteredWithZimra(business.registered_with_zimra ?? true);
@@ -100,6 +104,12 @@ export function EditBusinessModal({
       return;
     }
 
+    const parsedRate = Number(defaultExchangeRate);
+    if (!defaultExchangeRate.trim() || !Number.isFinite(parsedRate) || !(parsedRate > 0)) {
+      setError("Enter a valid default exchange rate greater than zero.");
+      return;
+    }
+
     const years = yearsInOperation.trim() ? Number(yearsInOperation) : null;
     const exportPercent = manufacturingExportPercent.trim()
       ? Number(manufacturingExportPercent)
@@ -131,6 +141,7 @@ export function EditBusinessModal({
     try {
       const updated = await api.updateBusiness(business.id, {
         name: trimmedName,
+        default_exchange_rate: parsedRate,
         taxpayer_category: taxpayerCategory,
         special_qpd_case: specialQpdCase,
         registered_with_zimra:
@@ -159,6 +170,16 @@ export function EditBusinessModal({
           required
           value={name}
           onChange={(e) => setName(e.target.value)}
+        />
+        <Field
+          label="Default exchange rate (ZiG per USD)"
+          type="number"
+          step="0.0001"
+          min="0.0001"
+          required
+          hint="Pre-fills new QPD calculations for this business."
+          value={defaultExchangeRate}
+          onChange={(e) => setDefaultExchangeRate(e.target.value)}
         />
         <div className="space-y-2">
           <label

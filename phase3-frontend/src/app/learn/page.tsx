@@ -18,7 +18,7 @@ const ENTITY_TYPES: EntityType[] = [
     name: "Sole Trader",
     who: "One person, trading in their own name, no formal registration with the Companies Registry.",
     liability: "Unlimited — your personal assets are exposed to business debts.",
-    incomeTax: "Personal income tax bands (0%–40%) plus 3% AIDS levy, not the flat company rate.",
+    incomeTax: "Statutorily taxed under personal income tax bands (0%–40%) plus 3% AIDS levy; in Twelve C, individual trade QPDs use your configured flat rate (25% default) + 3% AIDS levy as a provisional estimation aid.",
     notes: "Cheapest and fastest to start, but no separation between you and the business. Still must register with ZIMRA for a TIN and still crosses the VAT threshold like anyone else.",
   },
   {
@@ -55,7 +55,7 @@ const TAX_TYPES: TaxType[] = [
   {
     name: "Income Tax — QPDs",
     appliesTo: "Every registered company, PBC, and any individual with business or investment income outside formal employment — including transport/professional categories migrated from Presumptive Tax on 1 January 2026. This is the tax Twelve C calculates.",
-    rate: "25.75% effective for companies/PBCs (25% + 3% AIDS levy). Individuals use the progressive personal bands instead, also plus the 3% AIDS levy.",
+    rate: "25.75% effective standard corporate rate (25% + 3% AIDS levy), with special reduced or exempt rates (0%, 15%, 17.5%, 20%) for qualifying taxpayer classes and fixed quarterly USD charges for 7 unregistered trader categories under Public Notice 58 of 2026. Individual trade self-assessment is modelled using your configured flat rate + 3% AIDS levy as an estimation aid.",
     due: "TaRMS returns due 20 March, 20 June, 20 September, and 15 December; cumulative payments due 10% by 25 March, 35% by 25 June, 65% by 25 September, and 100% by 20 December.",
   },
   {

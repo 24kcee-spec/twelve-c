@@ -443,6 +443,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
                 </div>
                 <ResultsPanel
                   result={selected.result_json}
+                  input={selected.input_json}
                   taxYear={selected.tax_year}
                   actualUsdPaid={selected.actual_usd_paid}
                   actualZigPaid={selected.actual_zig_paid}

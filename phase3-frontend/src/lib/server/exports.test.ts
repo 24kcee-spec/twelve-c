@@ -1,0 +1,184 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import zlib from "zlib";
+import {
+  buildQuarterExportData,
+  buildWorkingPapersPdf,
+  buildWorkingPapersWorkbook,
+} from "./exports";
+import type { StoredCalculation } from "./store";
+import { emptyExpenses, type QpdStoredInput } from "../types";
+import { calculateQpd } from "../zimraMath";
+
+function extractZipEntries(zipBuf: Buffer): Map<string, string> {
+  const entries = new Map<string, string>();
+  let offset = 0;
+  while (offset + 30 <= zipBuf.length) {
+    const sig = zipBuf.readUInt32LE(offset);
+    if (sig !== 0x04034b50) break;
+    const method = zipBuf.readUInt16LE(offset + 8);
+    const compressedSize = zipBuf.readUInt32LE(offset + 18);
+    const nameLen = zipBuf.readUInt16LE(offset + 26);
+    const extraLen = zipBuf.readUInt16LE(offset + 28);
+    const name = zipBuf.subarray(offset + 30, offset + 30 + nameLen).toString("utf8");
+    const dataStart = offset + 30 + nameLen + extraLen;
+    const compressed = zipBuf.subarray(dataStart, dataStart + compressedSize);
+    const content =
+      method === 8 ? zlib.inflateRawSync(compressed).toString("utf8") : compressed.toString("utf8");
+    entries.set(name, content);
+    offset = dataStart + compressedSize;
+  }
+  return entries;
+}
+
+function makeStoredCalc(
+  quarter: number,
+  inputOverrides: Partial<QpdStoredInput> = {},
+  calcOverrides: Partial<StoredCalculation> = {}
+): StoredCalculation {
+  const input_json: QpdStoredInput = {
+    usd_sales: 100000,
+    zig_sales: 0,
+    usd_expenses: { cost_of_sales: 40000, salaries: 10000, other_expenses: 10000, capital_allowances: 0 },
+    zig_expenses: emptyExpenses(),
+    exchange_rate: 26.8,
+    tax_rate: 0.25,
+    aids_levy_rate: 0.03,
+    quarter,
+    previous_qpds_paid_usd: 0,
+    previous_qpds_paid_zig: 0,
+    assessed_loss_usd: 0,
+    assessed_loss_zig: 0,
+    withholding_credits_usd: 0,
+    withholding_credits_zig: 0,
+    ...inputOverrides,
+  };
+  const tax_year = calcOverrides.tax_year ?? 2026;
+  return {
+    id: calcOverrides.id ?? `calc-q${quarter}`,
+    business_id: "biz-export-1",
+    tax_year,
+    quarter_label: calcOverrides.quarter_label ?? `Q${quarter}`,
+    quarter,
+    input_json,
+    result_json:
+      calcOverrides.result_json ??
+      calculateQpd({
+        ...input_json,
+        tax_year,
+      }),
+    actual_usd_paid: calcOverrides.actual_usd_paid ?? null,
+    actual_zig_paid: calcOverrides.actual_zig_paid ?? null,
+    payment_confirmed_at: calcOverrides.payment_confirmed_at ?? null,
+    created_at: calcOverrides.created_at ?? `2026-0${quarter * 3}-20T10:00:00Z`,
+  };
+}
+
+test("Excel and PDF exports include confirmed payments, withholding credits, Section 13C, and valid PDF bytes", () => {
+  const q1 = makeStoredCalc(
+    1,
+    {
+      withholding_credits_usd: 50,
+      withholding_credit_reference: "WHT-2026-01",
+      sports_expenditure_credit_usd: 500,
+      sports_activity_type: "rural_sports_academy",
+      sports_programme_name: "Mazowe Sports Academy",
+      sports_rural_location: "Mazowe RDC",
+      sports_rural_academy_qualification_confirmed: true,
+      sports_expenditure_date: "2026-02-15",
+      sports_prior_year_tax_compliant: true,
+      sports_nssa_compliant: true,
+      sports_evidence_reference: "INV-S13C-1",
+      sports_corporate_taxpayer_confirmed: true,
+    },
+    {
+      actual_usd_paid: 480,
+      actual_zig_paid: 13800,
+      payment_confirmed_at: "2026-03-24T12:00:00Z",
+    }
+  );
+  const q2 = makeStoredCalc(2, {
+    previous_qpds_paid_usd: 480,
+    previous_qpds_paid_zig: 13800,
+  });
+
+  const latestByQuarter = new Map<number, StoredCalculation>([
+    [1, q1],
+    [2, q2],
+  ]);
+  const quarterData = buildQuarterExportData(latestByQuarter, 2026);
+  assert.equal(quarterData.length, 4);
+  assert.equal(quarterData[0].hasCalculation, true);
+  assert.equal(quarterData[2].hasCalculation, false);
+
+  const xlsxBuf = buildWorkingPapersWorkbook("Harare Foods (Pvt) Ltd", 2026, quarterData);
+  const entries = extractZipEntries(xlsxBuf);
+  const inputsXml = entries.get("xl/worksheets/sheet2.xml") ?? "";
+  const wpXml = entries.get("xl/worksheets/sheet3.xml") ?? "";
+
+  assert.match(inputsXml, /Rule Mode/);
+  assert.match(inputsXml, /Fixed QPD USD/);
+  assert.match(inputsXml, /Confirmed Paid USD/);
+  assert.match(inputsXml, /Confirmed Paid ZiG/);
+  assert.match(inputsXml, /Payment Confirmed Date/);
+  assert.match(inputsXml, /2026-03-24/);
+  assert.match(inputsXml, /Unconfirmed/);
+  assert.match(inputsXml, /480/);
+  assert.match(inputsXml, /13800/);
+  assert.match(wpXml, /Par\. 1A 50:50 basis/);
+
+  const pdfBytes = buildWorkingPapersPdf("Harare Foods (Pvt) Ltd", 2026, quarterData);
+  assert.equal(Buffer.from(pdfBytes.slice(0, 4)).toString("ascii"), "%PDF");
+});
+
+test("Excel and PDF exports evaluate Public Notice 58 fixed quarterly USD formulas accurately", () => {
+  const n58Q1 = makeStoredCalc(
+    1,
+    {
+      usd_sales: 0,
+      zig_sales: 0,
+      usd_expenses: emptyExpenses(),
+      special_qpd_case: "notice58_unregistered_trade",
+      registered_with_zimra: false,
+      notice58_trade_type: "car_dealer",
+    },
+    {
+      actual_usd_paid: 15000,
+      actual_zig_paid: 0,
+      payment_confirmed_at: "2026-03-25T09:00:00Z",
+    }
+  );
+  const n58Q2 = makeStoredCalc(2, {
+    usd_sales: 0,
+    zig_sales: 0,
+    usd_expenses: emptyExpenses(),
+    previous_qpds_paid_usd: 15000,
+    previous_qpds_paid_zig: 0,
+    special_qpd_case: "notice58_unregistered_trade",
+    registered_with_zimra: false,
+    notice58_trade_type: "car_dealer",
+  });
+
+  const quarterData = buildQuarterExportData(
+    new Map([
+      [1, n58Q1],
+      [2, n58Q2],
+    ]),
+    2026
+  );
+
+  const xlsxBuf = buildWorkingPapersWorkbook("Auto Imports Unregistered", 2026, quarterData);
+  const entries = extractZipEntries(xlsxBuf);
+  const inputsXml = entries.get("xl/worksheets/sheet2.xml") ?? "";
+  const wpXml = entries.get("xl/worksheets/sheet3.xml") ?? "";
+
+  assert.match(inputsXml, /notice58_fixed_quarterly/);
+  assert.match(inputsXml, /15000/);
+  assert.match(wpXml, /Notice 58 fixed/);
+  assert.match(wpXml, /4\*Inputs!T2/);
+  assert.match(wpXml, /1\*Inputs!T2/);
+  assert.match(wpXml, /2\*Inputs!T3/);
+
+  const pdfBytes = buildWorkingPapersPdf("Auto Imports Unregistered", 2026, quarterData);
+  assert.equal(Buffer.from(pdfBytes.slice(0, 4)).toString("ascii"), "%PDF");
+});

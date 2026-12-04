@@ -6,6 +6,9 @@ import {
   computeLiveQpdPreview,
   computePriorConfirmedPaid,
   parseMonthlySalesCsv,
+  resolveBroughtForwardTaxYear,
+  resolveDefaultExchangeRatePrefill,
+  resolveEffectiveExchangeRate,
 } from "./qpdPreview";
 import { emptyAdjustments, emptyExpenses, QpdCalculationOut } from "./types";
 import { calculateQpd } from "./zimraMath";
@@ -454,6 +457,103 @@ test("buildRevisePrefill defaults missing adjustment keys safely", () => {
   assert.equal(prefill.usdAdjustments.fines_penalties, 0);
   assert.equal(prefill.zigAdjustments.recoupments, 0);
 });
+
+test("resolveDefaultExchangeRatePrefill returns valid business default rate or null", () => {
+  assert.equal(resolveDefaultExchangeRatePrefill({ default_exchange_rate: 30.5 }), 30.5);
+  assert.equal(resolveDefaultExchangeRatePrefill({ default_exchange_rate: 0 }), null);
+  assert.equal(resolveDefaultExchangeRatePrefill(null), null);
+});
+
+test("resolveEffectiveExchangeRate falls back for Notice 58 only and preserves explicit rates", () => {
+  assert.equal(
+    resolveEffectiveExchangeRate(31.2, { default_exchange_rate: 28, special_qpd_case: "notice58_unregistered_trade" }, true),
+    31.2
+  );
+  assert.equal(
+    resolveEffectiveExchangeRate(null, { default_exchange_rate: 28, special_qpd_case: "notice58_unregistered_trade" }, true),
+    28
+  );
+  assert.equal(
+    resolveEffectiveExchangeRate(null, { default_exchange_rate: 0, special_qpd_case: "notice58_unregistered_trade" }, true),
+    26.8
+  );
+  assert.equal(
+    resolveEffectiveExchangeRate(null, { default_exchange_rate: 28, special_qpd_case: "standard" }, false),
+    null
+  );
+});
+
+test("resolveBroughtForwardTaxYear sets taxYear - 1 once brought-forward credit > 0 for taxYear > 2026", () => {
+  assert.equal(resolveBroughtForwardTaxYear(2026, 500, 0, null), null);
+  assert.equal(resolveBroughtForwardTaxYear(2027, 500, 0, null), 2026);
+  assert.equal(resolveBroughtForwardTaxYear(2027, 0, 12000, null), 2026);
+  assert.equal(resolveBroughtForwardTaxYear(2028, 500, 0, 2026), 2026);
+  assert.equal(resolveBroughtForwardTaxYear(2027, 0, 0, null), null);
+});
+
+test("computeLiveQpdPreview computes Notice 58 fixed quarterly USD even when exchange rate is blank", () => {
+  const preview = computeLiveQpdPreview({
+    taxYear: 2026,
+    quarter: 2,
+    usdSales: 0,
+    zigSales: 0,
+    usdExpenses: emptyExpenses(),
+    zigExpenses: emptyExpenses(),
+    exchangeRate: null,
+    taxRatePct: 25,
+    aidsLevyPct: 3,
+    assessedLossUsd: 0,
+    assessedLossZig: 0,
+    withholdingCreditsUsd: 0,
+    withholdingCreditsZig: 0,
+    specialQpdCase: "notice58_unregistered_trade",
+    registeredWithZimra: false,
+    notice58TradeType: "car_dealer",
+    calculations: [
+      makeCalc({
+        id: "q1-n58",
+        quarter: 1,
+        actual_usd_paid: 15000,
+        actual_zig_paid: 0,
+        payment_confirmed_at: "2026-03-25T10:00:00Z",
+      }),
+    ],
+  });
+
+  assert.equal(preview.ok, true);
+  if (!preview.ok) return;
+  assert.equal(preview.ruleMode, "notice58_fixed_quarterly");
+  assert.equal(preview.result.total_tax_usd, 60000);
+  assert.equal(preview.result.cumulative_due_usd, 30000);
+  assert.equal(preview.result.net_payable_usd, 15000);
+  assert.equal(preview.result.schedule[0].usd, 15000);
+});
+
+test("computeLiveQpdPreview still rejects explicit zero or negative exchange rate on Notice 58", () => {
+  const preview = computeLiveQpdPreview({
+    taxYear: 2026,
+    quarter: 1,
+    usdSales: 0,
+    zigSales: 0,
+    usdExpenses: emptyExpenses(),
+    zigExpenses: emptyExpenses(),
+    exchangeRate: 0,
+    taxRatePct: 25,
+    aidsLevyPct: 3,
+    assessedLossUsd: 0,
+    assessedLossZig: 0,
+    withholdingCreditsUsd: 0,
+    withholdingCreditsZig: 0,
+    specialQpdCase: "notice58_unregistered_trade",
+    registeredWithZimra: false,
+    notice58TradeType: "car_dealer",
+    calculations: [],
+  });
+  assert.equal(preview.ok, false);
+  if (preview.ok) return;
+  assert.match(preview.reason, /exchange rate/i);
+});
+
 
 
 
