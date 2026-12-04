@@ -16,7 +16,15 @@ import {
   PortfolioFilter,
 } from "@/lib/bankingWorkspace";
 import { getBusinessViewHref } from "@/lib/navigation";
-import { Business, QpdCalculationOut } from "@/lib/types";
+import { Business, QpdCalculationOut, SpecialQpdCase, TaxpayerCategory } from "@/lib/types";
+import {
+  describeBusinessProfileSummary,
+  NOTICE58_TRADE_OPTIONS,
+  requiresYearsInOperation,
+  SPECIAL_QPD_CASE_OPTIONS,
+  TAXPAYER_CATEGORY_OPTIONS,
+  validateBusinessProfileDraft,
+} from "@/lib/businessProfile";
 import { money } from "@/lib/format";
 import { evaluatedQuarterObligations, splitObligations, startOfDay } from "@/lib/qpdStatus";
 
@@ -119,7 +127,48 @@ function DashboardContent() {
   const [statusFilter, setStatusFilter] = useState<PortfolioFilter>("all");
 
   const [name, setName] = useState("");
+  const [showCreateDefaults, setShowCreateDefaults] = useState(false);
+  const [defaultExchangeRate, setDefaultExchangeRate] = useState("26.8");
+  const [taxpayerCategory, setTaxpayerCategory] = useState<TaxpayerCategory>("company_or_trust");
+  const [specialQpdCase, setSpecialQpdCase] = useState<SpecialQpdCase>("standard");
+  const [registeredWithZimra, setRegisteredWithZimra] = useState(true);
+  const [notice58TradeType, setNotice58TradeType] = useState("");
+  const [yearsInOperation, setYearsInOperation] = useState("");
+  const [manufacturingExportPercent, setManufacturingExportPercent] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const createNeedsYears = requiresYearsInOperation(taxpayerCategory);
+  const createProfileSummary = useMemo(
+    () =>
+      describeBusinessProfileSummary({
+        taxpayerCategory,
+        specialQpdCase,
+        registeredWithZimra,
+        notice58TradeType,
+        yearsInOperation,
+        manufacturingExportPercent,
+      }),
+    [
+      taxpayerCategory,
+      specialQpdCase,
+      registeredWithZimra,
+      notice58TradeType,
+      yearsInOperation,
+      manufacturingExportPercent,
+    ]
+  );
+
+  function resetCreateForm() {
+    setName("");
+    setShowCreateDefaults(false);
+    setDefaultExchangeRate("26.8");
+    setTaxpayerCategory("company_or_trust");
+    setSpecialQpdCase("standard");
+    setRegisteredWithZimra(true);
+    setNotice58TradeType("");
+    setYearsInOperation("");
+    setManufacturingExportPercent("");
+  }
 
   async function load(force = false) {
     try {
@@ -210,15 +259,47 @@ function DashboardContent() {
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError("Business name is required.");
+    if (!showCreateDefaults) {
+      const trimmedName = name.trim();
+      if (!trimmedName) {
+        setError("Business name is required.");
+        return;
+      }
+      setSubmitting(true);
+      try {
+        await api.createBusiness({ name: trimmedName });
+        resetCreateForm();
+        setShowForm(false);
+        await load(true);
+      } catch (err) {
+        setError(
+          extractApiErrorMessage(err, "Couldn't create that business. Check the values and try again.")
+        );
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
+
+    const validation = validateBusinessProfileDraft({
+      name,
+      defaultExchangeRate,
+      taxpayerCategory,
+      specialQpdCase,
+      registeredWithZimra,
+      notice58TradeType,
+      yearsInOperation,
+      manufacturingExportPercent,
+    });
+    if (!validation.ok) {
+      setError(validation.error);
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await api.createBusiness({ name: trimmedName });
-      setName("");
+      await api.createBusiness(validation.payload);
+      resetCreateForm();
       setShowForm(false);
       await load(true);
     } catch (err) {
@@ -259,6 +340,147 @@ function DashboardContent() {
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Enter business name"
               />
+              <div className="border-t border-line pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateDefaults((v) => !v)}
+                  className="flex w-full items-center justify-between text-left text-xs font-medium text-ink-soft hover:text-ink"
+                >
+                  <span>Taxpayer profile &amp; default rate (optional)</span>
+                  <span className="text-usd">{showCreateDefaults ? "Hide" : "Configure"}</span>
+                </button>
+                {showCreateDefaults && (
+                  <div className="mt-4 space-y-4">
+                    <Field
+                      label="Default exchange rate (ZiG per USD)"
+                      type="number"
+                      step="0.0001"
+                      min="0.0001"
+                      required
+                      hint="Pre-fills new QPD calculations for this business."
+                      value={defaultExchangeRate}
+                      onChange={(e) => setDefaultExchangeRate(e.target.value)}
+                    />
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="create-taxpayer-category"
+                          className="block text-sm font-medium text-ink-soft"
+                        >
+                          Taxpayer classification
+                        </label>
+                        <select
+                          id="create-taxpayer-category"
+                          value={taxpayerCategory}
+                          onChange={(e) => setTaxpayerCategory(e.target.value as TaxpayerCategory)}
+                          className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink"
+                        >
+                          {TAXPAYER_CATEGORY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="create-special-qpd-case"
+                          className="block text-sm font-medium text-ink-soft"
+                        >
+                          QPD treatment
+                        </label>
+                        <select
+                          id="create-special-qpd-case"
+                          value={specialQpdCase}
+                          onChange={(e) => {
+                            const nextCase = e.target.value as SpecialQpdCase;
+                            setSpecialQpdCase(nextCase);
+                            if (nextCase === "notice58_unregistered_trade") {
+                              setRegisteredWithZimra(false);
+                            } else {
+                              setNotice58TradeType("");
+                              if (specialQpdCase === "notice58_unregistered_trade") {
+                                setRegisteredWithZimra(true);
+                              }
+                            }
+                          }}
+                          className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink"
+                        >
+                          {SPECIAL_QPD_CASE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {createNeedsYears && (
+                      <Field
+                        label="Completed years in operation"
+                        type="number"
+                        min={1}
+                        max={100}
+                        step={1}
+                        required
+                        value={yearsInOperation}
+                        onChange={(e) => setYearsInOperation(e.target.value)}
+                      />
+                    )}
+                    {taxpayerCategory === "manufacturing_exporter" && (
+                      <Field
+                        label="Percentage of manufacturing output exported"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.01}
+                        required
+                        value={manufacturingExportPercent}
+                        onChange={(e) => setManufacturingExportPercent(e.target.value)}
+                      />
+                    )}
+                    {specialQpdCase === "notice58_unregistered_trade" ? (
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="create-notice58-trade-type"
+                          className="block text-sm font-medium text-ink-soft"
+                        >
+                          Notice 58 trader category
+                        </label>
+                        <select
+                          id="create-notice58-trade-type"
+                          value={notice58TradeType}
+                          onChange={(e) => setNotice58TradeType(e.target.value)}
+                          className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink"
+                        >
+                          <option value="">Select category</option>
+                          {NOTICE58_TRADE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : (
+                      <label className="flex items-start gap-2 text-sm text-ink-soft">
+                        <input
+                          type="checkbox"
+                          checked={registeredWithZimra}
+                          onChange={(e) => setRegisteredWithZimra(e.target.checked)}
+                          className="mt-1"
+                        />
+                        <span>Registered with or applied for ZIMRA registration</span>
+                      </label>
+                    )}
+
+                    {createProfileSummary && (
+                      <p className="rounded border border-line bg-paper px-3 py-2 text-xs text-ink-soft">
+                        {createProfileSummary}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
               <div className="flex justify-end">
                 <Button type="submit" variant="primary" disabled={submitting}>
                   {submitting ? "Saving…" : "Add business"}

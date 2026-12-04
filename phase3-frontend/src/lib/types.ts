@@ -339,6 +339,7 @@ export interface QuarterBreakdown {
   actual_usd_paid: number | null;
   actual_zig_paid: number | null;
   payment_confirmed_at: string | null;
+  rule_mode?: QpdRuleMode | null;
 }
 
 export interface BusinessCompliance {

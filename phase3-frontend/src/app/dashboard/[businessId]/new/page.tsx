@@ -85,6 +85,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
 
   const [showAdjustments, setShowAdjustments] = useState(false);
   const [showTaxComputeAdj, setShowTaxComputeAdj] = useState(false);
+  const [showNotice58Optional, setShowNotice58Optional] = useState(false);
   const [assessedLossUsd, setAssessedLossUsd] = useState(0);
   const [assessedLossZig, setAssessedLossZig] = useState(0);
   const [withholdingCreditsUsd, setWithholdingCreditsUsd] = useState(0);
@@ -497,13 +498,15 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     return null;
   })();
 
+  const effectiveIncomeBlocked = isNotice58 ? false : incomeBlocked;
+
   const blockingReason = loadError
     ? loadError
     : yearError
     ? yearError
     : blockingDuplicate
     ? `QPD${quarter} for ${taxYear} already exists — click "Load values to revise" or delete it above.`
-    : incomeBlocked
+    : effectiveIncomeBlocked
     ? "Waiting for monthly income figures to finish loading or finish editing."
     : salesError
     ? salesError
@@ -615,6 +618,64 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   }, [revisingCalc]);
 
   const pageTitle = revisingCalc ? `Revise ${revisingCalc.quarter_label}` : "New QPD calculation";
+
+  if (!business && !loadError) {
+    return (
+      <main className="min-h-screen bg-paper">
+        <TopBar />
+        <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+          <div className="space-y-6">
+            <div className="h-4 w-52 animate-pulse rounded bg-surface-2" />
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-2">
+                <div className="h-3 w-28 animate-pulse rounded bg-surface-2" />
+                <div className="h-8 w-64 animate-pulse rounded bg-surface-2" />
+              </div>
+              <div className="h-9 w-20 animate-pulse rounded border border-line bg-surface" />
+            </div>
+            <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+              <div className="space-y-5">
+                <div className="h-56 animate-pulse rounded-lg border border-line bg-surface" />
+                <div className="h-64 animate-pulse rounded-lg border border-line bg-surface" />
+              </div>
+              <div className="h-80 animate-pulse rounded-lg border border-line bg-surface" />
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  const section13cIneligibleReason =
+    business?.taxpayer_category === "individual_trade"
+      ? "Section 13C sports development tax credits apply only to qualifying corporate entities, not individual trades."
+      : !(business?.registered_with_zimra ?? true)
+        ? "Section 13C sports development tax credits require a ZIMRA-registered corporate taxpayer."
+        : null;
+  const hasAnySection13cAmounts =
+    sportsCreditUsd > 0 ||
+    sportsCreditZig > 0 ||
+    sportsCreditBroughtForwardUsd > 0 ||
+    sportsCreditBroughtForwardZig > 0;
+
+  function clearSection13cFields() {
+    setSportsCreditUsd(0);
+    setSportsCreditZig(0);
+    setSportsActivityType("");
+    setSportsProgrammeName("");
+    setSportsProgrammeRegistrationReference("");
+    setSportsRuralLocation("");
+    setSportsRuralAcademyQualificationConfirmed(false);
+    setSportsExpenditureDate("");
+    setSportsPriorYearTaxCompliant(false);
+    setSportsNssaCompliant(false);
+    setSportsEvidenceReference("");
+    setSportsCorporateTaxpayerConfirmed(false);
+    setSportsCreditBroughtForwardUsd(0);
+    setSportsCreditBroughtForwardZig(0);
+    setSportsCreditBroughtForwardTaxYear(null);
+    setSportsCreditBroughtForwardReference("");
+  }
 
   return (
     <main className="min-h-screen bg-paper">
@@ -784,13 +845,28 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
               {business?.special_qpd_case === "notice58_unregistered_trade" && (
                 <div className="rounded-md border border-seal/40 bg-seal-soft px-3 py-2.5 text-xs text-ink-soft">
                   This business uses a <span className="font-semibold text-ink">Public Notice 58 fixed quarterly USD obligation</span>{" "}
-                  for unregistered traders. Sales, deductions, and Section 13C credits do not alter the fixed quarterly charge.
+                  for unregistered traders. You can calculate QPD directly below — sales, deductions, and Section 13C credits do not alter the fixed quarterly charge.
                 </div>
               )}
 
               {calcsError && <p className="text-xs text-danger">{calcsError}</p>}
             </SectionCard>
 
+            {isNotice58 && (
+              <Card>
+                <button
+                  type="button"
+                  onClick={() => setShowNotice58Optional((v) => !v)}
+                  className="flex w-full items-center justify-between text-left text-xs font-medium text-ink-soft hover:text-ink"
+                >
+                  <span>Optional sales, deductions &amp; exchange rate records (not used for Notice 58 tax)</span>
+                  <span className="text-usd">{showNotice58Optional ? "Hide" : "Show"}</span>
+                </button>
+              </Card>
+            )}
+
+            {(!isNotice58 || showNotice58Optional) && (
+              <>
             <SectionCard eyebrow="Income">
               <MonthlyIncomeCalculator
                 ref={incomeRef}
@@ -950,11 +1026,22 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                   )}
                   {taxYear >= 2026 && business?.special_qpd_case !== "notice58_unregistered_trade" && (
                     <div className="border-t border-line pt-3">
-                      {business?.taxpayer_category === "individual_trade" && (
-                        <p className="mb-2 rounded border border-line bg-paper px-3 py-2 text-xs text-ink-soft">
-                          Note: Section 13C sports development tax credits apply only to qualifying corporate entities, not individual trades.
-                        </p>
+                      {section13cIneligibleReason && (
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-paper px-3 py-2 text-xs text-ink-soft">
+                          <span>{section13cIneligibleReason}</span>
+                          {hasAnySection13cAmounts && (
+                            <button
+                              type="button"
+                              onClick={clearSection13cFields}
+                              className="shrink-0 font-semibold text-danger underline underline-offset-2"
+                            >
+                              Clear Section 13C values
+                            </button>
+                          )}
+                        </div>
                       )}
+                      {(!section13cIneligibleReason || hasAnySection13cAmounts) && (
+                        <>
                       <CurrencyPairInput
                         label="Section 13C qualifying expenditure incurred this tax year (not the credit amount)"
                         usdValue={sportsCreditUsd}
@@ -1036,6 +1123,8 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       <p className="text-xs leading-relaxed text-ink-faint">
                         Current-year qualifying expenditure is capped at US$10,000 (or local-currency equivalent). An excess credit is carried to the next year; if the current year has an assessed loss, that year's credit is added to the assessed loss. Keep evidence supporting the claim and any brought-forward balance.
                       </p>
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -1118,6 +1207,8 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                 </div>
               )}
             </SectionCard>
+              </>
+            )}
 
             <div className="lg:hidden">
               <LiveQpdPreview

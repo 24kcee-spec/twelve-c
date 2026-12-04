@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, extractApiErrorMessage } from "@/lib/api";
 import { money, percent } from "@/lib/format";
+import { buildRecalculationCreatePayload, findStaleCarryForwardQuarters } from "@/lib/qpdPreview";
 import { parsePaymentAmountDraft } from "@/lib/qpdStatus";
 import { BusinessCompliance, QpdCalculationOut, QuarterBreakdown } from "@/lib/types";
 import { Button } from "@/components/ui";
@@ -36,11 +37,13 @@ export function ReconciliationPanel({
   taxYear,
   calculations,
   onConfirmPayment,
+  onCalculationsSynced,
 }: {
   businessId: string;
   taxYear: number;
   calculations?: QpdCalculationOut[];
   onConfirmPayment?: (calcId: string, actualUsdPaid: number, actualZigPaid: number) => Promise<void>;
+  onCalculationsSynced?: (nextCalculations: QpdCalculationOut[]) => void;
 }) {
   const initialCompliance = api.peekCompliance(businessId, taxYear) ?? null;
   const [data, setData] = useState<BusinessCompliance | null>(initialCompliance);
@@ -55,6 +58,8 @@ export function ReconciliationPanel({
   const [savingCalcId, setSavingCalcId] = useState<string | null>(null);
   const [savedCalcId, setSavedCalcId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<Record<string, string>>({});
+  const [syncingCarryForward, setSyncingCarryForward] = useState(false);
+  const [syncError, setSyncError] = useState("");
   const [localSyncCounter, setLocalSyncCounter] = useState(0);
   const dirtyDraftsRef = useRef<Set<string>>(new Set());
   const scopeKeyRef = useRef(`${businessId}:${taxYear}`);
@@ -218,28 +223,50 @@ export function ReconciliationPanel({
 
   // Detect any later calculated quarter whose stored previous_paid_* no longer
   // matches the sum of confirmed payments from earlier quarters.
-  const staleCarryForwardQuarters = useMemo(() => {
-    if (!data) return [];
-    const stale: number[] = [];
-    for (const q of data.quarters) {
-      if (!q.has_calculation || q.quarter <= 1) continue;
-      let priorUsd = 0;
-      let priorZig = 0;
-      for (const prev of data.quarters) {
-        if (prev.quarter < q.quarter && prev.has_calculation && prev.payment_confirmed_at) {
-          priorUsd += prev.actual_usd_paid ?? 0;
-          priorZig += prev.actual_zig_paid ?? 0;
+  const staleCarryForwardQuarters = useMemo(
+    () => (data ? findStaleCarryForwardQuarters(data.quarters) : []),
+    [data]
+  );
+
+  async function handleSyncCarryForward() {
+    if (!data || staleCarryForwardQuarters.length === 0) return;
+    setSyncingCarryForward(true);
+    setSyncError("");
+    try {
+      const currentCalcs =
+        calculations && calculations.length > 0
+          ? calculations
+          : await api.listCalculations(businessId, { force: true });
+
+      for (const quarterNum of staleCarryForwardQuarters) {
+        const row = data.quarters.find((q) => q.quarter === quarterNum);
+        if (!row?.calculation_id) continue;
+        const existingCalc = currentCalcs.find((c) => c.id === row.calculation_id);
+        if (!existingCalc) {
+          throw new Error(`Saved inputs for QPD${quarterNum} could not be found.`);
+        }
+        const payload = buildRecalculationCreatePayload(existingCalc);
+        const created = await api.createCalculation(businessId, payload);
+        if (existingCalc.payment_confirmed_at !== null) {
+          await api.confirmActualPayment(businessId, created.id, {
+            actual_usd_paid: existingCalc.actual_usd_paid ?? 0,
+            actual_zig_paid: existingCalc.actual_zig_paid ?? 0,
+          });
+        }
+        if (existingCalc.id !== created.id) {
+          await api.deleteCalculation(businessId, existingCalc.id);
         }
       }
-      if (
-        Math.abs((q.previous_paid_usd ?? 0) - priorUsd) > 0.02 ||
-        Math.abs((q.previous_paid_zig ?? 0) - priorZig) > 0.02
-      ) {
-        stale.push(q.quarter);
-      }
+
+      const refreshedCalcs = await api.listCalculations(businessId, { force: true });
+      onCalculationsSynced?.(refreshedCalcs);
+      setLocalSyncCounter((n) => n + 1);
+    } catch (err) {
+      setSyncError(extractApiErrorMessage(err, "Couldn't sync carried-forward quarters."));
+    } finally {
+      setSyncingCarryForward(false);
     }
-    return stale;
-  }, [data]);
+  }
 
   if (loading) {
     return <div className="h-40 animate-pulse border border-line bg-surface" />;
@@ -359,14 +386,25 @@ export function ReconciliationPanel({
         )}
 
         {staleCarryForwardQuarters.length > 0 && (
-          <div className="mt-2 rounded border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger">
-            Prior-quarter payments changed after{" "}
-            {staleCarryForwardQuarters.map((q) => `QPD${q}`).join(", ")}{" "}
-            {staleCarryForwardQuarters.length === 1 ? "was" : "were"} calculated. Delete and recalculate{" "}
-            {staleCarryForwardQuarters.length === 1 ? "that quarter" : "those quarters"} if you need the
-            carried-forward net due recalculated.
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded border border-danger/30 bg-danger-soft px-3 py-2.5 text-xs text-danger">
+            <span>
+              Prior-quarter payments changed after{" "}
+              {staleCarryForwardQuarters.map((q) => `QPD${q}`).join(", ")}{" "}
+              {staleCarryForwardQuarters.length === 1 ? "was" : "were"} calculated. Sync to
+              recalculate carried-forward net due with your latest confirmed payments.
+            </span>
+            <button
+              type="button"
+              onClick={handleSyncCarryForward}
+              disabled={syncingCarryForward}
+              className="shrink-0 rounded bg-danger px-2.5 py-1 text-xs font-semibold text-paper transition hover:opacity-90 disabled:opacity-50"
+            >
+              {syncingCarryForward ? "Syncing\u2026" : "Sync carried-forward due"}
+            </button>
           </div>
         )}
+
+        {syncError && <p className="mt-2 text-xs text-danger">{syncError}</p>}
 
         {downloadError && <p className="mt-2 text-xs text-danger">{downloadError}</p>}
 
@@ -449,7 +487,11 @@ export function ReconciliationPanel({
                     </td>
                     <td className="py-3 pr-3 text-ink-faint">{q.due_date}</td>
                     <td className="py-3 pr-3 text-right text-ink-faint">
-                      {q.cumulative_percentage !== null ? percent(q.cumulative_percentage) : "\u2014"}
+                      {q.rule_mode === "notice58_fixed_quarterly" || q.cumulative_percentage === 0
+                        ? "Fixed"
+                        : q.cumulative_percentage !== null
+                          ? percent(q.cumulative_percentage)
+                          : "\u2014"}
                     </td>
                     <td className="py-3 pr-3 text-right tabular-nums">
                       <div className="font-semibold text-ink">{moneyOrDash(q.net_due_usd, "USD")}</div>

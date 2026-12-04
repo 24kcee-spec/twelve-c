@@ -1635,6 +1635,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           actual_usd_paid: record.actual_usd_paid,
           actual_zig_paid: record.actual_zig_paid,
           payment_confirmed_at: record.payment_confirmed_at,
+          rule_mode: r.rule_mode ?? null,
         };
       });
 

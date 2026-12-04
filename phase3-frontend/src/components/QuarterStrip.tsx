@@ -84,7 +84,9 @@ export function QuarterStrip({
               <span className="w-12 shrink-0 font-display text-base text-ink sm:w-14">QPD{quarter}</span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-4">
                 <span className="text-xs text-ink-faint sm:w-44 sm:shrink-0 sm:text-sm">
-                  {meta.short} &middot; {percent(calc.result_json.cumulative_percentage)} cumulative
+                  {calc.result_json.rule_mode === "notice58_fixed_quarterly"
+                    ? `${meta.short} \u00B7 Notice 58 fixed`
+                    : `${meta.short} \u00B7 ${percent(calc.result_json.cumulative_percentage)} cumulative`}
                 </span>
                 <span className={`flex items-center gap-1.5 text-sm sm:flex-1 ${statusClass}`}>
                   {paid && (

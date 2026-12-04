@@ -77,6 +77,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
   const yearsInitialized = useRef((api.peekCalculations(businessId) ?? []).length > 0);
   const [confirmingDeleteCalcId, setConfirmingDeleteCalcId] = useState<string | null>(null);
   const [deletingCalcId, setDeletingCalcId] = useState<string | null>(null);
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [editBusinessOpen, setEditBusinessOpen] = useState(false);
 
   useEffect(() => {
@@ -217,6 +218,19 @@ function BusinessContent({ businessId }: { businessId: string }) {
   async function onConfirmPayment(actualUsdPaid: number, actualZigPaid: number) {
     if (!selected) return;
     await onConfirmPaymentForCalc(selected.id, actualUsdPaid, actualZigPaid);
+  }
+
+  async function handleDownloadOverviewExcel() {
+    if (!selected) return;
+    setDownloadingExcel(true);
+    setError("");
+    try {
+      await api.downloadWorkingPapersExcel(businessId, selected.tax_year);
+    } catch (err) {
+      setError(extractApiErrorMessage(err, "Couldn't download working papers."));
+    } finally {
+      setDownloadingExcel(false);
+    }
   }
 
   if (!business) {
@@ -398,7 +412,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <Eyebrow>Results · {selected.quarter_label}</Eyebrow>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                     <Link
                       href={`/dashboard/${businessId}/new?taxYear=${selected.tax_year}&quarter=${selected.quarter}&revise=1`}
                       onMouseEnter={() => {
@@ -410,6 +424,14 @@ function BusinessContent({ businessId }: { businessId: string }) {
                     </Link>
                     <Button variant="secondary" type="button" onClick={() => downloadTaxSummaryPdf(business, selected)}>
                       Download PDF
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      type="button"
+                      onClick={handleDownloadOverviewExcel}
+                      disabled={downloadingExcel}
+                    >
+                      {downloadingExcel ? "Preparing\u2026" : "Working papers (.xlsx)"}
                     </Button>
                     {confirmingDeleteCalcId === selected.id ? (
                       <div className="flex items-center gap-2 rounded-md bg-danger-soft px-2.5 py-1.5">
@@ -462,6 +484,18 @@ function BusinessContent({ businessId }: { businessId: string }) {
                   taxYear={selected.tax_year}
                   calculations={calculations}
                   onConfirmPayment={onConfirmPaymentForCalc}
+                  onCalculationsSynced={(nextCalcs) => {
+                    setCalculations(nextCalcs);
+                    setSelected((curr) =>
+                      curr
+                        ? (nextCalcs.find(
+                            (c) => c.tax_year === curr.tax_year && c.quarter === curr.quarter
+                          ) ??
+                            nextCalcs[0] ??
+                            null)
+                        : (nextCalcs[0] ?? null)
+                    );
+                  }}
                 />
               </div>
             )}

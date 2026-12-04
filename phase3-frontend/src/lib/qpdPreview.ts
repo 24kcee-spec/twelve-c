@@ -5,9 +5,11 @@ import {
   CurrencyTaxAdjustmentsIn,
   emptyAdjustments,
   emptyExpenses,
+  QpdCalculationCreate,
   QpdCalculationOut,
   QpdResultJson,
   QpdRuleMode,
+  QuarterBreakdown,
 } from "./types";
 
 export interface PriorConfirmedSummary {
@@ -604,3 +606,72 @@ export function buildRevisePrefill(
         : null,
   };
 }
+
+/**
+ * Identifies calculated quarters (> Q1) whose stored previous_paid_* differs
+ * from the sum of currently confirmed prior-quarter payments.
+ */
+export function findStaleCarryForwardQuarters(quarters: QuarterBreakdown[]): number[] {
+  const stale: number[] = [];
+  for (const q of quarters) {
+    if (!q.has_calculation || q.quarter <= 1) continue;
+    let priorUsd = 0;
+    let priorZig = 0;
+    for (const prev of quarters) {
+      if (prev.quarter < q.quarter && prev.has_calculation && prev.payment_confirmed_at) {
+        priorUsd += prev.actual_usd_paid ?? 0;
+        priorZig += prev.actual_zig_paid ?? 0;
+      }
+    }
+    if (
+      Math.abs((q.previous_paid_usd ?? 0) - priorUsd) > 0.02 ||
+      Math.abs((q.previous_paid_zig ?? 0) - priorZig) > 0.02
+    ) {
+      stale.push(q.quarter);
+    }
+  }
+  return stale.sort((a, b) => a - b);
+}
+
+/**
+ * Rebuilds a QpdCalculationCreate payload from a stored calculation without
+ * passing previous_qpds_paid_*, letting the API auto-sum latest confirmed
+ * prior-quarter payments.
+ */
+export function buildRecalculationCreatePayload(calc: QpdCalculationOut): QpdCalculationCreate {
+  const inp = calc.input_json;
+  return {
+    tax_year: calc.tax_year,
+    quarter_label: calc.quarter_label || `QPD${calc.quarter}`,
+    quarter: calc.quarter,
+    usd_sales: inp.usd_sales,
+    zig_sales: inp.zig_sales,
+    usd_expenses: { ...emptyExpenses(), ...inp.usd_expenses },
+    zig_expenses: { ...emptyExpenses(), ...inp.zig_expenses },
+    usd_adjustments: { ...emptyAdjustments(), ...inp.usd_adjustments },
+    zig_adjustments: { ...emptyAdjustments(), ...inp.zig_adjustments },
+    exchange_rate: inp.exchange_rate,
+    assessed_loss_usd: inp.assessed_loss_usd ?? 0,
+    assessed_loss_zig: inp.assessed_loss_zig ?? 0,
+    withholding_credits_usd: inp.withholding_credits_usd ?? 0,
+    withholding_credits_zig: inp.withholding_credits_zig ?? 0,
+    withholding_credit_reference: inp.withholding_credit_reference?.trim() || null,
+    sports_expenditure_credit_usd: calc.tax_year >= 2026 ? (inp.sports_expenditure_credit_usd ?? 0) : 0,
+    sports_expenditure_credit_zig: calc.tax_year >= 2026 ? (inp.sports_expenditure_credit_zig ?? 0) : 0,
+    sports_activity_type: inp.sports_activity_type ?? null,
+    sports_programme_name: inp.sports_programme_name?.trim() || null,
+    sports_programme_registration_reference: inp.sports_programme_registration_reference?.trim() || null,
+    sports_rural_location: inp.sports_rural_location?.trim() || null,
+    sports_rural_academy_qualification_confirmed: Boolean(inp.sports_rural_academy_qualification_confirmed),
+    sports_expenditure_date: inp.sports_expenditure_date ?? null,
+    sports_prior_year_tax_compliant: Boolean(inp.sports_prior_year_tax_compliant),
+    sports_nssa_compliant: Boolean(inp.sports_nssa_compliant),
+    sports_evidence_reference: inp.sports_evidence_reference?.trim() || null,
+    sports_corporate_taxpayer_confirmed: Boolean(inp.sports_corporate_taxpayer_confirmed),
+    sports_credit_brought_forward_usd: inp.sports_credit_brought_forward_usd ?? 0,
+    sports_credit_brought_forward_zig: inp.sports_credit_brought_forward_zig ?? 0,
+    sports_credit_brought_forward_tax_year: inp.sports_credit_brought_forward_tax_year ?? null,
+    sports_credit_brought_forward_reference: inp.sports_credit_brought_forward_reference?.trim() || null,
+  };
+}
+

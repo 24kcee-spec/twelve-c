@@ -1,0 +1,197 @@
+import { SpecialQpdCase, TaxpayerCategory } from "./types";
+import { getNotice58FixedQpdAmount, resolveTaxpayerTaxRate } from "./zimraMath";
+
+export const TAXPAYER_CATEGORY_OPTIONS: { value: TaxpayerCategory; label: string }[] = [
+  { value: "company_or_trust", label: "Company or trust — 25%" },
+  { value: "individual_trade", label: "Individual trade — 25%" },
+  { value: "pension_fund", label: "Pension fund — 15%" },
+  {
+    value: "licensed_investor",
+    label: "Licensed investor — 0% first five years, then 25%",
+  },
+  { value: "special_mining_lease", label: "Holder of a special mining lease — 15%" },
+  {
+    value: "mining_company_or_trust",
+    label: "Company or trust with mining income — 25%",
+  },
+  {
+    value: "boot_bot_operator",
+    label: "Approved BOOT/BOT arrangement — 0% then 15% then reviewed rate",
+  },
+  {
+    value: "industrial_park_developer",
+    label: "Industrial park developer — 0% first five years, then 25%",
+  },
+  {
+    value: "tourist_development_zone_operator",
+    label: "Approved tourist development zone operator — 0% first five years, then 25%",
+  },
+  {
+    value: "manufacturing_exporter",
+    label: "Manufacturing exporter — export-linked rate",
+  },
+  {
+    value: "special_economic_zone_operator",
+    label: "Special economic zone operator — 0% first five years, then 15%",
+  },
+];
+
+export const SPECIAL_QPD_CASE_OPTIONS: { value: SpecialQpdCase; label: string }[] = [
+  { value: "standard", label: "Standard self-assessment QPD" },
+  {
+    value: "migrated_transport_operator",
+    label: "Migrated transport operator — self-assessment",
+  },
+  { value: "migrated_professional", label: "Migrated professional — self-assessment" },
+  {
+    value: "notice58_unregistered_trade",
+    label: "Public Notice 58 — unregistered trader fixed quarterly amount",
+  },
+];
+
+export const NOTICE58_TRADE_OPTIONS: { value: string; label: string }[] = [
+  { value: "spare_parts_dealer", label: "Spare parts dealer — US$9,000 per QPD" },
+  { value: "car_dealer", label: "Car dealer — US$15,000 per QPD" },
+  {
+    value: "groceries_kitchenware_merchandiser",
+    label: "Groceries / kitchenware merchandiser — US$9,000 per QPD",
+  },
+  { value: "fabric_merchandiser", label: "Fabric merchandiser — US$12,000 per QPD" },
+  {
+    value: "clothing_merchandiser_or_boutique",
+    label: "Clothing merchandiser / boutique — US$12,000 per QPD",
+  },
+  { value: "hardware_operator", label: "Hardware operator — US$15,000 per QPD" },
+  { value: "tourism_lodge", label: "Lodge — US$5,000 per QPD" },
+];
+
+export const REQUIRES_YEARS_CATEGORIES: TaxpayerCategory[] = [
+  "licensed_investor",
+  "boot_bot_operator",
+  "industrial_park_developer",
+  "tourist_development_zone_operator",
+  "special_economic_zone_operator",
+];
+
+export function requiresYearsInOperation(category: TaxpayerCategory): boolean {
+  return REQUIRES_YEARS_CATEGORIES.includes(category);
+}
+
+export interface BusinessProfileDraft {
+  name: string;
+  defaultExchangeRate: string;
+  taxpayerCategory: TaxpayerCategory;
+  specialQpdCase: SpecialQpdCase;
+  registeredWithZimra: boolean;
+  notice58TradeType: string;
+  yearsInOperation: string;
+  manufacturingExportPercent: string;
+}
+
+export interface ValidatedBusinessProfilePayload {
+  name: string;
+  default_exchange_rate: number;
+  taxpayer_category: TaxpayerCategory;
+  special_qpd_case: SpecialQpdCase;
+  registered_with_zimra: boolean;
+  notice58_trade_type: string | null;
+  years_in_operation: number | null;
+  manufacturing_export_percent: number | null;
+}
+
+export function describeBusinessProfileSummary(
+  draft: Omit<BusinessProfileDraft, "name" | "defaultExchangeRate">
+): string | null {
+  const needsYears = requiresYearsInOperation(draft.taxpayerCategory);
+  const years = draft.yearsInOperation.trim() ? Number(draft.yearsInOperation) : null;
+  const exportPct = draft.manufacturingExportPercent.trim()
+    ? Number(draft.manufacturingExportPercent)
+    : null;
+  try {
+    if (draft.specialQpdCase === "notice58_unregistered_trade") {
+      const fixed = getNotice58FixedQpdAmount(
+        2026,
+        draft.specialQpdCase,
+        false,
+        draft.notice58TradeType
+      );
+      return fixed !== null
+        ? `Fixed QPD amount: US$${fixed.toLocaleString("en-US")} per quarter (2026 Public Notice 58)`
+        : "Select a Public Notice 58 trader category";
+    }
+    const rate = resolveTaxpayerTaxRate(
+      2026,
+      draft.taxpayerCategory,
+      needsYears ? years : null,
+      draft.taxpayerCategory === "manufacturing_exporter" ? exportPct : null,
+      draft.specialQpdCase,
+      draft.registeredWithZimra,
+      null
+    );
+    return `Effective income tax rate: ${Number((rate * 100).toFixed(2))}% (+ 3% AIDS levy)`;
+  } catch (err) {
+    return err instanceof Error ? err.message : null;
+  }
+}
+
+export function validateBusinessProfileDraft(
+  draft: BusinessProfileDraft
+): { ok: true; payload: ValidatedBusinessProfilePayload } | { ok: false; error: string } {
+  const trimmedName = draft.name.trim();
+  if (!trimmedName) {
+    return { ok: false, error: "Business name is required." };
+  }
+
+  const parsedRate = Number(draft.defaultExchangeRate);
+  if (!draft.defaultExchangeRate.trim() || !Number.isFinite(parsedRate) || !(parsedRate > 0)) {
+    return { ok: false, error: "Enter a valid default exchange rate greater than zero." };
+  }
+
+  const needsYears = requiresYearsInOperation(draft.taxpayerCategory);
+  const years = draft.yearsInOperation.trim() ? Number(draft.yearsInOperation) : null;
+  const exportPercent = draft.manufacturingExportPercent.trim()
+    ? Number(draft.manufacturingExportPercent)
+    : null;
+
+  if (
+    needsYears &&
+    (!Number.isInteger(years) || years === null || years < 1 || years > 100)
+  ) {
+    return {
+      ok: false,
+      error: "Enter the number of completed years in operation for this taxpayer category.",
+    };
+  }
+  if (
+    draft.taxpayerCategory === "manufacturing_exporter" &&
+    (exportPercent === null ||
+      !Number.isFinite(exportPercent) ||
+      exportPercent < 0 ||
+      exportPercent > 100)
+  ) {
+    return {
+      ok: false,
+      error: "Enter the percentage of the manufacturer's output exported (0–100).",
+    };
+  }
+  if (draft.specialQpdCase === "notice58_unregistered_trade" && !draft.notice58TradeType) {
+    return { ok: false, error: "Select the matching Public Notice 58 trader category." };
+  }
+
+  return {
+    ok: true,
+    payload: {
+      name: trimmedName,
+      default_exchange_rate: parsedRate,
+      taxpayer_category: draft.taxpayerCategory,
+      special_qpd_case: draft.specialQpdCase,
+      registered_with_zimra:
+        draft.specialQpdCase === "notice58_unregistered_trade" ? false : draft.registeredWithZimra,
+      notice58_trade_type:
+        draft.specialQpdCase === "notice58_unregistered_trade" ? draft.notice58TradeType : null,
+      years_in_operation: needsYears ? years : null,
+      manufacturing_export_percent:
+        draft.taxpayerCategory === "manufacturing_exporter" ? exportPercent : null,
+    },
+  };
+}

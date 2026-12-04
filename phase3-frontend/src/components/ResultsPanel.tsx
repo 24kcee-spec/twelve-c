@@ -1,6 +1,6 @@
 "use client";
 
-import { ReactNode, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { InstalmentStatus } from "@/components/QuarterWheel";
 import { CurrencySplitBars } from "@/components/CurrencySplitBars";
 import { Disclosure } from "@/components/ui";
@@ -8,6 +8,7 @@ import { money, percent } from "@/lib/format";
 import { useCountUp } from "@/lib/useCountUp";
 import { QpdResultJson, QpdStoredInput } from "@/lib/types";
 import { getConfirmedPaidAmounts, QUARTER_DATES, startOfDay } from "@/lib/qpdStatus";
+import { buildTarmsFilingSheet, formatTarmsClipboardSummary } from "@/lib/tarmsExport";
 
 const RETURN_DATES = ["20 Mar", "20 Jun", "20 Sep", "15 Dec"];
 const DATES = ["25 Mar", "25 Jun", "25 Sep", "20 Dec"];
@@ -87,7 +88,7 @@ function StatusIcon({ kind }: { kind: "check" | "ring" }) {
   return <span className="inline-block h-3 w-3 rounded-full border border-ink/30" />;
 }
 
-type PaneId = "breakdown" | "split" | "schedule";
+type PaneId = "breakdown" | "split" | "schedule" | "tarms";
 
 export function ResultsPanel({
   result,
@@ -109,6 +110,48 @@ export function ResultsPanel({
   paymentsSlot?: ReactNode;
 }) {
   const [pane, setPane] = useState<PaneId>("breakdown");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  async function handleCopyValue(key: string, value: string) {
+    let copied = false;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const el = document.createElement("textarea");
+        el.value = value;
+        el.setAttribute("readonly", "");
+        el.style.position = "absolute";
+        el.style.left = "-9999px";
+        document.body.appendChild(el);
+        el.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(el);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedKey(key);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedKey((curr) => (curr === key ? null : curr));
+      }, 1600);
+    }
+  }
 
   const today = startOfDay(new Date());
 
@@ -203,10 +246,13 @@ export function ResultsPanel({
   const notice58PerQuarterUsd = result.schedule[0]?.usd ?? result.net_payable_usd;
   const fmtRatePct = (pct: number) => `${Number(pct.toFixed(2))}%`;
 
+  const tarmsSheet = buildTarmsFilingSheet(result, input, taxYear);
+
   const panes: { id: PaneId; code: string; label: string }[] = [
     { id: "breakdown", code: "W1", label: "Breakdown" },
     { id: "split", code: "W2", label: "Currency split" },
     { id: "schedule", code: "W3", label: "Schedule" },
+    { id: "tarms", code: "W4", label: "TaRMS portal" },
   ];
 
   return (
@@ -266,27 +312,27 @@ export function ResultsPanel({
       {/* Inline payment input directly visible without opening a sub-tab */}
       {paymentsSlot}
 
-      {/* Working-paper folio: W1-W3 index instead of pill tabs. */}
+      {/* Working-paper folio: W1-W4 index instead of pill tabs. */}
       <div className="flex flex-col sm:flex-row">
-        <div className="flex shrink-0 divide-x divide-ink/15 border-b border-ink/15 sm:w-44 sm:flex-col sm:divide-x-0 sm:divide-y sm:border-b-0 sm:border-r">
+        <div className="grid shrink-0 grid-cols-2 gap-px border-b border-ink/15 bg-ink/15 sm:flex sm:w-44 sm:flex-col sm:gap-0 sm:divide-y sm:divide-ink/15 sm:border-b-0 sm:border-r sm:bg-transparent">
           {panes.map((pn) => (
             <button
               key={pn.id}
               type="button"
               onClick={() => setPane(pn.id)}
-              className={`flex flex-1 items-baseline gap-2 px-4 py-3 text-left text-sm font-medium transition duration-150 sm:border-l-2 ${
+              className={`flex flex-1 items-baseline gap-2 px-4 py-3 text-left text-sm font-medium transition duration-150 sm:flex-none sm:border-l-2 ${
                 pane === pn.id
                   ? "bg-surface-2 text-ink sm:border-l-brass"
-                  : "text-ink-faint hover:text-ink-soft sm:border-l-transparent"
+                  : "bg-surface text-ink-faint hover:text-ink-soft sm:border-l-transparent sm:bg-transparent"
               }`}
             >
               <span className="font-mono text-[11px] text-ink-faint">{pn.code}</span>
-              {pn.label}
+              <span className="truncate">{pn.label}</span>
             </button>
           ))}
         </div>
 
-        <div className="flex-1 p-4 sm:p-5">
+        <div className="min-w-0 flex-1 p-4 sm:p-5">
           {pane === "breakdown" && (
             <div className="fade-in-up">
               <div className="mb-1 flex items-center justify-between text-xs text-ink-faint">
@@ -551,6 +597,116 @@ export function ResultsPanel({
                     })}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+          {pane === "tarms" && (
+            <div className="fade-in-up space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
+                <div className="min-w-0 flex-1">
+                  <div className="font-mono text-[11px] font-semibold tracking-wide text-brass">
+                    ITF12C · {tarmsSheet.quarterLabel} {taxYear}
+                  </div>
+                  <p className="mt-1 text-xs text-ink-soft">{tarmsSheet.assessmentBasisLabel}</p>
+                  <p className="mt-0.5 font-mono text-[11px] text-ink-faint">
+                    Return due {tarmsSheet.returnDueDate} · Payment due {tarmsSheet.paymentDueDate}
+                    {tarmsSheet.exchangeRate ? ` · Rate ${tarmsSheet.exchangeRate} ZiG/USD` : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCopyValue("all", formatTarmsClipboardSummary(tarmsSheet))}
+                  className="shrink-0 rounded border border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-seal hover:bg-seal-soft"
+                >
+                  {copiedKey === "all" ? "Copied summary" : "Copy full summary"}
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[520px] border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-ink/15 text-left text-xs text-ink-faint">
+                      <th className="py-2 pr-3 font-medium">TaRMS field</th>
+                      <th className="py-2 pr-3 text-right font-medium">USD box</th>
+                      {!tarmsSheet.isNotice58 && (
+                        <th className="py-2 pl-2 text-right font-medium">ZiG box</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tarmsSheet.rows.map((row) => {
+                      const usdKey = `${row.id}:usd`;
+                      const zigKey = `${row.id}:zig`;
+                      return (
+                        <tr
+                          key={row.id}
+                          className={
+                            row.emphasis
+                              ? "border-y-2 border-ink bg-surface-2/50"
+                              : "border-b border-line last:border-b-0"
+                          }
+                        >
+                          <td className="py-2.5 pr-3 align-top">
+                            <div className="flex items-baseline gap-2">
+                              <span className="font-mono text-[10px] font-semibold text-ink-faint">
+                                {row.boxCode}
+                              </span>
+                              <span className={row.emphasis ? "font-semibold text-ink" : "text-ink-soft"}>
+                                {row.label}
+                              </span>
+                            </div>
+                            {row.hint && (
+                              <div className="mt-0.5 text-[11px] text-ink-faint">{row.hint}</div>
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right align-top font-mono tabular-nums">
+                            <div className="flex items-center justify-end gap-2">
+                              <span className={`whitespace-nowrap ${row.emphasis ? "font-semibold text-brass" : "text-brass"}`}>
+                                {money(row.usd, "USD")}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Copy ${row.label} USD`}
+                                onClick={() => handleCopyValue(usdKey, row.usdCopyValue)}
+                                className="rounded border border-line bg-paper px-1.5 py-0.5 text-[10px] font-semibold text-ink-faint transition hover:border-ink hover:text-ink"
+                              >
+                                {copiedKey === usdKey ? "Copied" : "Copy"}
+                              </button>
+                            </div>
+                          </td>
+                          {!tarmsSheet.isNotice58 && (
+                            <td className="py-2.5 pl-2 text-right align-top font-mono tabular-nums">
+                              <div className="flex items-center justify-end gap-2">
+                                <span className={`whitespace-nowrap ${row.emphasis ? "font-semibold text-zig" : "text-zig"}`}>
+                                  {money(row.zig, "ZIG")}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`Copy ${row.label} ZiG`}
+                                  onClick={() => handleCopyValue(zigKey, row.zigCopyValue)}
+                                  className="rounded border border-line bg-paper px-1.5 py-0.5 text-[10px] font-semibold text-ink-faint transition hover:border-ink hover:text-ink"
+                                >
+                                  {copiedKey === zigKey ? "Copied" : "Copy"}
+                                </button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="rounded border border-line bg-paper/60 px-3 py-2.5">
+                <div className="font-mono text-[10px] font-semibold tracking-wide text-ink-faint">
+                  PRE-FILING CHECKLIST
+                </div>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-ink-soft">
+                  {tarmsSheet.checklist.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
               </div>
             </div>
           )}

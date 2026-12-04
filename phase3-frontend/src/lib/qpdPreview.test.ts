@@ -1,16 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildRecalculationCreatePayload,
   buildRevisePrefill,
   computeEffectiveTaxRatePct,
   computeLiveQpdPreview,
   computePriorConfirmedPaid,
+  findStaleCarryForwardQuarters,
   parseMonthlySalesCsv,
   resolveBroughtForwardTaxYear,
   resolveDefaultExchangeRatePrefill,
   resolveEffectiveExchangeRate,
 } from "./qpdPreview";
-import { emptyAdjustments, emptyExpenses, QpdCalculationOut } from "./types";
+import { emptyAdjustments, emptyExpenses, QpdCalculationOut, QuarterBreakdown } from "./types";
 import { calculateQpd } from "./zimraMath";
 
 function makeCalc(overrides: Partial<QpdCalculationOut> = {}): QpdCalculationOut {
@@ -554,6 +556,57 @@ test("computeLiveQpdPreview still rejects explicit zero or negative exchange rat
   assert.match(preview.reason, /exchange rate/i);
 });
 
+test("findStaleCarryForwardQuarters detects quarters whose carried previous_paid differs from confirmed priors", () => {
+  const baseRow = (quarter: number): QuarterBreakdown => ({
+    quarter,
+    quarter_label: `QPD${quarter}`,
+    due_date: "25 June",
+    has_calculation: true,
+    calculation_id: `calc-${quarter}`,
+    calculated_at: "2026-06-01T10:00:00Z",
+    projected_annual_profit_usd: 10000,
+    projected_annual_profit_zig: 268000,
+    total_projected_tax_usd: 2575,
+    total_projected_tax_zig: 69010,
+    cumulative_percentage: 0.35,
+    required_cumulative_tax_usd: 901.25,
+    required_cumulative_tax_zig: 24153.5,
+    previous_paid_usd: 0,
+    previous_paid_zig: 0,
+    net_due_usd: 901.25,
+    net_due_zig: 24153.5,
+    actual_usd_paid: null,
+    actual_zig_paid: null,
+    payment_confirmed_at: null,
+    rule_mode: "50_50_basis",
+  });
 
+  const q1 = {
+    ...baseRow(1),
+    cumulative_percentage: 0.1,
+    actual_usd_paid: 257.5,
+    actual_zig_paid: 6901,
+    payment_confirmed_at: "2026-03-25T10:00:00Z",
+  };
+  const q2Stale = { ...baseRow(2), previous_paid_usd: 0, previous_paid_zig: 0 };
+  const q3Synced = { ...baseRow(3), cumulative_percentage: 0.65, previous_paid_usd: 257.5, previous_paid_zig: 6901 };
 
+  assert.deepEqual(findStaleCarryForwardQuarters([q1, q2Stale, q3Synced]), [2]);
+});
 
+test("buildRecalculationCreatePayload preserves inputs and omits previous_qpds_paid_* for backend auto-sum", () => {
+  const calc = makeCalc({ quarter: 2, quarter_label: "QPD2" });
+  calc.input_json.previous_qpds_paid_usd = 500;
+  calc.input_json.previous_qpds_paid_zig = 13400;
+  calc.input_json.withholding_credits_usd = 120;
+  calc.input_json.withholding_credit_reference = "WHT-09";
+
+  const payload = buildRecalculationCreatePayload(calc);
+  assert.equal(payload.quarter, 2);
+  assert.equal(payload.tax_year, 2026);
+  assert.equal(payload.usd_sales, 12000);
+  assert.equal(payload.withholding_credits_usd, 120);
+  assert.equal(payload.withholding_credit_reference, "WHT-09");
+  assert.equal("previous_qpds_paid_usd" in payload, false);
+  assert.equal("previous_qpds_paid_zig" in payload, false);
+});
