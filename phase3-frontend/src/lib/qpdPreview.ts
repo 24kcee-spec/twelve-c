@@ -81,8 +81,17 @@ export interface LivePreviewInput {
   aidsLevyPct: number | null;
   assessedLossUsd: number;
   assessedLossZig: number;
+  otherTaxCreditsUsd?: number;
+  otherTaxCreditsZig?: number;
+  otherTaxCreditReference?: string;
   withholdingCreditsUsd: number;
   withholdingCreditsZig: number;
+  withholdingSection80Usd?: number;
+  withholdingSection80Zig?: number;
+  withholdingDirectorsFeesUsd?: number;
+  withholdingDirectorsFeesZig?: number;
+  withholdingOtherUsd?: number;
+  withholdingOtherZig?: number;
   withholdingCreditReference?: string;
   sportsCreditUsd?: number;
   sportsCreditZig?: number;
@@ -96,6 +105,7 @@ export interface LivePreviewInput {
   sportsNssaCompliant?: boolean;
   sportsEvidenceReference?: string;
   sportsCorporateTaxpayerConfirmed?: boolean;
+  sportsExchangeRateSource?: string;
   sportsCreditBroughtForwardUsd?: number;
   sportsCreditBroughtForwardZig?: number;
   sportsCreditBroughtForwardTaxYear?: number | null;
@@ -115,6 +125,7 @@ export type LiveQpdPreviewResult =
       result: QpdResultJson;
       capApplied: boolean;
       ruleMode: QpdRuleMode;
+      quarterPercentage: number;
       effectiveTaxRatePct: number;
       previousPaidUsd: number;
       previousPaidZig: number;
@@ -219,13 +230,22 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
       quarter: input.quarter,
       previous_qpds_paid_usd: prior.previousPaidUsd,
       previous_qpds_paid_zig: prior.previousPaidZig,
-      assessed_loss_usd: Math.max(0, input.assessedLossUsd || 0),
-      assessed_loss_zig: Math.max(0, input.assessedLossZig || 0),
-      withholding_credits_usd: Math.max(0, input.withholdingCreditsUsd || 0),
-      withholding_credits_zig: Math.max(0, input.withholdingCreditsZig || 0),
+      assessed_loss_usd: input.assessedLossUsd,
+      assessed_loss_zig: input.assessedLossZig,
+      other_tax_credits_usd: input.otherTaxCreditsUsd ?? 0,
+      other_tax_credits_zig: input.otherTaxCreditsZig ?? 0,
+      other_tax_credit_reference: input.otherTaxCreditReference?.trim() || null,
+      withholding_credits_usd: input.withholdingCreditsUsd,
+      withholding_credits_zig: input.withholdingCreditsZig,
+      withholding_section80_usd: input.withholdingSection80Usd,
+      withholding_section80_zig: input.withholdingSection80Zig,
+      withholding_directors_fees_usd: input.withholdingDirectorsFeesUsd,
+      withholding_directors_fees_zig: input.withholdingDirectorsFeesZig,
+      withholding_other_usd: input.withholdingOtherUsd,
+      withholding_other_zig: input.withholdingOtherZig,
       withholding_credit_reference: input.withholdingCreditReference?.trim() || null,
-      sports_expenditure_credit_usd: Math.max(0, input.sportsCreditUsd || 0),
-      sports_expenditure_credit_zig: Math.max(0, input.sportsCreditZig || 0),
+      sports_expenditure_credit_usd: input.sportsCreditUsd ?? 0,
+      sports_expenditure_credit_zig: input.sportsCreditZig ?? 0,
       sports_activity_type: input.sportsActivityType ?? null,
       sports_programme_name: input.sportsProgrammeName ?? null,
       sports_programme_registration_reference: input.sportsProgrammeRegistrationReference ?? null,
@@ -236,6 +256,7 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
       sports_nssa_compliant: Boolean(input.sportsNssaCompliant),
       sports_evidence_reference: input.sportsEvidenceReference ?? null,
       sports_corporate_taxpayer_confirmed: Boolean(input.sportsCorporateTaxpayerConfirmed),
+      sports_exchange_rate_source: input.sportsExchangeRateSource,
       sports_credit_brought_forward_usd: input.sportsCreditBroughtForwardUsd ?? 0,
       sports_credit_brought_forward_zig: input.sportsCreditBroughtForwardZig ?? 0,
       sports_credit_brought_forward_tax_year: input.sportsCreditBroughtForwardTaxYear ?? null,
@@ -268,12 +289,18 @@ export function computeLiveQpdPreview(input: LivePreviewInput): LiveQpdPreviewRe
 
     const ruleMode = result.rule_mode ?? (totalSalesUsdEq > 0 && result.usd_ratio > 0.5 ? "50_50_basis" : totalSalesUsdEq > 0 ? "currency_of_trade" : "zero_income");
     const capApplied = ruleMode === "50_50_basis";
+    const quarterPercentage =
+      result.quarter_percentage ??
+      (ruleMode === "notice58_fixed_quarterly"
+        ? 0.25
+        : getTaxRules(input.taxYear).qpdRules[input.quarter].installmentPercentage);
 
     return {
       ok: true,
       result,
       capApplied,
       ruleMode,
+      quarterPercentage,
       effectiveTaxRatePct: computeEffectiveTaxRatePct(input.taxRatePct, input.aidsLevyPct),
       previousPaidUsd: prior.previousPaidUsd,
       previousPaidZig: prior.previousPaidZig,
@@ -536,8 +563,17 @@ export interface RevisePrefill {
   aidsLevyPct: number;
   assessedLossUsd: number;
   assessedLossZig: number;
+  otherTaxCreditsUsd: number;
+  otherTaxCreditsZig: number;
+  otherTaxCreditReference: string;
   withholdingCreditsUsd: number;
   withholdingCreditsZig: number;
+  withholdingSection80Usd: number;
+  withholdingSection80Zig: number;
+  withholdingDirectorsFeesUsd: number;
+  withholdingDirectorsFeesZig: number;
+  withholdingOtherUsd: number;
+  withholdingOtherZig: number;
   withholdingCreditReference: string;
   sportsCreditUsd: number;
   sportsCreditZig: number;
@@ -551,6 +587,7 @@ export interface RevisePrefill {
   sportsNssaCompliant: boolean;
   sportsEvidenceReference: string;
   sportsCorporateTaxpayerConfirmed: boolean;
+  sportsExchangeRateSource: string;
   sportsCreditBroughtForwardUsd: number;
   sportsCreditBroughtForwardZig: number;
   sportsCreditBroughtForwardTaxYear: number | null;
@@ -563,6 +600,14 @@ export function buildRevisePrefill(
   business?: Pick<Business, "default_exchange_rate" | "default_tax_rate" | "default_aids_levy_rate"> | null
 ): RevisePrefill {
   const inp = calc.input_json;
+  const hasSplitWhtUsd =
+    inp.withholding_section80_usd !== undefined ||
+    inp.withholding_directors_fees_usd !== undefined ||
+    inp.withholding_other_usd !== undefined;
+  const hasSplitWhtZig =
+    inp.withholding_section80_zig !== undefined ||
+    inp.withholding_directors_fees_zig !== undefined ||
+    inp.withholding_other_zig !== undefined;
   return {
     taxYear: calc.tax_year,
     quarter: calc.quarter,
@@ -578,8 +623,17 @@ export function buildRevisePrefill(
     aidsLevyPct: (inp.aids_levy_rate ?? business?.default_aids_levy_rate ?? 0.03) * 100,
     assessedLossUsd: inp.assessed_loss_usd ?? 0,
     assessedLossZig: inp.assessed_loss_zig ?? 0,
+    otherTaxCreditsUsd: inp.other_tax_credits_usd ?? 0,
+    otherTaxCreditsZig: inp.other_tax_credits_zig ?? 0,
+    otherTaxCreditReference: inp.other_tax_credit_reference ?? "",
     withholdingCreditsUsd: inp.withholding_credits_usd ?? 0,
     withholdingCreditsZig: inp.withholding_credits_zig ?? 0,
+    withholdingSection80Usd: inp.withholding_section80_usd ?? 0,
+    withholdingSection80Zig: inp.withholding_section80_zig ?? 0,
+    withholdingDirectorsFeesUsd: inp.withholding_directors_fees_usd ?? 0,
+    withholdingDirectorsFeesZig: inp.withholding_directors_fees_zig ?? 0,
+    withholdingOtherUsd: hasSplitWhtUsd ? (inp.withholding_other_usd ?? 0) : (inp.withholding_credits_usd ?? 0),
+    withholdingOtherZig: hasSplitWhtZig ? (inp.withholding_other_zig ?? 0) : (inp.withholding_credits_zig ?? 0),
     withholdingCreditReference: inp.withholding_credit_reference ?? "",
     sportsCreditUsd: inp.sports_expenditure_credit_usd ?? 0,
     sportsCreditZig: inp.sports_expenditure_credit_zig ?? 0,
@@ -593,6 +647,7 @@ export function buildRevisePrefill(
     sportsNssaCompliant: inp.sports_nssa_compliant ?? false,
     sportsEvidenceReference: inp.sports_evidence_reference ?? "",
     sportsCorporateTaxpayerConfirmed: inp.sports_corporate_taxpayer_confirmed ?? false,
+    sportsExchangeRateSource: inp.sports_exchange_rate_source ?? "",
     sportsCreditBroughtForwardUsd: inp.sports_credit_brought_forward_usd ?? 0,
     sportsCreditBroughtForwardZig: inp.sports_credit_brought_forward_zig ?? 0,
     sportsCreditBroughtForwardTaxYear: inp.sports_credit_brought_forward_tax_year ?? null,
@@ -691,8 +746,17 @@ export function buildRecalculationCreatePayload(calc: QpdCalculationOut): QpdCal
     exchange_rate: inp.exchange_rate,
     assessed_loss_usd: inp.assessed_loss_usd ?? 0,
     assessed_loss_zig: inp.assessed_loss_zig ?? 0,
+    other_tax_credits_usd: inp.other_tax_credits_usd ?? 0,
+    other_tax_credits_zig: inp.other_tax_credits_zig ?? 0,
+    other_tax_credit_reference: inp.other_tax_credit_reference?.trim() || null,
     withholding_credits_usd: inp.withholding_credits_usd ?? 0,
     withholding_credits_zig: inp.withholding_credits_zig ?? 0,
+    withholding_section80_usd: inp.withholding_section80_usd,
+    withholding_section80_zig: inp.withholding_section80_zig,
+    withholding_directors_fees_usd: inp.withholding_directors_fees_usd,
+    withholding_directors_fees_zig: inp.withholding_directors_fees_zig,
+    withholding_other_usd: inp.withholding_other_usd,
+    withholding_other_zig: inp.withholding_other_zig,
     withholding_credit_reference: inp.withholding_credit_reference?.trim() || null,
     sports_expenditure_credit_usd: calc.tax_year >= 2026 ? (inp.sports_expenditure_credit_usd ?? 0) : 0,
     sports_expenditure_credit_zig: calc.tax_year >= 2026 ? (inp.sports_expenditure_credit_zig ?? 0) : 0,
@@ -706,6 +770,7 @@ export function buildRecalculationCreatePayload(calc: QpdCalculationOut): QpdCal
     sports_nssa_compliant: Boolean(inp.sports_nssa_compliant),
     sports_evidence_reference: inp.sports_evidence_reference?.trim() || null,
     sports_corporate_taxpayer_confirmed: Boolean(inp.sports_corporate_taxpayer_confirmed),
+    sports_exchange_rate_source: inp.sports_exchange_rate_source?.trim() || undefined,
     sports_credit_brought_forward_usd: inp.sports_credit_brought_forward_usd ?? 0,
     sports_credit_brought_forward_zig: inp.sports_credit_brought_forward_zig ?? 0,
     sports_credit_brought_forward_tax_year: inp.sports_credit_brought_forward_tax_year ?? null,

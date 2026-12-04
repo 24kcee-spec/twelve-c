@@ -30,6 +30,8 @@ export function PaymentTracker({
   const isNotice58 = result.rule_mode === "notice58_fixed_quarterly";
   const owedUsd = result.net_payable_usd;
   const owedZig = result.net_payable_zig;
+  const noTaxDue = owedUsd <= 0.01 && owedZig <= 0.01;
+  const zigOnlyQuarter = !isNotice58 && owedUsd <= 0.01 && owedZig > 0.01;
 
   const confirmedState = getConfirmedPaidAmounts(calculation);
 
@@ -39,6 +41,9 @@ export function PaymentTracker({
   const [zigInput, setZigInput] = useState<string>(
     isNotice58 ? "0" : confirmedState.confirmed ? String(confirmedState.zig) : ""
   );
+  const [showSecondaryUsd, setShowSecondaryUsd] = useState<boolean>(
+    confirmedState.confirmed && confirmedState.usd > 0.005
+  );
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -47,6 +52,7 @@ export function PaymentTracker({
     const next = getConfirmedPaidAmounts(calculation);
     setUsdInput(next.confirmed ? String(next.usd) : "");
     setZigInput(isNotice58 ? "0" : next.confirmed ? String(next.zig) : "");
+    setShowSecondaryUsd(next.confirmed && next.usd > 0.005);
   }, [calculation, isNotice58]);
 
   const usdPaid = parseNonNegative(usdInput);
@@ -67,6 +73,9 @@ export function PaymentTracker({
     if (balance < -0.005) {
       return { text: `Overpaid by ${money(Math.abs(balance), currency)}`, className: "text-seal" };
     }
+    if (noTaxDue) {
+      return { text: "Nil due", className: "text-seal" };
+    }
     return { text: "Paid in full", className: "text-seal" };
   }
 
@@ -74,13 +83,15 @@ export function PaymentTracker({
   const zigInfo = balanceInfo(zigBalance, "ZIG");
 
   const paidInFullSaved =
-    (owedUsd <= 0.01 && owedZig <= 0.01) ||
+    noTaxDue ||
     (confirmedState.confirmed &&
       owedUsd - confirmedState.usd <= 0.01 &&
       (isNotice58 || owedZig - confirmedState.zig <= 0.01));
 
   let statusChip = { text: "Not yet paid", className: "bg-danger-soft text-danger" };
-  if (paidInFullSaved) {
+  if (noTaxDue) {
+    statusChip = { text: "Nil · no tax due", className: "bg-seal-soft text-seal" };
+  } else if (paidInFullSaved) {
     statusChip = { text: "Paid in full", className: "bg-seal-soft text-seal" };
   } else if (confirmedState.confirmed) {
     statusChip = { text: "Partial payment recorded", className: "bg-zig-soft text-zig" };
@@ -89,6 +100,7 @@ export function PaymentTracker({
   function fillFullDue() {
     setUsdInput(owedUsd.toFixed(2));
     setZigInput(isNotice58 ? "0" : owedZig.toFixed(2));
+    if (owedUsd > 0.005) setShowSecondaryUsd(true);
     setSaved(false);
     setError("");
   }
@@ -118,6 +130,49 @@ export function PaymentTracker({
     }
   }
 
+  const usdField = (
+    <div>
+      <Field
+        label="USD paid"
+        type="number"
+        step="0.01"
+        min={0}
+        placeholder="0.00"
+        value={usdInput}
+        onChange={(e) => {
+          setUsdInput(e.target.value);
+          setSaved(false);
+        }}
+        className="tabular-nums"
+      />
+      <span className={`mt-1 block text-xs ${usdInfo.className}`}>{usdInfo.text}</span>
+      {isNotice58 && (
+        <span className="mt-0.5 block text-[11px] text-ink-faint">
+          Public Notice 58 fixed obligations are USD only.
+        </span>
+      )}
+    </div>
+  );
+
+  const zigField = !isNotice58 && (
+    <div>
+      <Field
+        label="ZiG paid"
+        type="number"
+        step="0.01"
+        min={0}
+        placeholder="0.00"
+        value={zigInput}
+        onChange={(e) => {
+          setZigInput(e.target.value);
+          setSaved(false);
+        }}
+        className="tabular-nums"
+      />
+      <span className={`mt-1 block text-xs ${zigInfo.className}`}>{zigInfo.text}</span>
+    </div>
+  );
+
   return (
     <form onSubmit={save} className="border-b border-ink/15 bg-paper/60 px-4 py-4 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -128,81 +183,76 @@ export function PaymentTracker({
           <span className={`rounded px-2 py-0.5 font-mono text-[11px] font-medium ${statusChip.className}`}>
             {statusChip.text}
           </span>
+          {zigOnlyQuarter && (
+            <span className="rounded border border-zig/30 bg-zig-soft px-2 py-0.5 font-mono text-[10px] font-medium text-zig">
+              100% ZiG (Par. 1B)
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-3 text-xs text-ink-faint">
           <span>
-            Net due: <span className="font-mono text-ink">{money(owedUsd, "USD")}</span>
-            {!isNotice58 && (
+            Net due:{" "}
+            {zigOnlyQuarter ? (
+              <span className="font-mono text-ink">{money(owedZig, "ZIG")}</span>
+            ) : (
               <>
-                {" / "}
-                <span className="font-mono text-ink">{money(owedZig, "ZIG")}</span>
+                <span className="font-mono text-ink">{money(owedUsd, "USD")}</span>
+                {!isNotice58 && (
+                  <>
+                    {" / "}
+                    <span className="font-mono text-ink">{money(owedZig, "ZIG")}</span>
+                  </>
+                )}
               </>
             )}
           </span>
-          <button
-            type="button"
-            onClick={fillFullDue}
-            className="font-medium text-brass hover:underline"
-          >
-            Fill full due
-          </button>
+          {!noTaxDue && (
+            <button
+              type="button"
+              onClick={fillFullDue}
+              className="font-medium text-brass hover:underline"
+            >
+              Fill full due
+            </button>
+          )}
         </div>
       </div>
 
       <div
         className={`mt-3 grid grid-cols-1 gap-3 sm:items-start ${
-          isNotice58 ? "sm:grid-cols-[1fr_auto]" : "sm:grid-cols-[1fr_1fr_auto]"
+          isNotice58 || zigOnlyQuarter ? "sm:grid-cols-[1fr_auto]" : "sm:grid-cols-[1fr_1fr_auto]"
         }`}
       >
-        <div>
-          <Field
-            label="USD paid"
-            type="number"
-            step="0.01"
-            min={0}
-            placeholder="0.00"
-            value={usdInput}
-            onChange={(e) => {
-              setUsdInput(e.target.value);
-              setSaved(false);
-            }}
-            className="tabular-nums"
-          />
-          <span className={`mt-1 block text-xs ${usdInfo.className}`}>{usdInfo.text}</span>
-          {isNotice58 && (
-            <span className="mt-0.5 block text-[11px] text-ink-faint">
-              Public Notice 58 fixed obligations are USD only.
-            </span>
-          )}
-        </div>
-
-        {!isNotice58 && (
-          <div>
-            <Field
-              label="ZiG paid"
-              type="number"
-              step="0.01"
-              min={0}
-              placeholder="0.00"
-              value={zigInput}
-              onChange={(e) => {
-                setZigInput(e.target.value);
-                setSaved(false);
-              }}
-              className="tabular-nums"
-            />
-            <span className={`mt-1 block text-xs ${zigInfo.className}`}>{zigInfo.text}</span>
+        {zigOnlyQuarter ? (
+          <div className="space-y-2">
+            {zigField}
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowSecondaryUsd((s) => !s)}
+                aria-expanded={showSecondaryUsd}
+                className="text-xs font-medium text-ink-faint hover:text-ink"
+              >
+                {showSecondaryUsd ? "Hide USD payment" : "Add USD payment (if any)"}
+              </button>
+              {showSecondaryUsd && <div className="mt-2">{usdField}</div>}
+            </div>
           </div>
+        ) : (
+          <>
+            {usdField}
+            {zigField}
+          </>
         )}
 
         <div className="sm:pt-6">
           <Button
             type="submit"
-            variant={isDirty || !confirmedState.confirmed ? "primary" : "secondary"}
+            variant={isDirty || (!confirmedState.confirmed && !noTaxDue) ? "primary" : "secondary"}
             className="w-full whitespace-nowrap sm:w-auto"
             disabled={saving}
           >
-            {saving ? "Saving..." : confirmedState.confirmed ? "Update payment" : "Save payment"}
+            {saving ? "Saving..." : confirmedState.confirmed ? "Update payment" : noTaxDue ? "Confirm nil" : "Save payment"}
           </Button>
           {saved && !saving && (
             <span className="mt-1 block text-center text-xs font-medium text-seal sm:text-left">

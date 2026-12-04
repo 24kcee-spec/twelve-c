@@ -215,3 +215,64 @@ export function validateBusinessProfileDraft(
     },
   };
 }
+
+export function getTaxpayerClassificationWarning(input: {
+  taxpayerCategory: TaxpayerCategory;
+  specialQpdCase: SpecialQpdCase;
+  registeredWithZimra: boolean;
+  yearsInOperation?: number | null;
+  manufacturingExportPercent?: number | null;
+}): { level: "warning" | "info"; message: string } | null {
+  if (input.specialQpdCase === "notice58_unregistered_trade") {
+    return {
+      level: "warning",
+      message:
+        "Public Notice 58 fixed quarterly USD amounts apply only while unregistered. If you register or apply for registration by the QPD due date, switch to normal self-assessment.",
+    };
+  }
+  if (!input.registeredWithZimra) {
+    return {
+      level: "warning",
+      message:
+        "Unregistered profile requires confirmation: migrated self-assessment applies only to eligible 2026 migrated transport/professional operators, otherwise ZIMRA registration or tax advice is required.",
+    };
+  }
+  const years = input.yearsInOperation ?? null;
+  if (
+    input.taxpayerCategory === "boot_bot_operator" &&
+    years !== null &&
+    years > 10
+  ) {
+    return {
+      level: "warning",
+      message:
+        "BOOT/BOT rate beyond year 10 is not auto-configured. Confirm the approved statutory rate with a tax adviser before filing.",
+    };
+  }
+  if (
+    ["licensed_investor", "boot_bot_operator", "industrial_park_developer", "tourist_development_zone_operator", "special_economic_zone_operator"].includes(
+      input.taxpayerCategory
+    ) &&
+    years !== null &&
+    years <= 5
+  ) {
+    return {
+      level: "warning",
+      message:
+        "0% tax holiday applied for the first 5 years. Confirm active ZIMRA/ZIDA approval certificates and note that Section 13C/credits are not consumed while tax is zero.",
+    };
+  }
+  if (
+    ["special_mining_lease", "mining_company_or_trust", "pension_fund", "special_economic_zone_operator", "manufacturing_exporter"].includes(
+      input.taxpayerCategory
+    )
+  ) {
+    return {
+      level: "info",
+      message:
+        "Special taxpayer class selected — verify supporting status documentation (export percentage certificates, mining lease/SEZ licence, or pension registration) before filing.",
+    };
+  }
+  return null;
+}
+

@@ -64,12 +64,48 @@ async def _build_engine_input(
     if data.exchange_rate is None or data.exchange_rate <= 0:
         raise ValueError("A quarterly average auction exchange rate is required for this QPD calculation.")
 
+    has_split_wht_usd = any(
+        v is not None
+        for v in (data.withholding_section80_usd, data.withholding_directors_fees_usd, data.withholding_other_usd)
+    )
+    has_split_wht_zig = any(
+        v is not None
+        for v in (data.withholding_section80_zig, data.withholding_directors_fees_zig, data.withholding_other_zig)
+    )
+    split_wht_usd = (
+        (data.withholding_section80_usd or 0.0)
+        + (data.withholding_directors_fees_usd or 0.0)
+        + (data.withholding_other_usd or 0.0)
+    )
+    split_wht_zig = (
+        (data.withholding_section80_zig or 0.0)
+        + (data.withholding_directors_fees_zig or 0.0)
+        + (data.withholding_other_zig or 0.0)
+    )
+    effective_wht_usd = (
+        split_wht_usd
+        if (has_split_wht_usd and (split_wht_usd > 0 or data.withholding_credits_usd == 0))
+        else data.withholding_credits_usd
+    )
+    effective_wht_zig = (
+        split_wht_zig
+        if (has_split_wht_zig and (split_wht_zig > 0 or data.withholding_credits_zig == 0))
+        else data.withholding_credits_zig
+    )
+
     if (
-        data.withholding_credits_usd + data.withholding_credits_zig > 0
+        effective_wht_usd + effective_wht_zig > 0
         and not (data.withholding_credit_reference or "").strip()
     ):
         raise ValueError(
             "Enter the withholding certificate or official statement reference for claimed credits."
+        )
+    if (
+        data.other_tax_credits_usd + data.other_tax_credits_zig > 0
+        and not (data.other_tax_credit_reference or "").strip()
+    ):
+        raise ValueError(
+            "Enter the statutory or double-taxation relief reference for eligible tax credits claimed."
         )
 
     if data.previous_qpds_paid_usd is not None and data.previous_qpds_paid_zig is not None:
@@ -104,8 +140,17 @@ async def _build_engine_input(
         previous_qpds_paid_zig=prev_zig,
         assessed_loss_usd=data.assessed_loss_usd,
         assessed_loss_zig=data.assessed_loss_zig,
-        withholding_credits_usd=data.withholding_credits_usd,
-        withholding_credits_zig=data.withholding_credits_zig,
+        other_tax_credits_usd=data.other_tax_credits_usd,
+        other_tax_credits_zig=data.other_tax_credits_zig,
+        other_tax_credit_reference=data.other_tax_credit_reference,
+        withholding_credits_usd=effective_wht_usd,
+        withholding_credits_zig=effective_wht_zig,
+        withholding_section80_usd=data.withholding_section80_usd,
+        withholding_section80_zig=data.withholding_section80_zig,
+        withholding_directors_fees_usd=data.withholding_directors_fees_usd,
+        withholding_directors_fees_zig=data.withholding_directors_fees_zig,
+        withholding_other_usd=data.withholding_other_usd if has_split_wht_usd else effective_wht_usd,
+        withholding_other_zig=data.withholding_other_zig if has_split_wht_zig else effective_wht_zig,
         sports_expenditure_credit_usd=data.sports_expenditure_credit_usd,
         sports_expenditure_credit_zig=data.sports_expenditure_credit_zig,
         sports_activity_type=data.sports_activity_type,
@@ -118,6 +163,7 @@ async def _build_engine_input(
         sports_nssa_compliant=data.sports_nssa_compliant,
         sports_evidence_reference=data.sports_evidence_reference,
         sports_corporate_taxpayer_confirmed=data.sports_corporate_taxpayer_confirmed,
+        sports_exchange_rate_source=data.sports_exchange_rate_source,
         sports_credit_brought_forward_usd=data.sports_credit_brought_forward_usd,
         sports_credit_brought_forward_zig=data.sports_credit_brought_forward_zig,
         sports_credit_brought_forward_tax_year=data.sports_credit_brought_forward_tax_year,
@@ -453,7 +499,11 @@ async def get_tax_year_breakdown(
 
     quarters_missing = [r.quarter for r in rows if not r.has_calculation]
     quarters_unconfirmed = [
-        r.quarter for r in rows if r.has_calculation and r.payment_confirmed_at is None
+        r.quarter
+        for r in rows
+        if r.has_calculation
+        and r.payment_confirmed_at is None
+        and not ((r.net_due_usd or 0.0) <= 0.01 and (r.net_due_zig or 0.0) <= 0.01)
     ]
     calculated_quarters = [r.quarter for r in rows if r.has_calculation]
     latest_calculated_quarter = max(calculated_quarters) if calculated_quarters else None

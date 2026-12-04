@@ -282,3 +282,40 @@ def test_notice58_fixed_qpd_is_quarterly_and_migrated_professional_uses_self_ass
     migrated = calculate_qpd(QpdInput(usd_sales=100000, zig_sales=0, special_qpd_case="migrated_professional", taxpayer_category="individual_trade"))
     assert migrated.rule_mode == "50_50_basis"
     assert migrated.total_tax_usd > 0
+
+
+def test_itf12c_prelevy_credits_split_wht_and_qpd3_bridge():
+    result = calculate_qpd(
+        QpdInput(
+            usd_sales=100_000,
+            zig_sales=0,
+            quarter=3,
+            other_tax_credits_usd=1_500,
+            other_tax_credit_reference="DTR-2026",
+            withholding_section80_usd=400,
+            withholding_directors_fees_usd=100,
+            withholding_other_usd=50,
+            sports_expenditure_credit_usd=2_000,
+            sports_corporate_taxpayer_confirmed=True,
+            sports_activity_type="registered_youth_development_programme",
+            sports_programme_name="Harare Youth Academy",
+            sports_programme_registration_reference="SRC-2026-10",
+            sports_expenditure_date="2026-08-12",
+            sports_prior_year_tax_compliant=True,
+            sports_nssa_compliant=True,
+            sports_evidence_reference="INV-2026-88",
+        )
+    )
+    assert result.quarter_percentage == pytest.approx(0.30)
+    assert result.cumulative_percentage == pytest.approx(0.65)
+    assert result.original_income_usd == pytest.approx(100_000)
+    assert result.fifty_fifty_excess_usd_transferred == pytest.approx(50_000)
+    assert result.income_tax_before_credits_usd == pytest.approx(12_500)
+    assert result.other_credits_applied_usd == pytest.approx(1_500)
+    assert result.sports_credit_applied_usd == pytest.approx(2_000)
+    assert result.tax_payable_usd == pytest.approx(9_000)
+    assert result.aids_levy_usd == pytest.approx(270)
+    assert result.total_tax_usd == pytest.approx(9_270)
+    assert result.withholding_total_usd == pytest.approx(550)
+    assert result.net_payable_usd == pytest.approx(5_475.50)
+

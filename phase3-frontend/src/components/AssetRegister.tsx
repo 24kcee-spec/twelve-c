@@ -7,6 +7,14 @@ import { getTaxRules } from "@/lib/zimraMath";
 import { useEffect, useState } from "react";
 import { Button, Field, TrashIcon } from "./ui";
 
+function parseCostDraft(raw: string): { valid: boolean; value: number } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { valid: true, value: 0 };
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 0) return { valid: false, value: 0 };
+  return { valid: true, value: n };
+}
+
 /**
  * Collapsible capital asset register for one business. Assets persist
  * across tax years (acquired once, claimed against year after year), so
@@ -37,8 +45,8 @@ export function AssetRegister({
 
   const [showForm, setShowForm] = useState(false);
   const [description, setDescription] = useState("");
-  const [costUsd, setCostUsd] = useState(0);
-  const [costZig, setCostZig] = useState(0);
+  const [costUsdDraft, setCostUsdDraft] = useState("");
+  const [costZigDraft, setCostZigDraft] = useState("");
   const [yearAcquiredInput, setYearAcquiredInput] = useState(String(taxYear));
   const [electSia, setElectSia] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -92,7 +100,13 @@ export function AssetRegister({
       setError("Year acquired must be between 2000 and 2100.");
       return;
     }
-    if (costUsd === 0 && costZig === 0) {
+    const parsedUsd = parseCostDraft(costUsdDraft);
+    const parsedZig = parseCostDraft(costZigDraft);
+    if (!parsedUsd.valid || !parsedZig.valid) {
+      setError("Asset costs must be valid numbers of 0 or greater.");
+      return;
+    }
+    if (parsedUsd.value === 0 && parsedZig.value === 0) {
       setError("Enter a USD or ZiG asset cost.");
       return;
     }
@@ -102,14 +116,14 @@ export function AssetRegister({
       await api.createAsset(businessId, {
         description: description.trim(),
         category: "machinery_other",
-        cost_usd: costUsd,
-        cost_zig: costZig,
+        cost_usd: parsedUsd.value,
+        cost_zig: parsedZig.value,
         year_acquired: parsedYear,
         elect_sia: electSia,
       });
       setDescription("");
-      setCostUsd(0);
-      setCostZig(0);
+      setCostUsdDraft("");
+      setCostZigDraft("");
       setYearAcquiredInput(String(taxYear));
       setElectSia(false);
       setShowForm(false);
@@ -164,46 +178,81 @@ export function AssetRegister({
           {error && <p className="text-xs text-danger">{error}</p>}
 
           {!loading && assets.length > 0 && (
-            <div className="overflow-x-auto rounded border border-line">
-              <table className="w-full min-w-[420px] border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-line text-left text-xs text-ink-faint">
-                    <th className="py-1.5 pl-2 pr-3 font-medium">Asset</th>
-                    <th className="py-1.5 pr-3 text-right font-medium">Cost (USD)</th>
-                    <th className="py-1.5 pr-3 text-right font-medium">Cost (ZiG)</th>
-                    <th className="py-1.5 pr-2 font-medium" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {assets.map((a) => (
-                    <tr key={a.id} className="border-b border-line last:border-b-0">
-                      <td className="min-w-0 py-1.5 pl-2 pr-3">
-                        <p className="truncate text-ink">{a.description}</p>
-                        <p className="truncate text-xs text-ink-faint">
-                          {a.year_acquired}{a.elect_sia ? " - SIA elected" : " - manual allowance"}
+            <>
+              <div className="space-y-2 sm:hidden">
+                {assets.map((a) => (
+                  <div key={a.id} className="rounded border border-line bg-paper/40 p-2.5 text-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-ink">{a.description}</p>
+                        <p className="text-xs text-ink-faint">
+                          {a.year_acquired}{a.elect_sia ? " · SIA elected" : " · manual allowance"}
                         </p>
-                      </td>
-                      <td className="py-1.5 pr-3 text-right font-mono text-xs tabular-nums text-usd">
-                        {a.cost_usd > 0 ? money(a.cost_usd, "USD") : "\u2014"}
-                      </td>
-                      <td className="py-1.5 pr-3 text-right font-mono text-xs tabular-nums text-zig">
-                        {a.cost_zig > 0 ? money(a.cost_zig, "ZIG") : "\u2014"}
-                      </td>
-                      <td className="py-1.5 pr-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(a.id)}
-                          className="text-ink-faint hover:text-danger"
-                          aria-label={`Remove ${a.description}`}
-                        >
-                          <TrashIcon className="h-4 w-4" />
-                        </button>
-                      </td>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(a.id)}
+                        className="shrink-0 p-1 text-ink-faint hover:text-danger"
+                        aria-label={`Remove ${a.description}`}
+                      >
+                        <TrashIcon className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 gap-2 border-t border-line/60 pt-2 font-mono text-xs tabular-nums">
+                      <div>
+                        <span className="block text-[10px] text-ink-faint">Cost (USD)</span>
+                        <span className="text-usd">{a.cost_usd > 0 ? money(a.cost_usd, "USD") : "\u2014"}</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="block text-[10px] text-ink-faint">Cost (ZiG)</span>
+                        <span className="text-zig">{a.cost_zig > 0 ? money(a.cost_zig, "ZIG") : "\u2014"}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded border border-line sm:block">
+                <table className="w-full min-w-[420px] border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-line text-left text-xs text-ink-faint">
+                      <th className="py-1.5 pl-2 pr-3 font-medium">Asset</th>
+                      <th className="py-1.5 pr-3 text-right font-medium">Cost (USD)</th>
+                      <th className="py-1.5 pr-3 text-right font-medium">Cost (ZiG)</th>
+                      <th className="py-1.5 pr-2 font-medium" />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {assets.map((a) => (
+                      <tr key={a.id} className="border-b border-line last:border-b-0">
+                        <td className="min-w-0 py-1.5 pl-2 pr-3">
+                          <p className="truncate text-ink">{a.description}</p>
+                          <p className="truncate text-xs text-ink-faint">
+                            {a.year_acquired}{a.elect_sia ? " - SIA elected" : " - manual allowance"}
+                          </p>
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-mono text-xs tabular-nums text-usd">
+                          {a.cost_usd > 0 ? money(a.cost_usd, "USD") : "\u2014"}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-mono text-xs tabular-nums text-zig">
+                          {a.cost_zig > 0 ? money(a.cost_zig, "ZIG") : "\u2014"}
+                        </td>
+                        <td className="py-1.5 pr-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(a.id)}
+                            className="text-ink-faint hover:text-danger"
+                            aria-label={`Remove ${a.description}`}
+                          >
+                            <TrashIcon className="h-4 w-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
           {!loading && assets.length === 0 && (
@@ -211,7 +260,7 @@ export function AssetRegister({
           )}
 
           {totals && (
-            <div className="flex items-center justify-between rounded bg-surface-soft px-2 py-1.5 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-surface-soft px-2 py-1.5 text-sm">
               <span className="text-ink-soft">SIA for {taxYear}</span>
               <div className="flex items-center gap-3">
                 <span className="font-mono text-xs tabular-nums text-usd">{money(totals.usd, "USD")}</span>
@@ -245,29 +294,27 @@ export function AssetRegister({
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="e.g. Delivery van"
               />
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Field
                   label="Cost (USD)"
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  emptyIfZero
-                  value={costUsd}
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  value={costUsdDraft}
                   onChange={(e) => {
-                    const v = parseFloat(e.target.value);
-                    setCostUsd(Number.isFinite(v) && v >= 0 ? v : 0);
+                    setCostUsdDraft(e.target.value);
+                    setError(null);
                   }}
                 />
                 <Field
                   label="Cost (ZiG)"
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  emptyIfZero
-                  value={costZig}
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  value={costZigDraft}
                   onChange={(e) => {
-                    const v = parseFloat(e.target.value);
-                    setCostZig(Number.isFinite(v) && v >= 0 ? v : 0);
+                    setCostZigDraft(e.target.value);
+                    setError(null);
                   }}
                 />
               </div>

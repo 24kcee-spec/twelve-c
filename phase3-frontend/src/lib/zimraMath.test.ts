@@ -6,6 +6,7 @@ import {
   computeCapitalAllowance,
   getTaxRules,
   resolveTaxpayerTaxRate,
+  resolveWithholdingBreakdown,
   roundHalfUpCents,
 } from "./zimraMath";
 import { computeAnnual, roundToCents } from "./rollingEstimate";
@@ -248,3 +249,78 @@ test("Section 13C supports rural sports academies, rejects individuals, and enfo
     /preceding year/i
   );
 });
+
+test("ITF 12C sequence applies pre-levy other_tax_credits before Section 13C and AIDS levy, and post-levy split WHT", () => {
+  const res = calculateQpd({
+    ...baseInput(),
+    ...validSection13C,
+    quarter: 3,
+    usd_sales: 100000,
+    zig_sales: 0,
+    usd_expenses: emptyExpenses(),
+    other_tax_credits_usd: 1500,
+    other_tax_credits_zig: 40200,
+    other_tax_credit_reference: "DTR-2026-04",
+    sports_expenditure_credit_usd: 2000,
+    withholding_section80_usd: 400,
+    withholding_directors_fees_usd: 100,
+    withholding_other_usd: 50,
+    withholding_credit_reference: "WHT-2026-MULTI",
+  });
+
+  // 100,000 USD -> 50:50 split => adjusted_income_usd 50,000; excess transferred 50,000
+  assert.equal(res.original_income_usd, 100000);
+  assert.equal(res.adjusted_income_usd, 50000);
+  assert.equal(res.fifty_fifty_excess_usd_transferred, 50000);
+  assert.equal(res.quarter_percentage, 0.3);
+  assert.equal(res.cumulative_percentage, 0.65);
+
+  // Gross IT USD = 50,000 * 25% = 12,500
+  assert.equal(res.income_tax_before_credits_usd, 12500);
+  // Pre-levy credits: 1,500 other + 2,000 Sec 13C => Net IT = 9,000
+  assert.equal(res.other_credits_applied_usd, 1500);
+  assert.equal(res.sports_credit_applied_usd, 2000);
+  assert.equal(res.tax_payable_usd, 9000);
+  // 3% AIDS levy on 9,000 = 270 -> Total tax = 9,270
+  assert.equal(res.aids_levy_usd, 270);
+  assert.equal(res.total_tax_usd, 9270);
+  // 65% cumulative = 6,025.50; less 550 total WHT = 5,475.50
+  assert.equal(res.withholding_total_usd, 550);
+  assert.equal(res.net_payable_usd, 5475.5);
+});
+
+test("resolveWithholdingBreakdown sums separated WHT channels and falls back cleanly to legacy field", () => {
+  const split = resolveWithholdingBreakdown({
+    withholding_section80_usd: 300.125,
+    withholding_directors_fees_usd: 150,
+    withholding_other_usd: 49.875,
+    withholding_credits_usd: 999,
+  });
+  assert.equal(split.section80Usd, 300.13);
+  assert.equal(split.directorsUsd, 150);
+  assert.equal(split.otherUsd, 49.88);
+  assert.equal(split.totalUsd, 500);
+
+  const legacy = resolveWithholdingBreakdown({ withholding_credits_usd: 250, withholding_credits_zig: 1000 });
+  assert.equal(legacy.otherUsd, 250);
+  assert.equal(legacy.totalUsd, 250);
+  assert.equal(legacy.totalZig, 1000);
+
+  assert.throws(() => resolveWithholdingBreakdown({ withholding_section80_usd: -1 }), /negative/i);
+});
+
+test("Section 13C enforces exchange-rate source when ZiG spend > 0 and source string is empty", () => {
+  assert.throws(
+    () =>
+      calculateQpd({
+        ...baseInput(),
+        ...validSection13C,
+        usd_sales: 100000,
+        usd_expenses: emptyExpenses(),
+        sports_expenditure_credit_zig: 26800,
+        sports_exchange_rate_source: "",
+      }),
+    /exchange-rate source/i
+  );
+});
+

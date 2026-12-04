@@ -113,10 +113,21 @@ export interface QpdCalculationCreate {
   assessed_loss_usd?: number;
   assessed_loss_zig?: number;
 
+  // Eligible pre-levy tax credits and double-taxation relief (ITF 12C sequence)
+  other_tax_credits_usd?: number;
+  other_tax_credits_zig?: number;
+  other_tax_credit_reference?: string | null;
+
   // Only non-final withholding tax that is legally creditable and supported
   // by a certificate/official statement may be entered here.
   withholding_credits_usd?: number;
   withholding_credits_zig?: number;
+  withholding_section80_usd?: number;
+  withholding_section80_zig?: number;
+  withholding_directors_fees_usd?: number;
+  withholding_directors_fees_zig?: number;
+  withholding_other_usd?: number;
+  withholding_other_zig?: number;
   withholding_credit_reference?: string | null;
   /** Section 13C credit claimed for qualifying corporate sports expenditure. */
   // Legacy API field names: record qualifying expenditure actually incurred in this tax year.
@@ -132,6 +143,7 @@ export interface QpdCalculationCreate {
   sports_nssa_compliant?: boolean;
   sports_evidence_reference?: string | null;
   sports_corporate_taxpayer_confirmed?: boolean;
+  sports_exchange_rate_source?: string | null;
   sports_credit_brought_forward_usd?: number;
   sports_credit_brought_forward_zig?: number;
   sports_credit_brought_forward_tax_year?: number | null;
@@ -173,6 +185,22 @@ export interface QpdResultJson {
   aids_levy_zig: number;
   total_tax_usd: number;
   total_tax_zig: number;
+  quarter_percentage?: number;
+  original_income_usd?: number;
+  original_income_zig?: number;
+  original_deductions_usd?: number;
+  original_deductions_zig?: number;
+  fifty_fifty_excess_usd_transferred?: number;
+  income_tax_before_credits_usd?: number;
+  income_tax_before_credits_zig?: number;
+  other_credits_applied_usd?: number;
+  other_credits_applied_zig?: number;
+  sports_credit_opening_usd?: number;
+  sports_credit_opening_zig?: number;
+  total_credits_applied_usd?: number;
+  total_credits_applied_zig?: number;
+  withholding_total_usd?: number;
+  withholding_total_zig?: number;
   sports_credit_eligible_usd?: number;
   sports_credit_eligible_zig?: number;
   sports_credit_applied_usd?: number;
@@ -212,8 +240,17 @@ export interface QpdStoredInput {
   previous_qpds_paid_zig: number;
   assessed_loss_usd: number;
   assessed_loss_zig: number;
+  other_tax_credits_usd?: number;
+  other_tax_credits_zig?: number;
+  other_tax_credit_reference?: string | null;
   withholding_credits_usd: number;
   withholding_credits_zig: number;
+  withholding_section80_usd?: number;
+  withholding_section80_zig?: number;
+  withholding_directors_fees_usd?: number;
+  withholding_directors_fees_zig?: number;
+  withholding_other_usd?: number;
+  withholding_other_zig?: number;
   withholding_credit_reference?: string | null;
   sports_expenditure_credit_usd?: number;
   sports_expenditure_credit_zig?: number;
@@ -227,6 +264,7 @@ export interface QpdStoredInput {
   sports_nssa_compliant?: boolean;
   sports_evidence_reference?: string | null;
   sports_corporate_taxpayer_confirmed?: boolean;
+  sports_exchange_rate_source?: string | null;
   sports_credit_brought_forward_usd?: number;
   sports_credit_brought_forward_zig?: number;
   sports_credit_brought_forward_tax_year?: number | null;

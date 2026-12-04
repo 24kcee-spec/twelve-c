@@ -181,3 +181,50 @@ export function parsePaymentAmountDraft(
   if (!Number.isFinite(parsed) || parsed < 0) return { valid: false };
   return { valid: true, amount: parsed };
 }
+
+export type QuarterReconciliationStatus = "missing" | "nil_settled" | "unpaid" | "partial" | "paid";
+
+export function getQuarterReconciliationStatus(input: {
+  hasCalculation: boolean;
+  netDueUsd: number | null | undefined;
+  netDueZig: number | null | undefined;
+  actualUsdPaid: number | null | undefined;
+  actualZigPaid: number | null | undefined;
+  paymentConfirmedAt: string | null | undefined;
+}): {
+  status: QuarterReconciliationStatus;
+  noTaxDue: boolean;
+  confirmed: boolean;
+  remainingUsd: number;
+  remainingZig: number;
+} {
+  if (!input.hasCalculation) {
+    return {
+      status: "missing",
+      noTaxDue: false,
+      confirmed: false,
+      remainingUsd: 0,
+      remainingZig: 0,
+    };
+  }
+  const dueUsd = Math.max(0, input.netDueUsd ?? 0);
+  const dueZig = Math.max(0, input.netDueZig ?? 0);
+  const noTaxDue = dueUsd <= 0.01 && dueZig <= 0.01;
+  const confirmed = Boolean(input.paymentConfirmedAt);
+  const paidUsd = confirmed ? Math.max(0, input.actualUsdPaid ?? 0) : 0;
+  const paidZig = confirmed ? Math.max(0, input.actualZigPaid ?? 0) : 0;
+  const remainingUsd = Math.max(0, dueUsd - paidUsd);
+  const remainingZig = Math.max(0, dueZig - paidZig);
+
+  if (noTaxDue) {
+    return { status: "nil_settled", noTaxDue: true, confirmed, remainingUsd: 0, remainingZig: 0 };
+  }
+  if (!confirmed) {
+    return { status: "unpaid", noTaxDue: false, confirmed: false, remainingUsd: dueUsd, remainingZig: dueZig };
+  }
+  if (remainingUsd <= 0.01 && remainingZig <= 0.01) {
+    return { status: "paid", noTaxDue: false, confirmed: true, remainingUsd, remainingZig };
+  }
+  return { status: "partial", noTaxDue: false, confirmed: true, remainingUsd, remainingZig };
+}
+

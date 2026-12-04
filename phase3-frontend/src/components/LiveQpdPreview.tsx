@@ -10,6 +10,7 @@ export function LiveQpdPreview({
   zigSales,
   totalDeductionsUsd,
   totalDeductionsZig,
+  exchangeRate,
   taxYear,
   quarter,
   compact = false,
@@ -19,6 +20,7 @@ export function LiveQpdPreview({
   zigSales: number;
   totalDeductionsUsd: number;
   totalDeductionsZig: number;
+  exchangeRate?: number | null;
   taxYear: number;
   quarter: number;
   compact?: boolean;
@@ -37,14 +39,26 @@ export function LiveQpdPreview({
     );
   }
 
-  const { result, ruleMode, effectiveTaxRatePct, previousPaidUsd, previousPaidZig, unconfirmedPriorQuarters } =
-    preview;
+  const {
+    result,
+    ruleMode,
+    quarterPercentage,
+    effectiveTaxRatePct,
+    previousPaidUsd,
+    previousPaidZig,
+    unconfirmedPriorQuarters,
+  } = preview;
+  const otherAppliedUsd = result.other_credits_applied_usd ?? 0;
+  const otherAppliedZig = result.other_credits_applied_zig ?? 0;
   const sportsAppliedUsd = result.sports_credit_applied_usd ?? 0;
   const sportsAppliedZig = result.sports_credit_applied_zig ?? 0;
   const sportsCarryUsd = result.sports_credit_carried_forward_usd ?? 0;
   const sportsCarryZig = result.sports_credit_carried_forward_zig ?? 0;
   const sportsLossUsd = result.sports_credit_added_to_assessed_loss_usd ?? 0;
   const sportsLossZig = result.sports_credit_added_to_assessed_loss_zig ?? 0;
+  const whtUsd = result.withholding_total_usd ?? 0;
+  const whtZig = result.withholding_total_zig ?? 0;
+  const excessTransferred = result.fifty_fifty_excess_usd_transferred ?? 0;
   const hasSportsCredit =
     sportsAppliedUsd + sportsAppliedZig + sportsCarryUsd + sportsCarryZig + sportsLossUsd + sportsLossZig > 0;
 
@@ -77,6 +91,7 @@ export function LiveQpdPreview({
       </Card>
     );
   }
+
   if (compact) {
     return (
       <Card className="border-seal/40">
@@ -84,9 +99,12 @@ export function LiveQpdPreview({
           <div>
             <Eyebrow>Estimated QPD{result.quarter} due</Eyebrow>
             <p className="mt-0.5 text-xs text-ink-faint">
-              {result.return_due_date ? `Return ${result.return_due_date} · ` : ""}
-              Pay {result.due_date} &middot; {percent(result.cumulative_percentage)} cumulative
+              {result.return_due_date ? `Ret ${result.return_due_date} · ` : ""}
+              Pay {result.due_date} &middot; {percent(quarterPercentage)} inst. ({percent(result.cumulative_percentage)} cum.)
             </p>
+            {exchangeRate ? (
+              <p className="mt-0.5 font-mono text-[11px] text-ink-faint">Rate: 1 USD = {exchangeRate} ZiG</p>
+            ) : null}
           </div>
           <div className="text-right font-mono tabular-nums">
             <div className="text-base font-semibold text-usd">{money(result.net_payable_usd, "USD")}</div>
@@ -101,7 +119,7 @@ export function LiveQpdPreview({
         </div>
         {hasSportsCredit && (
           <p className="mt-2 text-xs text-ink-faint">
-            Section 13C credit applied: {money(sportsAppliedUsd, "USD")} / {money(sportsAppliedZig, "ZIG")}
+            Section 13C applied: {money(sportsAppliedUsd, "USD")} / {money(sportsAppliedZig, "ZIG")} &middot; Requires supporting evidence review
           </p>
         )}
       </Card>
@@ -119,9 +137,16 @@ export function LiveQpdPreview({
         </span>
       </div>
 
+      {exchangeRate ? (
+        <div className="flex items-center justify-between rounded border border-line bg-paper px-3 py-1.5 font-mono text-[11px] text-ink-soft">
+          <span>Active exchange rate</span>
+          <span className="font-semibold text-ink">1 USD = {exchangeRate} ZiG</span>
+        </div>
+      ) : null}
+
       <div className="rounded-md border border-line bg-surface-2/70 p-4">
         <span className="block text-xs font-medium text-ink-faint">
-          Estimated net payable ({percent(result.cumulative_percentage)} cumulative)
+          Estimated net payable ({percent(quarterPercentage)} QPD{result.quarter} · {percent(result.cumulative_percentage)} cum.)
         </span>
         <div className="mt-2 space-y-1 font-mono tabular-nums">
           <div className="flex items-baseline justify-between gap-2">
@@ -151,11 +176,17 @@ export function LiveQpdPreview({
           </span>
         </div>
         <div className="flex items-baseline justify-between gap-3 py-2">
-          <span className="text-ink-faint">Payment split</span>
+          <span className="text-ink-faint">Assessment split</span>
           <span className="whitespace-nowrap text-right font-mono tabular-nums text-ink">
             {Math.round(result.payment_ratio_usd * 100)}% USD / {Math.round(result.payment_ratio_zig * 100)}% ZiG
           </span>
         </div>
+        {ruleMode === "50_50_basis" && excessTransferred > 0 && (
+          <div className="py-2 text-[11px] leading-snug text-ink-soft">
+            50:50 rule transferred <span className="font-mono font-semibold text-ink">{money(excessTransferred, "USD")}</span> of USD sales to ZiG
+            {exchangeRate ? ` (${money(excessTransferred * exchangeRate, "ZIG")} at ${exchangeRate})` : ""}.
+          </div>
+        )}
         <div className="flex items-start justify-between gap-3 py-2">
           <span className="text-ink-faint">Taxable profit</span>
           <span className="flex flex-col items-end font-mono tabular-nums text-ink">
@@ -163,19 +194,28 @@ export function LiveQpdPreview({
             <span className="whitespace-nowrap text-ink-soft">{money(result.taxable_profit_zig, "ZIG")}</span>
           </span>
         </div>
-        {sportsAppliedUsd > 0 || sportsAppliedZig > 0 ? (
+        {(otherAppliedUsd > 0 || otherAppliedZig > 0) && (
           <div className="flex items-start justify-between gap-3 py-2">
-            <span className="text-ink-faint">Section 13C credit applied</span>
+            <span className="text-ink-faint">Tax credits &amp; DTR (pre-levy)</span>
+            <span className="flex flex-col items-end font-mono tabular-nums text-ink">
+              <span>-{money(otherAppliedUsd, "USD")}</span>
+              <span className="text-ink-soft">-{money(otherAppliedZig, "ZIG")}</span>
+            </span>
+          </div>
+        )}
+        {(sportsAppliedUsd > 0 || sportsAppliedZig > 0) && (
+          <div className="flex items-start justify-between gap-3 py-2">
+            <span className="text-ink-faint">Section 13C applied (pre-levy)</span>
             <span className="flex flex-col items-end font-mono tabular-nums text-ink">
               <span>-{money(sportsAppliedUsd, "USD")}</span>
               <span className="text-ink-soft">-{money(sportsAppliedZig, "ZIG")}</span>
             </span>
           </div>
-        ) : null}
+        )}
         <div className="flex items-start justify-between gap-3 py-2">
           <span className="text-ink-faint">
             Annual tax ({effectiveTaxRatePct.toFixed(2)}%
-            {sportsAppliedUsd > 0 || sportsAppliedZig > 0 ? ", net of 13C" : ""})
+            {otherAppliedUsd + otherAppliedZig + sportsAppliedUsd + sportsAppliedZig > 0 ? ", after credits" : ""})
           </span>
           <span className="flex flex-col items-end font-mono tabular-nums text-ink">
             <span className="whitespace-nowrap">{money(result.total_tax_usd, "USD")}</span>
@@ -186,7 +226,7 @@ export function LiveQpdPreview({
           <>
             {(sportsCarryUsd > 0 || sportsCarryZig > 0) && (
               <div className="flex items-start justify-between gap-3 py-2">
-                <span className="text-ink-faint">Excess credit to carry forward</span>
+                <span className="text-ink-faint">Section 13C carry forward</span>
                 <span className="flex flex-col items-end font-mono tabular-nums text-ink">
                   <span>{money(sportsCarryUsd, "USD")}</span>
                   <span className="text-ink-soft">{money(sportsCarryZig, "ZIG")}</span>
@@ -195,7 +235,7 @@ export function LiveQpdPreview({
             )}
             {(sportsLossUsd > 0 || sportsLossZig > 0) && (
               <div className="flex items-start justify-between gap-3 py-2">
-                <span className="text-ink-faint">Credit added to assessed loss</span>
+                <span className="text-ink-faint">13C added to assessed loss</span>
                 <span className="flex flex-col items-end font-mono tabular-nums text-ink">
                   <span>{money(sportsLossUsd, "USD")}</span>
                   <span className="text-ink-soft">{money(sportsLossZig, "ZIG")}</span>
@@ -220,7 +260,22 @@ export function LiveQpdPreview({
             </span>
           </div>
         )}
+        {(whtUsd > 0 || whtZig > 0) && (
+          <div className="flex items-start justify-between gap-3 py-2">
+            <span className="text-ink-faint">WHT prepayments</span>
+            <span className="flex flex-col items-end font-mono tabular-nums text-usd">
+              <span className="whitespace-nowrap">-{money(whtUsd, "USD")}</span>
+              <span className="whitespace-nowrap">-{money(whtZig, "ZIG")}</span>
+            </span>
+          </div>
+        )}
       </div>
+
+      {hasSportsCredit && (
+        <p className="rounded border border-zig/40 bg-zig-soft px-2.5 py-1.5 text-[11px] font-medium text-ink">
+          Section 13C claim requires supporting evidence review before filing.
+        </p>
+      )}
 
       <p className="text-xs leading-relaxed text-ink-faint">
         {ruleMode === "50_50_basis"

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, extractApiErrorMessage } from "@/lib/api";
 import {
   describeBusinessProfileSummary,
+  getTaxpayerClassificationWarning,
   NOTICE58_TRADE_OPTIONS,
   requiresYearsInOperation,
   SPECIAL_QPD_CASE_OPTIONS,
@@ -81,6 +82,24 @@ export function EditBusinessModal({
       manufacturingExportPercent,
     ]
   );
+
+  const classificationWarning = useMemo(() => {
+    const parsedYears = yearsInOperation.trim() ? Number(yearsInOperation) : null;
+    const parsedExportPct = manufacturingExportPercent.trim() ? Number(manufacturingExportPercent) : null;
+    return getTaxpayerClassificationWarning({
+      taxpayerCategory,
+      specialQpdCase,
+      registeredWithZimra,
+      yearsInOperation: Number.isFinite(parsedYears) ? parsedYears : null,
+      manufacturingExportPercent: Number.isFinite(parsedExportPct) ? parsedExportPct : null,
+    });
+  }, [
+    taxpayerCategory,
+    specialQpdCase,
+    registeredWithZimra,
+    yearsInOperation,
+    manufacturingExportPercent,
+  ]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -252,6 +271,23 @@ export function EditBusinessModal({
             {profileSummary}
           </p>
         )}
+
+        {classificationWarning && (
+          <div
+            className={`rounded border px-3 py-2 text-xs ${
+              classificationWarning.level === "warning"
+                ? "border-zig/40 bg-zig-soft text-ink"
+                : "border-line bg-surface-2 text-ink-soft"
+            }`}
+          >
+            <span className="font-semibold">Requires confirmation: </span>
+            {classificationWarning.message}
+          </div>
+        )}
+
+        <p className="rounded border border-line bg-surface-2/60 px-3 py-2 text-xs leading-relaxed text-ink-faint">
+          Changes to taxpayer classification, Notice 58 status, or the default exchange rate apply forward to future QPD calculations. Saved calculations keep their recorded rates unless you open a quarter and choose <span className="font-medium text-ink-soft">Revise QPD</span>.
+        </p>
 
         <ErrorNote>{error}</ErrorNote>
 

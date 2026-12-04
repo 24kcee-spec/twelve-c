@@ -45,7 +45,9 @@ import {
   pgSaveRefreshToken,
   pgUpsertBusiness,
   pgUpsertUser,
+  PgUnavailableError,
 } from "@/lib/server/pgAdapter";
+import { evaluateRefreshToken } from "@/lib/server/refreshPolicy";
 import {
   findUserByEmail as memFindUserByEmail,
   findUserByGoogleId as memFindUserByGoogleId,
@@ -67,6 +69,7 @@ import {
   getNotice58FixedQpdAmount,
   getTaxRules,
   resolveTaxpayerTaxRate,
+  resolveWithholdingBreakdown,
   validateTaxpayerProfile,
 } from "@/lib/server/zimraEngine";
 import {
@@ -135,11 +138,11 @@ function checkSameOriginCookiePost(req: NextRequest): boolean {
   if (!origin) return true;
   const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
   if (!rawHost) return true;
-  const host = rawHost.split(",")[0].trim();
+  const host = rawHost.split(",")[0].trim().toLowerCase();
   if (!host) return true;
   try {
     const parsedOrigin = new URL(origin);
-    return parsedOrigin.host === host;
+    return parsedOrigin.host.toLowerCase() === host;
   } catch {
     return false;
   }
@@ -205,6 +208,7 @@ async function dbIssueRefreshToken(userId: string): Promise<string> {
     userId,
     expiresAt: Date.now() + REFRESH_TTL_DAYS * 86400 * 1000,
     revoked: false,
+    rotatedAt: null,
   };
   if (await ensurePgSchema()) {
     await pgSaveRefreshToken(rec);
@@ -214,18 +218,32 @@ async function dbIssueRefreshToken(userId: string): Promise<string> {
   return raw;
 }
 
-async function dbGetValidRefreshRecord(rawToken: string | undefined): Promise<StoredRefreshToken | null> {
+async function dbGetRefreshRecordByRaw(
+  rawToken: string | undefined
+): Promise<StoredRefreshToken | null> {
   if (!rawToken) return null;
   const hash = sha256Hex(rawToken);
-  const record = await ensurePgSchema()
+  return (await ensurePgSchema())
     ? await pgGetRefreshToken(hash)
     : (getStore().refreshTokens.get(hash) ?? null);
-  if (!record || record.revoked || record.expiresAt < Date.now()) return null;
-  return record;
 }
 
-async function dbRevokeRefreshToken(rec: StoredRefreshToken): Promise<void> {
+async function dbMarkRefreshTokenRotated(
+  rec: StoredRefreshToken,
+  nowMs: number = Date.now()
+): Promise<void> {
   rec.revoked = true;
+  rec.rotatedAt = nowMs;
+  if (await ensurePgSchema()) {
+    await pgSaveRefreshToken(rec);
+  } else {
+    getStore().refreshTokens.set(rec.tokenHash, rec);
+  }
+}
+
+async function dbHardRevokeRefreshToken(rec: StoredRefreshToken): Promise<void> {
+  rec.revoked = true;
+  rec.rotatedAt = null;
   if (await ensurePgSchema()) {
     await pgSaveRefreshToken(rec);
   } else {
@@ -239,7 +257,10 @@ async function dbRevokeAllTokensForUser(userId: string): Promise<void> {
     return;
   }
   for (const rec of getStore().refreshTokens.values()) {
-    if (rec.userId === userId) rec.revoked = true;
+    if (rec.userId === userId) {
+      rec.revoked = true;
+      rec.rotatedAt = null;
+    }
   }
 }
 
@@ -446,34 +467,72 @@ async function parseJson<T = Record<string, unknown>>(req: NextRequest): Promise
   }
 }
 
-function parseSafeAmount(val: unknown): number {
-  const n = Number(val ?? 0);
-  if (!Number.isFinite(n) || n < 0) return 0;
-  return n;
+function parseStrictNonNegativeAmount(
+  val: unknown,
+  fieldLabel: string
+): { ok: true; value: number } | { ok: false; error: string } {
+  if (val === undefined || val === null || val === "") {
+    return { ok: true, value: 0 };
+  }
+  const n = typeof val === "number" ? val : Number(val);
+  if (!Number.isFinite(n)) {
+    return { ok: false, error: `${fieldLabel} must be a valid finite number` };
+  }
+  if (n < 0) {
+    return { ok: false, error: `${fieldLabel} cannot be negative` };
+  }
+  return { ok: true, value: n };
 }
 
-function sanitizeExpenses(raw: Partial<CurrencyExpensesIn> | undefined): CurrencyExpensesIn {
-  return {
-    cost_of_sales: parseSafeAmount(raw?.cost_of_sales),
-    salaries: parseSafeAmount(raw?.salaries),
-    other_expenses: parseSafeAmount(raw?.other_expenses),
-    capital_allowances: parseSafeAmount(raw?.capital_allowances),
-  };
+function parseStrictExpenses(
+  raw: Partial<CurrencyExpensesIn> | undefined,
+  label: "USD" | "ZiG"
+): { ok: true; value: CurrencyExpensesIn } | { ok: false; error: string } {
+  const fields: [keyof CurrencyExpensesIn, string][] = [
+    ["cost_of_sales", `${label} cost of sales`],
+    ["salaries", `${label} salaries & wages`],
+    ["other_expenses", `${label} other expenses`],
+    ["capital_allowances", `${label} capital allowances`],
+  ];
+  const out = { cost_of_sales: 0, salaries: 0, other_expenses: 0, capital_allowances: 0 };
+  for (const [key, title] of fields) {
+    const parsed = parseStrictNonNegativeAmount(raw?.[key], title);
+    if (!parsed.ok) return parsed;
+    out[key] = parsed.value;
+  }
+  return { ok: true, value: out };
 }
 
-function sanitizeAdjustments(
-  raw: Partial<CurrencyTaxAdjustmentsIn> | undefined
-): CurrencyTaxAdjustmentsIn {
-  return {
-    depreciation: parseSafeAmount(raw?.depreciation),
-    unapproved_donations: parseSafeAmount(raw?.unapproved_donations),
-    entertainment: parseSafeAmount(raw?.entertainment),
-    fines_penalties: parseSafeAmount(raw?.fines_penalties),
-    recoupments: parseSafeAmount(raw?.recoupments),
-    exempt_income: parseSafeAmount(raw?.exempt_income),
-    finance_costs: parseSafeAmount(raw?.finance_costs),
-    scrapping_allowance: parseSafeAmount(raw?.scrapping_allowance),
+function parseStrictAdjustments(
+  raw: Partial<CurrencyTaxAdjustmentsIn> | undefined,
+  label: "USD" | "ZiG"
+): { ok: true; value: CurrencyTaxAdjustmentsIn } | { ok: false; error: string } {
+  const fields: [keyof CurrencyTaxAdjustmentsIn, string][] = [
+    ["depreciation", `${label} depreciation`],
+    ["unapproved_donations", `${label} unapproved donations`],
+    ["entertainment", `${label} entertainment`],
+    ["fines_penalties", `${label} fines & penalties`],
+    ["recoupments", `${label} recoupments`],
+    ["exempt_income", `${label} exempt income`],
+    ["finance_costs", `${label} finance costs`],
+    ["scrapping_allowance", `${label} scrapping allowance`],
+  ];
+  const out = {
+    depreciation: 0,
+    unapproved_donations: 0,
+    entertainment: 0,
+    fines_penalties: 0,
+    recoupments: 0,
+    exempt_income: 0,
+    finance_costs: 0,
+    scrapping_allowance: 0,
   };
+  for (const [key, title] of fields) {
+    const parsed = parseStrictNonNegativeAmount(raw?.[key], title);
+    if (!parsed.ok) return parsed;
+    out[key] = parsed.value;
+  }
+  return { ok: true, value: out };
 }
 
 function safeFileSegment(value: string): string {
@@ -636,11 +695,14 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   // --- Auth routes ---
   if (route === "/auth/study-session" && method === "POST") {
     const existingRaw = req.cookies.get(STUDY_REFRESH_COOKIE)?.value;
-    const existingRec = await dbGetValidRefreshRecord(existingRaw);
-    if (existingRec) {
+    const existingRec = await dbGetRefreshRecordByRaw(existingRaw);
+    const existingDisposition = evaluateRefreshToken(existingRec);
+    if (existingRec && existingDisposition !== "reject") {
       const existingUser = await dbGetUserById(existingRec.userId);
       if (existingUser && existingUser.isActive && existingUser.isStudyGuest) {
-        await dbRevokeRefreshToken(existingRec);
+        if (existingDisposition === "issue_fresh_and_rotate") {
+          await dbMarkRefreshTokenRotated(existingRec);
+        }
         return issueSessionResponse(req, existingUser, true);
       }
     }
@@ -672,8 +734,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   if (route === "/auth/study-refresh" && method === "POST") {
     if (!checkSameOriginCookiePost(req)) return jsonError(403, "Origin check failed");
     const raw = req.cookies.get(STUDY_REFRESH_COOKIE)?.value;
-    const rec = await dbGetValidRefreshRecord(raw);
-    if (!rec) {
+    const rec = await dbGetRefreshRecordByRaw(raw);
+    const disposition = evaluateRefreshToken(rec);
+    if (!rec || disposition === "reject") {
       const res = jsonError(401, "Research session expired");
       clearAuthCookie(req, res, STUDY_REFRESH_COOKIE);
       clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
@@ -686,15 +749,19 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
       return res;
     }
-    await dbRevokeRefreshToken(rec);
+    if (disposition === "issue_fresh_and_rotate") {
+      await dbMarkRefreshTokenRotated(rec);
+    }
     return issueSessionResponse(req, user, true);
   }
 
   if (route === "/auth/study-logout" && method === "POST") {
     if (!checkSameOriginCookiePost(req)) return jsonError(403, "Origin check failed");
     const raw = req.cookies.get(STUDY_REFRESH_COOKIE)?.value;
-    const rec = await dbGetValidRefreshRecord(raw);
-    if (rec) await dbRevokeRefreshToken(rec);
+    const rec = await dbGetRefreshRecordByRaw(raw);
+    if (rec) {
+      await dbRevokeAllTokensForUser(rec.userId);
+    }
     const res = new NextResponse(null, { status: 204 });
     clearAuthCookie(req, res, STUDY_REFRESH_COOKIE);
     clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
@@ -877,8 +944,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   if (route === "/auth/refresh" && method === "POST") {
     if (!checkSameOriginCookiePost(req)) return jsonError(403, "Origin check failed");
     const raw = req.cookies.get(REFRESH_COOKIE)?.value;
-    const rec = await dbGetValidRefreshRecord(raw);
-    if (!rec) {
+    const rec = await dbGetRefreshRecordByRaw(raw);
+    const disposition = evaluateRefreshToken(rec);
+    if (!rec || disposition === "reject") {
       const res = jsonError(401, "Session expired, please log in again");
       clearAuthCookie(req, res, REFRESH_COOKIE);
       clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
@@ -891,15 +959,17 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
       return res;
     }
-    await dbRevokeRefreshToken(rec);
+    if (disposition === "issue_fresh_and_rotate") {
+      await dbMarkRefreshTokenRotated(rec);
+    }
     return issueSessionResponse(req, user, false);
   }
 
   if (route === "/auth/logout" && method === "POST") {
     if (!checkSameOriginCookiePost(req)) return jsonError(403, "Origin check failed");
     const raw = req.cookies.get(REFRESH_COOKIE)?.value;
-    const rec = await dbGetValidRefreshRecord(raw);
-    if (rec) await dbRevokeRefreshToken(rec);
+    const rec = await dbGetRefreshRecordByRaw(raw);
+    if (rec) await dbHardRevokeRefreshToken(rec);
     const res = new NextResponse(null, { status: 204 });
     clearAuthCookie(req, res, REFRESH_COOKIE);
     clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
@@ -1324,6 +1394,74 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           prevZig = parsedPrevZig;
         }
 
+        const usdExpParsed = parseStrictExpenses(
+          body.usd_expenses as Partial<CurrencyExpensesIn>,
+          "USD"
+        );
+        if (!usdExpParsed.ok) return jsonError(422, usdExpParsed.error);
+        const zigExpParsed = parseStrictExpenses(
+          body.zig_expenses as Partial<CurrencyExpensesIn>,
+          "ZiG"
+        );
+        if (!zigExpParsed.ok) return jsonError(422, zigExpParsed.error);
+        const usdAdjParsed = parseStrictAdjustments(
+          body.usd_adjustments as Partial<CurrencyTaxAdjustmentsIn>,
+          "USD"
+        );
+        if (!usdAdjParsed.ok) return jsonError(422, usdAdjParsed.error);
+        const zigAdjParsed = parseStrictAdjustments(
+          body.zig_adjustments as Partial<CurrencyTaxAdjustmentsIn>,
+          "ZiG"
+        );
+        if (!zigAdjParsed.ok) return jsonError(422, zigAdjParsed.error);
+
+        const assessedLossUsd = parseStrictNonNegativeAmount(body.assessed_loss_usd, "Assessed loss (USD)");
+        if (!assessedLossUsd.ok) return jsonError(422, assessedLossUsd.error);
+        const assessedLossZig = parseStrictNonNegativeAmount(body.assessed_loss_zig, "Assessed loss (ZiG)");
+        if (!assessedLossZig.ok) return jsonError(422, assessedLossZig.error);
+
+        const otherCreditsUsd = parseStrictNonNegativeAmount(body.other_tax_credits_usd, "Other tax credits (USD)");
+        if (!otherCreditsUsd.ok) return jsonError(422, otherCreditsUsd.error);
+        const otherCreditsZig = parseStrictNonNegativeAmount(body.other_tax_credits_zig, "Other tax credits (ZiG)");
+        if (!otherCreditsZig.ok) return jsonError(422, otherCreditsZig.error);
+
+        const whtLegacyUsd = parseStrictNonNegativeAmount(body.withholding_credits_usd, "Withholding tax (USD)");
+        if (!whtLegacyUsd.ok) return jsonError(422, whtLegacyUsd.error);
+        const whtLegacyZig = parseStrictNonNegativeAmount(body.withholding_credits_zig, "Withholding tax (ZiG)");
+        if (!whtLegacyZig.ok) return jsonError(422, whtLegacyZig.error);
+        const whtS80Usd = parseStrictNonNegativeAmount(body.withholding_section80_usd, "Section 80 WHT (USD)");
+        if (!whtS80Usd.ok) return jsonError(422, whtS80Usd.error);
+        const whtS80Zig = parseStrictNonNegativeAmount(body.withholding_section80_zig, "Section 80 WHT (ZiG)");
+        if (!whtS80Zig.ok) return jsonError(422, whtS80Zig.error);
+        const whtDirUsd = parseStrictNonNegativeAmount(body.withholding_directors_fees_usd, "Directors' fees WHT (USD)");
+        if (!whtDirUsd.ok) return jsonError(422, whtDirUsd.error);
+        const whtDirZig = parseStrictNonNegativeAmount(body.withholding_directors_fees_zig, "Directors' fees WHT (ZiG)");
+        if (!whtDirZig.ok) return jsonError(422, whtDirZig.error);
+        const whtOtherUsd = parseStrictNonNegativeAmount(body.withholding_other_usd, "Other WHT (USD)");
+        if (!whtOtherUsd.ok) return jsonError(422, whtOtherUsd.error);
+        const whtOtherZig = parseStrictNonNegativeAmount(body.withholding_other_zig, "Other WHT (ZiG)");
+        if (!whtOtherZig.ok) return jsonError(422, whtOtherZig.error);
+
+        const resolvedWht = resolveWithholdingBreakdown({
+          withholding_credits_usd: whtLegacyUsd.value,
+          withholding_credits_zig: whtLegacyZig.value,
+          withholding_section80_usd: body.withholding_section80_usd !== undefined ? whtS80Usd.value : undefined,
+          withholding_section80_zig: body.withholding_section80_zig !== undefined ? whtS80Zig.value : undefined,
+          withholding_directors_fees_usd: body.withholding_directors_fees_usd !== undefined ? whtDirUsd.value : undefined,
+          withholding_directors_fees_zig: body.withholding_directors_fees_zig !== undefined ? whtDirZig.value : undefined,
+          withholding_other_usd: body.withholding_other_usd !== undefined ? whtOtherUsd.value : undefined,
+          withholding_other_zig: body.withholding_other_zig !== undefined ? whtOtherZig.value : undefined,
+        });
+
+        const sportsSpendUsd = parseStrictNonNegativeAmount(body.sports_expenditure_credit_usd, "Section 13C expenditure (USD)");
+        if (!sportsSpendUsd.ok) return jsonError(422, sportsSpendUsd.error);
+        const sportsSpendZig = parseStrictNonNegativeAmount(body.sports_expenditure_credit_zig, "Section 13C expenditure (ZiG)");
+        if (!sportsSpendZig.ok) return jsonError(422, sportsSpendZig.error);
+        const sportsBfUsd = parseStrictNonNegativeAmount(body.sports_credit_brought_forward_usd, "Section 13C opening balance (USD)");
+        if (!sportsBfUsd.ok) return jsonError(422, sportsBfUsd.error);
+        const sportsBfZig = parseStrictNonNegativeAmount(body.sports_credit_brought_forward_zig, "Section 13C opening balance (ZiG)");
+        if (!sportsBfZig.ok) return jsonError(422, sportsBfZig.error);
+
         const sportsActivityType: QpdStoredInput["sports_activity_type"] =
           body.sports_activity_type === "rural_sports_academy"
             ? "rural_sports_academy"
@@ -1343,35 +1481,49 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           body.sports_credit_brought_forward_tax_year !== ""
             ? Number(body.sports_credit_brought_forward_tax_year)
             : null;
+        const sportsExchangeRateSource =
+          typeof body.sports_exchange_rate_source === "string"
+            ? body.sports_exchange_rate_source.trim()
+            : body.sports_exchange_rate_source === null
+              ? ""
+              : undefined;
 
         const engineInput: EngineQpdInput & QpdStoredInput = {
           usd_sales: usdSales,
           zig_sales: zigSales,
           tax_year: taxYear,
-          usd_expenses: sanitizeExpenses(body.usd_expenses as Partial<CurrencyExpensesIn>),
-          zig_expenses: sanitizeExpenses(body.zig_expenses as Partial<CurrencyExpensesIn>),
-          usd_adjustments: sanitizeAdjustments(
-            body.usd_adjustments as Partial<CurrencyTaxAdjustmentsIn>
-          ),
-          zig_adjustments: sanitizeAdjustments(
-            body.zig_adjustments as Partial<CurrencyTaxAdjustmentsIn>
-          ),
+          usd_expenses: usdExpParsed.value,
+          zig_expenses: zigExpParsed.value,
+          usd_adjustments: usdAdjParsed.value,
+          zig_adjustments: zigAdjParsed.value,
           exchange_rate: exchangeRate,
           tax_rate: taxRate,
           aids_levy_rate: aidsLevyRate,
           quarter,
           previous_qpds_paid_usd: prevUsd,
           previous_qpds_paid_zig: prevZig,
-          assessed_loss_usd: parseSafeAmount(body.assessed_loss_usd),
-          assessed_loss_zig: parseSafeAmount(body.assessed_loss_zig),
-          withholding_credits_usd: parseSafeAmount(body.withholding_credits_usd),
-          withholding_credits_zig: parseSafeAmount(body.withholding_credits_zig),
+          assessed_loss_usd: assessedLossUsd.value,
+          assessed_loss_zig: assessedLossZig.value,
+          other_tax_credits_usd: otherCreditsUsd.value,
+          other_tax_credits_zig: otherCreditsZig.value,
+          other_tax_credit_reference:
+            typeof body.other_tax_credit_reference === "string"
+              ? body.other_tax_credit_reference.trim()
+              : null,
+          withholding_credits_usd: resolvedWht.totalUsd,
+          withholding_credits_zig: resolvedWht.totalZig,
+          withholding_section80_usd: resolvedWht.section80Usd,
+          withholding_section80_zig: resolvedWht.section80Zig,
+          withholding_directors_fees_usd: resolvedWht.directorsUsd,
+          withholding_directors_fees_zig: resolvedWht.directorsZig,
+          withholding_other_usd: resolvedWht.otherUsd,
+          withholding_other_zig: resolvedWht.otherZig,
           withholding_credit_reference:
             typeof body.withholding_credit_reference === "string"
               ? body.withholding_credit_reference.trim()
               : null,
-          sports_expenditure_credit_usd: parseSafeAmount(body.sports_expenditure_credit_usd),
-          sports_expenditure_credit_zig: parseSafeAmount(body.sports_expenditure_credit_zig),
+          sports_expenditure_credit_usd: sportsSpendUsd.value,
+          sports_expenditure_credit_zig: sportsSpendZig.value,
           sports_activity_type: sportsActivityType,
           sports_programme_name:
             typeof body.sports_programme_name === "string"
@@ -1401,12 +1553,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           sports_corporate_taxpayer_confirmed: Boolean(
             body.sports_corporate_taxpayer_confirmed
           ),
-          sports_credit_brought_forward_usd: parseSafeAmount(
-            body.sports_credit_brought_forward_usd
-          ),
-          sports_credit_brought_forward_zig: parseSafeAmount(
-            body.sports_credit_brought_forward_zig
-          ),
+          sports_exchange_rate_source: sportsExchangeRateSource,
+          sports_credit_brought_forward_usd: sportsBfUsd.value,
+          sports_credit_brought_forward_zig: sportsBfZig.value,
           sports_credit_brought_forward_tax_year: Number.isInteger(sportsBroughtForwardTaxYear)
             ? sportsBroughtForwardTaxYear
             : null,
@@ -1643,6 +1792,14 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       const latestCalculatedQuarter =
         calculatedQuarters.length > 0 ? Math.max(...calculatedQuarters) : null;
       const quartersMissing = quarters.filter((q) => !q.has_calculation).map((q) => q.quarter);
+      const quartersUnconfirmed = quarters
+        .filter(
+          (q) =>
+            q.has_calculation &&
+            q.payment_confirmed_at === null &&
+            !((q.net_due_usd ?? 0) <= 0.01 && (q.net_due_zig ?? 0) <= 0.01)
+        )
+        .map((q) => q.quarter);
 
       if (latestCalculatedQuarter === null) {
         return NextResponse.json({
@@ -1654,6 +1811,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           zig: null,
           latest_calculated_quarter: null,
           quarters_missing: quartersMissing,
+          quarters_unconfirmed: quartersUnconfirmed,
           quarters,
         });
       }
@@ -1683,6 +1841,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         zig: dual.zig,
         latest_calculated_quarter: latestCalculatedQuarter,
         quarters_missing: quartersMissing,
+        quarters_unconfirmed: quartersUnconfirmed,
         quarters,
       });
     }
@@ -1778,6 +1937,10 @@ async function dispatchRequest(req: NextRequest, segments: string[]): Promise<Ne
   try {
     return await handleRequest(req, segments);
   } catch (err) {
+    if (err instanceof PgUnavailableError) {
+      console.warn("[Twelve C API] Database temporarily unavailable:", err.message);
+      return jsonError(503, "Database temporarily unavailable. Please try again.");
+    }
     console.error("[Twelve C API error]", err);
     return jsonError(500, "Internal server error");
   }

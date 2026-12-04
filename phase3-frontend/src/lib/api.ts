@@ -86,6 +86,7 @@ const BASE_URL = "/api";
 let accessToken: string | null = null;
 let accessTokenExpMs: number | null = null;
 let studySessionMode = false;
+let sessionInvalidated = false;
 
 const sessionExpiredListeners = new Set<(kind: "user" | "study") => void>();
 const accessTokenListeners = new Set<(expMs: number | null) => void>();
@@ -107,9 +108,16 @@ export function onAccessTokenChange(listener: (expMs: number | null) => void): (
 export function setAccessToken(token: string | null) {
   accessToken = token;
   accessTokenExpMs = parseJwtExpMs(token);
+  if (token !== null) {
+    sessionInvalidated = false;
+  }
   for (const listener of accessTokenListeners) {
     listener(accessTokenExpMs);
   }
+}
+
+export function clearSessionInvalidation() {
+  sessionInvalidated = false;
 }
 
 export function getAccessTokenExpMs(): number | null {
@@ -125,6 +133,8 @@ export function hasAccessToken(): boolean {
 }
 
 function notifySessionExpired() {
+  if (sessionInvalidated) return;
+  sessionInvalidated = true;
   const kind: "user" | "study" = studySessionMode ? "study" : "user";
   setAccessToken(null);
   for (const listener of sessionExpiredListeners) {
@@ -132,16 +142,86 @@ function notifySessionExpired() {
   }
 }
 
-// Only one refresh should ever be in flight at a time - concurrent 401s all
-// wait on the same promise instead of racing the backend with several
-// refresh calls (which would revoke each other via rotation).
+// Only one refresh should ever be in flight at a time - concurrent 401s and
+// mount bootstrap all wait on the same promise instead of racing the backend
+// with several refresh calls.
 type RefreshOutcome =
   | { ok: true; tokens: AccessTokenResponse }
   | { ok: false; authExpired: boolean };
 
+export type BootstrapRefreshOutcome =
+  | { ok: true; isStudyGuest: boolean; tokens: AccessTokenResponse }
+  | { ok: false; authExpired: boolean };
+
 let refreshInFlight: Promise<RefreshOutcome> | null = null;
+let bootstrapInFlight: Promise<BootstrapRefreshOutcome> | null = null;
+
+export async function bootstrapRefreshSession(
+  order: ("user" | "study")[]
+): Promise<BootstrapRefreshOutcome> {
+  if (order.length === 0) {
+    return { ok: false, authExpired: true };
+  }
+  if (bootstrapInFlight) {
+    return bootstrapInFlight;
+  }
+
+  bootstrapInFlight = (async (): Promise<BootstrapRefreshOutcome> => {
+    if (refreshInFlight) {
+      const ongoing = await refreshInFlight;
+      if (ongoing.ok) {
+        return { ok: true, isStudyGuest: studySessionMode, tokens: ongoing.tokens };
+      }
+    }
+
+    sessionInvalidated = false;
+    let sawTransientFailure = false;
+
+    for (const kind of order) {
+      const refreshPath = kind === "study" ? "/auth/study-refresh" : "/auth/refresh";
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const tokens = await rawRequest<AccessTokenResponse>(
+            refreshPath,
+            { method: "POST" },
+            true
+          );
+          setStudySessionMode(kind === "study");
+          setAccessToken(tokens.access_token);
+          return { ok: true, isStudyGuest: kind === "study", tokens };
+        } catch (err) {
+          const isAuthRejection =
+            err instanceof ApiError && (err.status === 401 || err.status === 403);
+          if (isAuthRejection) {
+            break;
+          }
+          sawTransientFailure = true;
+          if (attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 800));
+            continue;
+          }
+        }
+      }
+    }
+
+    return { ok: false, authExpired: !sawTransientFailure };
+  })().finally(() => {
+    bootstrapInFlight = null;
+  });
+
+  return bootstrapInFlight;
+}
 
 async function tryRefresh(): Promise<RefreshOutcome> {
+  if (sessionInvalidated) {
+    return { ok: false, authExpired: true };
+  }
+  if (bootstrapInFlight) {
+    const boot = await bootstrapInFlight;
+    return boot.ok
+      ? { ok: true, tokens: boot.tokens }
+      : { ok: false, authExpired: boot.authExpired };
+  }
   if (!refreshInFlight) {
     const refreshPath = studySessionMode ? "/auth/study-refresh" : "/auth/refresh";
     refreshInFlight = rawRequest<AccessTokenResponse>(refreshPath, { method: "POST" }, true)
@@ -164,6 +244,7 @@ async function tryRefresh(): Promise<RefreshOutcome> {
 }
 
 export async function refreshActiveSession(): Promise<boolean> {
+  if (sessionInvalidated || !hasAccessToken()) return false;
   const outcome = await tryRefresh();
   if (!outcome.ok && outcome.authExpired) {
     notifySessionExpired();
@@ -211,13 +292,58 @@ async function rawRequest<T>(path: string, init: RequestInit = {}, skipAuth = fa
   return body as T;
 }
 
+async function ensureTokenBeforeCall(): Promise<string> {
+  if (sessionInvalidated) {
+    throw new ApiError(401, "Session expired");
+  }
+  if (accessToken) {
+    return accessToken;
+  }
+  const outcome = await tryRefresh();
+  if (outcome.ok) {
+    return outcome.tokens.access_token;
+  }
+  if (outcome.authExpired) {
+    notifySessionExpired();
+    throw new ApiError(401, "Session expired");
+  }
+  throw new ApiError(503, "Service temporarily unavailable");
+}
+
 // Wraps rawRequest with a single automatic retry-after-refresh on 401s, for
 // authenticated calls only.
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const tokenUsed = await ensureTokenBeforeCall();
   try {
     return await rawRequest<T>(path, init);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
+      if (sessionInvalidated) {
+        throw err;
+      }
+      if (accessToken && accessToken !== tokenUsed) {
+        try {
+          return await rawRequest<T>(path, init);
+        } catch (retryErr) {
+          if (retryErr instanceof ApiError && retryErr.status === 401) {
+            const outcome = await tryRefresh();
+            if (outcome.ok) {
+              try {
+                return await rawRequest<T>(path, init);
+              } catch (finalErr) {
+                if (finalErr instanceof ApiError && finalErr.status === 401) {
+                  notifySessionExpired();
+                }
+                throw finalErr;
+              }
+            }
+            if (outcome.authExpired) {
+              notifySessionExpired();
+            }
+          }
+          throw retryErr;
+        }
+      }
       const outcome = await tryRefresh();
       if (outcome.ok) {
         try {
@@ -267,10 +393,30 @@ async function rawDownload(path: string, skipAuth = false): Promise<{ blob: Blob
 }
 
 async function downloadFile(path: string): Promise<{ blob: Blob; filename: string }> {
+  const tokenUsed = await ensureTokenBeforeCall();
   try {
     return await rawDownload(path);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
+      if (sessionInvalidated) {
+        throw err;
+      }
+      if (accessToken && accessToken !== tokenUsed) {
+        try {
+          return await rawDownload(path);
+        } catch (retryErr) {
+          if (retryErr instanceof ApiError && retryErr.status === 401) {
+            const outcome = await tryRefresh();
+            if (outcome.ok) {
+              return await rawDownload(path);
+            }
+            if (outcome.authExpired) {
+              notifySessionExpired();
+            }
+          }
+          throw retryErr;
+        }
+      }
       const outcome = await tryRefresh();
       if (outcome.ok) {
         try {
@@ -340,6 +486,7 @@ export const api = {
     rawRequest<AccessTokenResponse>("/auth/study-refresh", { method: "POST" }, true),
 
   logoutStudySession: async () => {
+    sessionInvalidated = true;
     try {
       await rawRequest<void>("/auth/study-logout", { method: "POST" }, true);
     } catch {
@@ -350,6 +497,7 @@ export const api = {
   },
 
   logout: async () => {
+    sessionInvalidated = true;
     try {
       await rawRequest("/auth/logout", { method: "POST" }, true);
     } catch {
@@ -413,10 +561,12 @@ export const api = {
     readCache<CapitalAllowanceTotals>(cacheKeys.allowance(businessId, taxYear)),
 
   prefetchBusinessWorkspace: (businessId: string, taxYear?: number) => {
+    if (sessionInvalidated || !accessToken) return;
     void api.getBusiness(businessId).catch(() => {});
     void api
       .listCalculations(businessId)
       .then((calcs) => {
+        if (sessionInvalidated || !accessToken) return;
         const year = taxYear ?? calcs[0]?.tax_year ?? new Date().getFullYear();
         void api.getCompliance(businessId, year).catch(() => {});
         void api.getMonthlyIncome(businessId, year).catch(() => {});

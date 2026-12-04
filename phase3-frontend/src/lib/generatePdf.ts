@@ -2,29 +2,23 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { Business, QpdCalculationOut } from "@/lib/types";
 import { money, percent } from "@/lib/format";
+import { resolveWithholdingBreakdown } from "@/lib/zimraMath";
 
 const RETURN_DATES = ["20 March", "20 June", "20 September", "15 December"];
 const DUE_DATES = ["25 March", "25 June", "25 September", "20 December"];
+const INSTALMENT_PCTS = [0.1, 0.25, 0.3, 0.35];
 const IS_USD = "USD" as const;
 const IS_ZIG = "ZIG" as const;
 
-// --- Ledger palette (matches zimra_qpd.pdf_export / xlsx_export - the
-// backend's full-year Working Papers export - so the per-quarter PDF a
-// person downloads mid-year and the full-year one they download later
-// read as the same product, not two different tools). Keep these in sync
-// by hand if the backend palette ever changes; there's no shared source
-// between a Python reportlab doc and this jsPDF one.
 const INK: [number, number, number] = [31, 26, 23]; // #1F1A17
 const INK_SOFT: [number, number, number] = [107, 98, 90]; // #6B625A
 const SEAL: [number, number, number] = [156, 107, 46]; // #9C6B2E - ochre gold
 const LINE: [number, number, number] = [216, 207, 192]; // #D8CFC0
 const PAPER: [number, number, number] = [251, 247, 240]; // #FBF7F0
 const HEADER_BAND: [number, number, number] = [43, 35, 29]; // #2B231D
-const GOLD_FILL: [number, number, number] = [243, 230, 204]; // #F3E6CC - headline figures
+const GOLD_FILL: [number, number, number] = [243, 230, 204]; // #F3E6CC
 const BAND_SUBTEXT: [number, number, number] = [216, 207, 192]; // #D8CFC0
 
-/** Turns "Kuda's Bakery / Q3!" into "Kudas-Bakery-Q3" - safe for a filename
- *  on both Windows and macOS/Linux. */
 function safeFileSegment(value: string): string {
   return value
     .replace(/[\\/:*?"<>|]/g, "")
@@ -32,19 +26,14 @@ function safeFileSegment(value: string): string {
     .replace(/\s+/g, "-");
 }
 
-/**
- * Builds and triggers a real browser download of a Twelve C tax summary PDF.
- * Unlike window.print(), this never opens the OS print dialog - jsPDF draws
- * the document as vector text directly, then doc.save() hands the browser a
- * Blob and a filename, which downloads immediately to the user's Downloads
- * folder like any other file.
- */
 export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalculationOut) {
   const r = calculation.result_json;
   const input = calculation.input_json;
   const exchangeRate = input.exchange_rate;
   const taxRate = input.tax_rate;
   const aidsLevyRate = input.aids_levy_rate;
+  const idx = Math.max(0, Math.min(3, r.quarter - 1));
+  const quarterPct = r.quarter_percentage ?? INSTALMENT_PCTS[idx] ?? 0.25;
 
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const marginX = 40;
@@ -52,7 +41,7 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   const bandHeight = 78;
   let y: number;
 
-  // --- Header band (dark ink band, matches the backend export's header) ---
+  // --- Header band ---
   doc.setFillColor(...HEADER_BAND);
   doc.rect(0, 0, pageWidth, bandHeight, "F");
 
@@ -64,7 +53,7 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
   doc.setTextColor(...BAND_SUBTEXT);
-  doc.text("QPD Provisional Tax Summary", marginX, 50);
+  doc.text("QPD Provisional Tax Summary (ITF 12C Sequence)", marginX, 50);
 
   const generatedOn = new Date().toLocaleDateString("en-ZW", {
     year: "numeric",
@@ -76,7 +65,7 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   doc.text(business.name, pageWidth - marginX, 34, { align: "right" });
   doc.setTextColor(...BAND_SUBTEXT);
   doc.text(`Generated ${generatedOn}`, pageWidth - marginX, 46, { align: "right" });
-  doc.text("Not a ZIMRA filing document \u2014 internal/accountant use", pageWidth - marginX, 58, {
+  doc.text("Not a ZIMRA / TaRMS filing document — internal/accountant use", pageWidth - marginX, 58, {
     align: "right",
   });
 
@@ -102,7 +91,7 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
     textColor: [255, 255, 255] as [number, number, number],
     lineWidth: 0,
   };
-  const bodyStyles = { fontSize: 10, cellPadding: 5, textColor: INK, lineColor: LINE, lineWidth: 0.4 };
+  const bodyStyles = { fontSize: 9.5, cellPadding: 5, textColor: INK, lineColor: LINE, lineWidth: 0.4 };
   const alternateRowStyles = { fillColor: PAPER };
 
   const ruleModeLabel =
@@ -116,25 +105,25 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
 
   const isNotice58 = r.rule_mode === "notice58_fixed_quarterly";
   const notice58PerQuarterUsd = r.schedule[0]?.usd ?? r.net_payable_usd;
-  const whtUsd = input.withholding_credits_usd ?? 0;
-  const whtZig = input.withholding_credits_zig ?? 0;
+  const wht = resolveWithholdingBreakdown(input);
 
-  // --- Rates applied ---
+  // --- Rates & Exchange Rate Header ---
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
-    head: [["Rates & basis applied", "Value"]],
+    head: [["Rates, exchange rate & QPD target", "Value"]],
     body: isNotice58
       ? [
           ["Assessment basis", ruleModeLabel],
           ["Fixed quarterly charge", money(notice58PerQuarterUsd, IS_USD)],
-          ["Exchange rate (reference)", String(exchangeRate)],
+          ["Exchange rate (reference)", `1 USD = ${exchangeRate} ZiG`],
         ]
       : [
           ["Assessment basis", ruleModeLabel],
-          ["Exchange rate (ZiG per USD)", String(exchangeRate)],
+          ["Active exchange rate", `1 USD = ${exchangeRate} ZiG`],
+          ["QPD instalment & cumulative target", `QPD${r.quarter}: ${percent(quarterPct)} instalment · ${percent(r.cumulative_percentage)} cumulative`],
           ["Income tax rate", percent(taxRate, 2)],
-          ["AIDS levy (on tax payable)", percent(aidsLevyRate, 2)],
+          ["AIDS levy (on tax after credits)", percent(aidsLevyRate, 2)],
         ],
     theme: "plain",
     styles: bodyStyles,
@@ -146,19 +135,46 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
     },
   });
   // @ts-expect-error - jspdf-autotable attaches this at runtime
-  y = doc.lastAutoTable.finalY + 24;
+  y = doc.lastAutoTable.finalY + 22;
 
-  // --- Adjusted computation & instalment reconciliation ---
+  // --- ITF 12C Tax Computation Bridge ---
+  const otherCreditsAppliedUsd = r.other_credits_applied_usd ?? 0;
+  const otherCreditsAppliedZig = r.other_credits_applied_zig ?? 0;
+  const sportsOpeningUsd = r.sports_credit_opening_usd ?? input.sports_credit_brought_forward_usd ?? 0;
+  const sportsOpeningZig = r.sports_credit_opening_zig ?? input.sports_credit_brought_forward_zig ?? 0;
+  const sportsEligibleUsd = r.sports_credit_eligible_usd ?? 0;
+  const sportsEligibleZig = r.sports_credit_eligible_zig ?? 0;
   const sportsAppliedUsd = r.sports_credit_applied_usd ?? 0;
   const sportsAppliedZig = r.sports_credit_applied_zig ?? 0;
-  const grossItUsd = Math.round((r.tax_payable_usd + sportsAppliedUsd) * 100) / 100;
-  const grossItZig = Math.round((r.tax_payable_zig + sportsAppliedZig) * 100) / 100;
-  const hasSportsApplied = sportsAppliedUsd > 0 || sportsAppliedZig > 0;
-  const hasSportsCarryOrLoss =
-    (r.sports_credit_carried_forward_usd ?? 0) > 0 ||
-    (r.sports_credit_carried_forward_zig ?? 0) > 0 ||
-    (r.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
-    (r.sports_credit_added_to_assessed_loss_zig ?? 0) > 0;
+  const sportsCarriedForwardUsd = r.sports_credit_carried_forward_usd ?? 0;
+  const sportsCarriedForwardZig = r.sports_credit_carried_forward_zig ?? 0;
+  const sportsAddedLossUsd = r.sports_credit_added_to_assessed_loss_usd ?? 0;
+  const sportsAddedLossZig = r.sports_credit_added_to_assessed_loss_zig ?? 0;
+
+  const grossItUsd =
+    r.income_tax_before_credits_usd ??
+    Math.round((r.tax_payable_usd + otherCreditsAppliedUsd + sportsAppliedUsd) * 100) / 100;
+  const grossItZig =
+    r.income_tax_before_credits_zig ??
+    Math.round((r.tax_payable_zig + otherCreditsAppliedZig + sportsAppliedZig) * 100) / 100;
+
+  const hasOtherCredits = otherCreditsAppliedUsd > 0 || otherCreditsAppliedZig > 0;
+  const hasSportsActivity =
+    sportsOpeningUsd > 0 ||
+    sportsOpeningZig > 0 ||
+    sportsEligibleUsd > 0 ||
+    sportsEligibleZig > 0 ||
+    sportsAppliedUsd > 0 ||
+    sportsAppliedZig > 0 ||
+    sportsCarriedForwardUsd > 0 ||
+    sportsCarriedForwardZig > 0 ||
+    sportsAddedLossUsd > 0 ||
+    sportsAddedLossZig > 0;
+  const hasPreLevyCredits = hasOtherCredits || sportsAppliedUsd > 0 || sportsAppliedZig > 0;
+
+  const origIncUsd = r.original_income_usd ?? input.usd_sales;
+  const origIncZig = r.original_income_zig ?? input.zig_sales;
+  const excessUsdTransferred = r.fifty_fifty_excess_usd_transferred ?? 0;
 
   const computationRows: string[][] = isNotice58
     ? [
@@ -168,41 +184,55 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
         ["Less confirmed prior QPDs paid", money(r.previous_paid_usd, IS_USD), "\u2014"],
       ]
     : [
-        ["Adjusted income", money(r.adjusted_income_usd, IS_USD), money(r.adjusted_income_zig, IS_ZIG)],
-        ["Adjusted deductions", money(r.adjusted_deductions_usd, IS_USD), money(r.adjusted_deductions_zig, IS_ZIG)],
-        ["Taxable profit", money(r.taxable_profit_usd, IS_USD), money(r.taxable_profit_zig, IS_ZIG)],
-        ...(hasSportsApplied
-          ? [
-              ["Gross income tax (before Section 13C)", money(grossItUsd, IS_USD), money(grossItZig, IS_ZIG)],
-              ["Less Section 13C credit applied", money(sportsAppliedUsd, IS_USD), money(sportsAppliedZig, IS_ZIG)],
-            ]
+        ["Original income (after exempt & recoupments)", money(origIncUsd, IS_USD), money(origIncZig, IS_ZIG)],
+        ...(r.rule_mode === "50_50_basis" && excessUsdTransferred > 0.01
+          ? [[
+              `Par. 1A 50:50 pool transfer (@ ${exchangeRate} ZiG/USD)`,
+              `-${money(excessUsdTransferred, IS_USD)}`,
+              `+${money(Math.round(excessUsdTransferred * exchangeRate * 100) / 100, IS_ZIG)}`,
+            ]]
           : []),
-        [hasSportsApplied ? "Net tax payable (after Section 13C)" : "Tax payable", money(r.tax_payable_usd, IS_USD), money(r.tax_payable_zig, IS_ZIG)],
-        ["AIDS levy", money(r.aids_levy_usd, IS_USD), money(r.aids_levy_zig, IS_ZIG)],
-        ...(hasSportsCarryOrLoss
-          ? [
-              ...((r.sports_credit_carried_forward_usd ?? 0) > 0 || (r.sports_credit_carried_forward_zig ?? 0) > 0
-                ? [["Excess Section 13C credit to carry forward", money(r.sports_credit_carried_forward_usd ?? 0, IS_USD), money(r.sports_credit_carried_forward_zig ?? 0, IS_ZIG)]]
-                : []),
-              ...((r.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 || (r.sports_credit_added_to_assessed_loss_zig ?? 0) > 0
-                ? [["Section 13C credit added to assessed loss", money(r.sports_credit_added_to_assessed_loss_usd ?? 0, IS_USD), money(r.sports_credit_added_to_assessed_loss_zig ?? 0, IS_ZIG)]]
-                : []),
-            ]
+        ["Adjusted income (tax pool)", money(r.adjusted_income_usd, IS_USD), money(r.adjusted_income_zig, IS_ZIG)],
+        ["Less allowable deductions & allowances", money(r.adjusted_deductions_usd, IS_USD), money(r.adjusted_deductions_zig, IS_ZIG)],
+        ...(input.assessed_loss_usd > 0 || input.assessed_loss_zig > 0
+          ? [["Less assessed loss brought forward", money(input.assessed_loss_usd, IS_USD), money(input.assessed_loss_zig, IS_ZIG)]]
           : []),
-        ["Total tax due (annual)", money(r.total_tax_usd, IS_USD), money(r.total_tax_zig, IS_ZIG)],
-        [`Cumulative target (${percent(r.cumulative_percentage)})`, money(r.cumulative_due_usd, IS_USD), money(r.cumulative_due_zig, IS_ZIG)],
+        ["Estimated annual taxable profit", money(r.taxable_profit_usd, IS_USD), money(r.taxable_profit_zig, IS_ZIG)],
+        ...(hasPreLevyCredits
+          ? [["Gross income tax (before credits)", money(grossItUsd, IS_USD), money(grossItZig, IS_ZIG)]]
+          : []),
+        ...(hasOtherCredits
+          ? [["Less other eligible tax credits & DTR", money(otherCreditsAppliedUsd, IS_USD), money(otherCreditsAppliedZig, IS_ZIG)]]
+          : []),
+        ...(sportsAppliedUsd > 0 || sportsAppliedZig > 0
+          ? [["Less Section 13C sports credit applied (requires evidence review)", money(sportsAppliedUsd, IS_USD), money(sportsAppliedZig, IS_ZIG)]]
+          : []),
+        [
+          hasPreLevyCredits ? "Net income tax after credits" : "Income tax on taxable profit",
+          money(r.tax_payable_usd, IS_USD),
+          money(r.tax_payable_zig, IS_ZIG),
+        ],
+        ["AIDS levy (3% on tax after credits)", money(r.aids_levy_usd, IS_USD), money(r.aids_levy_zig, IS_ZIG)],
+        ["Total tax chargeable (annual)", money(r.total_tax_usd, IS_USD), money(r.total_tax_zig, IS_ZIG)],
+        [`Cumulative QPD${r.quarter} target (${percent(r.cumulative_percentage)} cum.)`, money(r.cumulative_due_usd, IS_USD), money(r.cumulative_due_zig, IS_ZIG)],
         ["Less confirmed prior QPDs paid", money(r.previous_paid_usd, IS_USD), money(r.previous_paid_zig, IS_ZIG)],
-        ...(whtUsd > 0 || whtZig > 0
-          ? [["Less withholding tax credits", money(whtUsd, IS_USD), money(whtZig, IS_ZIG)]]
+        ...(wht.section80Usd > 0 || wht.section80Zig > 0
+          ? [["Less contract WHT prepayment (Sec. 80)", money(wht.section80Usd, IS_USD), money(wht.section80Zig, IS_ZIG)]]
+          : []),
+        ...(wht.directorsUsd > 0 || wht.directorsZig > 0
+          ? [["Less directors' fees WHT prepayment", money(wht.directorsUsd, IS_USD), money(wht.directorsZig, IS_ZIG)]]
+          : []),
+        ...(wht.otherUsd > 0 || wht.otherZig > 0
+          ? [["Less other creditable WHT prepayment", money(wht.otherUsd, IS_USD), money(wht.otherZig, IS_ZIG)]]
           : []),
       ];
 
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
-    head: [[isNotice58 ? "Public Notice 58 obligation (USD only)" : "Adjusted computation", "USD", "ZiG"]],
+    head: [[isNotice58 ? "Public Notice 58 obligation (USD only)" : "ITF 12C tax computation bridge", "USD", "ZiG"]],
     body: computationRows,
-    foot: [["Net payable now", money(r.net_payable_usd, IS_USD), isNotice58 ? "\u2014" : money(r.net_payable_zig, IS_ZIG)]],
+    foot: [["Final net payable now", money(r.net_payable_usd, IS_USD), isNotice58 ? "\u2014" : money(r.net_payable_zig, IS_ZIG)]],
     theme: "plain",
     styles: bodyStyles,
     headStyles: sectionHeadStyles,
@@ -211,7 +241,35 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
     columnStyles: { 1: { halign: "right" }, 2: { halign: "right" } },
   });
   // @ts-expect-error - jspdf-autotable attaches this at runtime
-  y = doc.lastAutoTable.finalY + 24;
+  y = doc.lastAutoTable.finalY + 20;
+
+  if (!isNotice58 && hasSportsActivity) {
+    const ledgerRows: string[][] = [
+      ["Opening Section 13C credit b/f", money(sportsOpeningUsd, IS_USD), money(sportsOpeningZig, IS_ZIG)],
+      ["Current-year qualifying spend (US$10,000 cap)", money(sportsEligibleUsd, IS_USD), money(sportsEligibleZig, IS_ZIG)],
+      ["Applied against current-year income tax", money(sportsAppliedUsd, IS_USD), money(sportsAppliedZig, IS_ZIG)],
+      ["Closing Section 13C credit c/f", money(sportsCarriedForwardUsd, IS_USD), money(sportsCarriedForwardZig, IS_ZIG)],
+      ["Added to assessed loss (loss year)", money(sportsAddedLossUsd, IS_USD), money(sportsAddedLossZig, IS_ZIG)],
+    ];
+    if (sportsEligibleZig > 0 && input.sports_exchange_rate_source) {
+      ledgerRows.push(["ZiG conversion rate source", input.sports_exchange_rate_source, "Requires evidence review"]);
+    } else {
+      ledgerRows.push(["Verification status", "Requires supporting evidence review", "NSSA & tax clearance req."]);
+    }
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX },
+      head: [["Section 13C sports credit carry-forward ledger", "USD", "ZiG"]],
+      body: ledgerRows,
+      theme: "plain",
+      styles: { ...bodyStyles, fontSize: 8.5 },
+      headStyles: sectionHeadStyles,
+      alternateRowStyles,
+      columnStyles: { 1: { halign: "right" }, 2: { halign: "right" } },
+    });
+    // @ts-expect-error - jspdf-autotable attaches this at runtime
+    y = doc.lastAutoTable.finalY + 20;
+  }
 
   // --- QPD schedule ---
   const taxRatio =
@@ -242,7 +300,9 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
         ? "\u2014"
         : `${money(inst.zig, IS_ZIG)}\n(IT ${money(itZig, IS_ZIG)} + AL ${money(alZig, IS_ZIG)})`,
       paid
-        ? "Paid"
+        ? inst.usd <= 0.01 && inst.zig <= 0.01
+          ? "Nil"
+          : "Paid"
         : isNotice58
           ? money(usdBalance, IS_USD)
           : `${money(usdBalance, IS_USD)} / ${money(zigBalance, IS_ZIG)}`,
@@ -273,16 +333,16 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
     },
   });
   // @ts-expect-error - jspdf-autotable attaches this at runtime
-  y = doc.lastAutoTable.finalY + 30;
+  y = doc.lastAutoTable.finalY + 28;
 
   // --- Disclaimer ---
   doc.setDrawColor(...LINE);
   doc.setLineWidth(0.6);
-  doc.line(marginX, y - 14, pageWidth - marginX, y - 14);
+  doc.line(marginX, y - 12, pageWidth - marginX, y - 12);
   doc.setFontSize(8);
   doc.setTextColor(...INK_SOFT);
   const disclaimer =
-    "Twelve C is an independent calculator and is not affiliated with the Zimbabwe Revenue Authority. " +
+    "Twelve C is an independent calculator and is not affiliated with the Zimbabwe Revenue Authority (ZIMRA) or TaRMS. " +
     "This summary is generated from figures entered by the business owner and is provided for planning " +
     "and record-keeping purposes. Verify all figures against ZIMRA's TaRMS portal, or with a registered " +
     "tax practitioner, before filing or making payment.";

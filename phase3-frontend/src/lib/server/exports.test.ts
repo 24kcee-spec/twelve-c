@@ -182,3 +182,41 @@ test("Excel and PDF exports evaluate Public Notice 58 fixed quarterly USD formul
   const pdfBytes = buildWorkingPapersPdf("Auto Imports Unregistered", 2026, quarterData);
   assert.equal(Buffer.from(pdfBytes.slice(0, 4)).toString("ascii"), "%PDF");
 });
+
+test("Excel and PDF exports reflect separated WHT prepayments, other credits, QPD3 instalment %, and 13C review status", () => {
+  const q3 = makeStoredCalc(3, {
+    other_tax_credits_usd: 250,
+    other_tax_credit_reference: "DTR-Q3",
+    withholding_section80_usd: 150,
+    withholding_directors_fees_usd: 50,
+    withholding_other_usd: 25,
+    withholding_credit_reference: "WHT-Q3",
+    sports_expenditure_credit_zig: 26800,
+    sports_exchange_rate_source: "RBZ Interbank 2026-09-10",
+    sports_activity_type: "rural_sports_academy",
+    sports_programme_name: "Goromonzi Sports Academy",
+    sports_rural_location: "Goromonzi RDC",
+    sports_rural_academy_qualification_confirmed: true,
+    sports_expenditure_date: "2026-09-10",
+    sports_prior_year_tax_compliant: true,
+    sports_nssa_compliant: true,
+    sports_evidence_reference: "INV-13C-Q3",
+    sports_corporate_taxpayer_confirmed: true,
+  });
+  const quarterData = buildQuarterExportData(new Map([[3, q3]]), 2026);
+  const xlsxBuf = buildWorkingPapersWorkbook("Mashonaland Logistics", 2026, quarterData);
+  const entries = extractZipEntries(xlsxBuf);
+  const inputsXml = entries.get("xl/worksheets/sheet2.xml") ?? "";
+  const wpXml = entries.get("xl/worksheets/sheet3.xml") ?? "";
+
+  assert.match(inputsXml, /WHT Sec 80 USD/);
+  assert.match(inputsXml, /Other Credits Applied USD/);
+  assert.match(inputsXml, /RBZ Interbank 2026-09-10/);
+  assert.match(inputsXml, /Requires supporting evidence review/);
+  assert.match(wpXml, /50:50 Excess USD Transferred/);
+  assert.match(wpXml, /0\.3/);
+
+  const pdfBytes = buildWorkingPapersPdf("Mashonaland Logistics", 2026, quarterData);
+  assert.equal(Buffer.from(pdfBytes.slice(0, 4)).toString("ascii"), "%PDF");
+});
+

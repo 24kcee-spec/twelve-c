@@ -64,3 +64,9 @@ def test_section13c_carry_forward_starts_after_the_first_eligible_year():
 def test_section13c_not_available_before_2026():
     with pytest.raises(ValueError, match="available from the 2026"):
         valid_claim(tax_year=2025, expenditure_date="2025-07-15")
+
+
+def test_section13c_requires_exchange_rate_source_for_zig_expenditure():
+    with pytest.raises(ValueError, match="exchange-rate source"):
+        valid_claim(expenditure_usd=0, expenditure_zig=26800, exchange_rate_source="")
+

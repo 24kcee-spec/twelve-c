@@ -1,8 +1,10 @@
 import { money, percent } from "./format";
 import { QpdResultJson, QpdRuleMode, QpdStoredInput } from "./types";
+import { resolveWithholdingBreakdown } from "./zimraMath";
 
 const RETURN_DUE_FULL = ["20 March", "20 June", "20 September", "15 December"];
 const PAYMENT_DUE_FULL = ["25 March", "25 June", "25 September", "20 December"];
+const INSTALMENT_PCTS = [0.1, 0.25, 0.3, 0.35];
 
 export interface TarmsBoxRow {
   id: string;
@@ -75,6 +77,7 @@ export function buildTarmsFilingSheet(
   const idx = Math.max(0, Math.min(3, result.quarter - 1));
   const ruleMode = resolveRuleMode(result);
   const isNotice58 = ruleMode === "notice58_fixed_quarterly";
+  const quarterPct = result.quarter_percentage ?? INSTALMENT_PCTS[idx] ?? 0.25;
 
   const returnDueRaw = result.return_due_date ?? RETURN_DUE_FULL[idx] ?? "20 March";
   const paymentDueRaw = result.due_date ?? PAYMENT_DUE_FULL[idx] ?? "25 March";
@@ -89,14 +92,25 @@ export function buildTarmsFilingSheet(
         ? "Par. 1B (Currency of Trade) — USD sales 50% or less"
         : "Zero income — Currency of Trade";
 
+  const otherCreditsAppliedUsd = result.other_credits_applied_usd ?? 0;
+  const otherCreditsAppliedZig = result.other_credits_applied_zig ?? 0;
+  const sportsOpeningUsd = result.sports_credit_opening_usd ?? input?.sports_credit_brought_forward_usd ?? 0;
+  const sportsOpeningZig = result.sports_credit_opening_zig ?? input?.sports_credit_brought_forward_zig ?? 0;
+  const sportsEligibleUsd = result.sports_credit_eligible_usd ?? 0;
+  const sportsEligibleZig = result.sports_credit_eligible_zig ?? 0;
   const sportsAppliedUsd = result.sports_credit_applied_usd ?? 0;
   const sportsAppliedZig = result.sports_credit_applied_zig ?? 0;
   const sportsCarriedForwardUsd = result.sports_credit_carried_forward_usd ?? 0;
   const sportsCarriedForwardZig = result.sports_credit_carried_forward_zig ?? 0;
   const sportsAddedToLossUsd = result.sports_credit_added_to_assessed_loss_usd ?? 0;
   const sportsAddedToLossZig = result.sports_credit_added_to_assessed_loss_zig ?? 0;
-  const grossItUsd = Math.round((result.tax_payable_usd + sportsAppliedUsd) * 100) / 100;
-  const grossItZig = Math.round((result.tax_payable_zig + sportsAppliedZig) * 100) / 100;
+
+  const grossItUsd =
+    result.income_tax_before_credits_usd ??
+    Math.round((result.tax_payable_usd + otherCreditsAppliedUsd + sportsAppliedUsd) * 100) / 100;
+  const grossItZig =
+    result.income_tax_before_credits_zig ??
+    Math.round((result.tax_payable_zig + otherCreditsAppliedZig + sportsAppliedZig) * 100) / 100;
 
   const taxRatePct =
     result.taxable_profit_usd > 0
@@ -181,6 +195,7 @@ export function buildTarmsFilingSheet(
       checklist: [
         `File QPD${result.quarter} declaration on TaRMS by ${returnDueDate} and settle ${money(result.net_payable_usd, "USD")} by ${paymentDueDate}.`,
         "Confirm ZIMRA registration status before each due date: applying for or obtaining ZIMRA registration before the due date moves the business onto standard self-assessment QPD rules.",
+        "Independent calculation aid (Twelve C) — not affiliated with ZIMRA or TaRMS. Verify all figures on the official TaRMS portal before submitting or paying.",
       ],
     };
   }
@@ -198,6 +213,11 @@ export function buildTarmsFilingSheet(
     );
   }
 
+  const origIncomeUsd = result.original_income_usd ?? input?.usd_sales ?? result.adjusted_income_usd;
+  const excessUsdTransferred =
+    result.fifty_fifty_excess_usd_transferred ??
+    (ruleMode === "50_50_basis" ? Math.max(0, origIncomeUsd - result.adjusted_income_usd) : 0);
+
   rows.push(
     makeRow({
       id: "adj-income",
@@ -205,7 +225,9 @@ export function buildTarmsFilingSheet(
       label: "Adjusted gross income (TaRMS basis)",
       hint:
         ruleMode === "50_50_basis"
-          ? "After exempt income/recoupments, split 50% USD / 50% ZiG under Par. 1A"
+          ? excessUsdTransferred > 0.01
+            ? `After exempt/recoupments; ${money(excessUsdTransferred, "USD")} excess USD income converted at ${input?.exchange_rate ?? "active"} and split 50% USD / 50% ZiG under Par. 1A`
+            : "After exempt income/recoupments, split 50% USD / 50% ZiG under Par. 1A"
           : "Retained in Currency of Trade under Par. 1B",
       usd: result.adjusted_income_usd,
       zig: result.adjusted_income_zig,
@@ -231,8 +253,11 @@ export function buildTarmsFilingSheet(
     })
   );
 
+  const hasAppliedOtherCredits = otherCreditsAppliedUsd > 0 || otherCreditsAppliedZig > 0;
   const hasAppliedSportsCredit = sportsAppliedUsd > 0 || sportsAppliedZig > 0;
-  if (hasAppliedSportsCredit) {
+  const hasAnyPreLevyCredits = hasAppliedOtherCredits || hasAppliedSportsCredit;
+
+  if (hasAnyPreLevyCredits) {
     rows.push(
       makeRow({
         id: "gross-income-tax",
@@ -240,15 +265,47 @@ export function buildTarmsFilingSheet(
         label:
           taxRatePct !== null
             ? `Gross income tax (${Number(taxRatePct.toFixed(2))}%)`
-            : "Gross income tax before Section 13C",
+            : "Gross income tax before pre-levy credits",
         usd: grossItUsd,
         zig: grossItZig,
-      }),
+      })
+    );
+  }
+
+  if (hasAppliedOtherCredits) {
+    rows.push(
+      makeRow({
+        id: "other-credits",
+        boxCode: "CRD",
+        label: "Less other eligible tax credits & DTR",
+        hint: input?.other_tax_credit_reference ? `Ref: ${input.other_tax_credit_reference}` : undefined,
+        usd: otherCreditsAppliedUsd,
+        zig: otherCreditsAppliedZig,
+      })
+    );
+  }
+
+  if (hasAppliedSportsCredit) {
+    const ledgerParts: string[] = [];
+    if (sportsOpeningUsd > 0 || sportsOpeningZig > 0) {
+      ledgerParts.push(`Opening b/f ${money(sportsOpeningUsd, "USD")} / ${money(sportsOpeningZig, "ZIG")}`);
+    }
+    if (sportsEligibleUsd > 0 || sportsEligibleZig > 0) {
+      ledgerParts.push(`Eligible ${money(sportsEligibleUsd, "USD")} / ${money(sportsEligibleZig, "ZIG")}`);
+    }
+    if (sportsCarriedForwardUsd > 0 || sportsCarriedForwardZig > 0) {
+      ledgerParts.push(`Closing c/f ${money(sportsCarriedForwardUsd, "USD")} / ${money(sportsCarriedForwardZig, "ZIG")}`);
+    }
+    if (input?.sports_evidence_reference) {
+      ledgerParts.push(`Ref: ${input.sports_evidence_reference}`);
+    }
+    ledgerParts.push("Requires supporting evidence review");
+    rows.push(
       makeRow({
         id: "sec-13c",
         boxCode: "13C",
         label: "Less Section 13C sports credit applied",
-        hint: input?.sports_evidence_reference ? `Ref: ${input.sports_evidence_reference}` : undefined,
+        hint: ledgerParts.join(" · "),
         usd: sportsAppliedUsd,
         zig: sportsAppliedZig,
       })
@@ -261,9 +318,11 @@ export function buildTarmsFilingSheet(
       boxCode: "IT",
       label: hasAppliedSportsCredit
         ? "Net income tax payable (after Section 13C)"
-        : taxRatePct !== null
-          ? `Income tax (${Number(taxRatePct.toFixed(2))}%)`
-          : "Income tax payable",
+        : hasAppliedOtherCredits
+          ? "Net income tax payable (after tax credits)"
+          : taxRatePct !== null
+            ? `Income tax (${Number(taxRatePct.toFixed(2))}%)`
+            : "Income tax payable",
       usd: result.tax_payable_usd,
       zig: result.tax_payable_zig,
     }),
@@ -272,7 +331,7 @@ export function buildTarmsFilingSheet(
       boxCode: "AL",
       label:
         aidsLevyPct !== null
-          ? `AIDS levy (${Number(aidsLevyPct.toFixed(2))}% of ${hasAppliedSportsCredit ? "net " : ""}income tax)`
+          ? `AIDS levy (${Number(aidsLevyPct.toFixed(2))}% of ${hasAnyPreLevyCredits ? "net " : ""}income tax)`
           : "AIDS levy",
       usd: result.aids_levy_usd,
       zig: result.aids_levy_zig,
@@ -288,6 +347,7 @@ export function buildTarmsFilingSheet(
       id: "cum-target",
       boxCode: `Q${result.quarter}`,
       label: `Cumulative QPD${result.quarter} target (${percent(result.cumulative_percentage)})`,
+      hint: `QPD${result.quarter} instalment share: ${percent(quarterPct)} of estimated annual tax; ${percent(result.cumulative_percentage)} cumulative target`,
       usd: result.cumulative_due_usd,
       zig: result.cumulative_due_zig,
     }),
@@ -300,17 +360,53 @@ export function buildTarmsFilingSheet(
     })
   );
 
-  const whtUsd = input?.withholding_credits_usd ?? 0;
-  const whtZig = input?.withholding_credits_zig ?? 0;
-  if (whtUsd > 0 || whtZig > 0) {
+  const wht = input
+    ? resolveWithholdingBreakdown(input)
+    : {
+        section80Usd: 0,
+        section80Zig: 0,
+        directorsUsd: 0,
+        directorsZig: 0,
+        otherUsd: 0,
+        otherZig: 0,
+        totalUsd: result.withholding_total_usd ?? 0,
+        totalZig: result.withholding_total_zig ?? 0,
+      };
+  const certHint = input?.withholding_credit_reference ? `Cert ref: ${input.withholding_credit_reference}` : undefined;
+
+  if (wht.section80Usd > 0 || wht.section80Zig > 0) {
+    rows.push(
+      makeRow({
+        id: "wht-sec80",
+        boxCode: "WHT80",
+        label: "Less contract withholding tax (Sec. 80)",
+        hint: certHint,
+        usd: wht.section80Usd,
+        zig: wht.section80Zig,
+      })
+    );
+  }
+  if (wht.directorsUsd > 0 || wht.directorsZig > 0) {
+    rows.push(
+      makeRow({
+        id: "wht-directors",
+        boxCode: "WHTDR",
+        label: "Less directors' fees withholding tax",
+        hint: certHint,
+        usd: wht.directorsUsd,
+        zig: wht.directorsZig,
+      })
+    );
+  }
+  if (wht.otherUsd > 0 || wht.otherZig > 0) {
     rows.push(
       makeRow({
         id: "wht",
         boxCode: "WHT",
         label: "Less creditable withholding tax",
-        hint: input?.withholding_credit_reference ? `Cert ref: ${input.withholding_credit_reference}` : undefined,
-        usd: whtUsd,
-        zig: whtZig,
+        hint: certHint,
+        usd: wht.otherUsd,
+        zig: wht.otherZig,
       })
     );
   }
@@ -330,23 +426,35 @@ export function buildTarmsFilingSheet(
     `Submit ITF12C / QPD${result.quarter} return on the TaRMS Self-Service Portal by ${returnDueDate} (5 days before payment due date).`,
     `Remit ${money(result.net_payable_usd, "USD")} and ${money(result.net_payable_zig, "ZIG")} under the matching TaRMS tax-head currency accounts by ${paymentDueDate}.`,
   ];
-  if (whtUsd > 0 || whtZig > 0) {
+  if (wht.totalUsd > 0 || wht.totalZig > 0) {
     checklist.push(
       input?.withholding_credit_reference
         ? `Retain withholding tax certificate ${input.withholding_credit_reference} for ZIMRA TaRMS verification.`
         : "Keep valid non-final withholding tax certificates ready to substantiate WHT credits on TaRMS."
     );
   }
+  if (hasAppliedOtherCredits) {
+    checklist.push(
+      input?.other_tax_credit_reference
+        ? `Retain tax credit / double-taxation relief support (${input.other_tax_credit_reference}) for Commissioner verification.`
+        : "Retain statutory tax credit / double-taxation relief schedules for verification."
+    );
+  }
   if (
     hasAppliedSportsCredit ||
+    sportsOpeningUsd > 0 ||
+    sportsOpeningZig > 0 ||
     sportsCarriedForwardUsd > 0 ||
     sportsCarriedForwardZig > 0 ||
     sportsAddedToLossUsd > 0 ||
     sportsAddedToLossZig > 0
   ) {
     checklist.push(
-      "Retain Section 13C expenditure invoices, SRC registration or Rural District Council proof, and tax/NSSA clearance evidence."
+      "Retain Section 13C expenditure invoices, SRC registration or Rural District Council proof, and tax/NSSA clearance evidence (claim requires supporting evidence review)."
     );
+    if (sportsEligibleZig > 0 && input?.sports_exchange_rate_source) {
+      checklist.push(`Section 13C ZiG cap conversion rate source recorded: ${input.sports_exchange_rate_source}.`);
+    }
   }
   if (sportsCarriedForwardUsd > 0 || sportsCarriedForwardZig > 0) {
     checklist.push(
@@ -358,6 +466,9 @@ export function buildTarmsFilingSheet(
       `Record ${money(sportsAddedToLossUsd, "USD")} / ${money(sportsAddedToLossZig, "ZIG")} of current-year Section 13C expenditure as an addition to assessed loss carried forward.`
     );
   }
+  checklist.push(
+    "Independent calculation aid (Twelve C) — not affiliated with ZIMRA or TaRMS. Verify all figures on the official TaRMS portal before submitting or paying."
+  );
 
   return {
     quarter: result.quarter,
@@ -381,7 +492,7 @@ export function formatTarmsClipboardSummary(sheet: TarmsFilingSheet): string {
     `ZIMRA TaRMS ${sheet.quarterLabel}${sheet.taxYear ? ` (${sheet.taxYear})` : ""}`,
     `Basis: ${sheet.assessmentBasisLabel}`,
     `Return Due: ${sheet.returnDueDate} | Payment Due: ${sheet.paymentDueDate}`,
-    sheet.exchangeRate ? `Auction Rate: ${sheet.exchangeRate} ZiG/USD` : null,
+    sheet.exchangeRate ? `Exchange Rate: 1 USD = ${sheet.exchangeRate} ZiG` : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -392,5 +503,5 @@ export function formatTarmsClipboardSummary(sheet: TarmsFilingSheet): string {
       : `[${r.boxCode}] ${r.label}: USD ${r.usdCopyValue} | ZiG ${r.zigCopyValue}`
   );
 
-  return `${header}\n\n${lines.join("\n")}`;
+  return `${header}\n\n${lines.join("\n")}\n\nNote: Independent calculation aid (Twelve C) — not affiliated with ZIMRA or TaRMS.`;
 }

@@ -5,11 +5,13 @@ import {
   computeProactiveRefreshDelayMs,
   getExpiredRedirectPath,
   getStudyErrorMessage,
+  isAuthRejectionStatus,
   isStudyEntryPath,
   isTokenExpiringSoon,
   parseJwtExpMs,
   resolveAuthEffectAction,
   resolveRefreshOrder,
+  shouldClearSessionOnBootstrapOutcome,
 } from "./authSession";
 
 test("isStudyEntryPath detects /study and subpaths", () => {
@@ -154,5 +156,14 @@ test("computeProactiveRefreshDelayMs and isTokenExpiringSoon schedule refresh ah
 test("getExpiredRedirectPath routes study guests to /study?expired=1 and users to /login?expired=1", () => {
   assert.equal(getExpiredRedirectPath(true), "/study?expired=1");
   assert.equal(getExpiredRedirectPath(false), "/login?expired=1");
+});
+
+test("isAuthRejectionStatus and shouldClearSessionOnBootstrapOutcome preserve hints during transient 5xx failures", () => {
+  assert.equal(isAuthRejectionStatus(401), true);
+  assert.equal(isAuthRejectionStatus(403), true);
+  assert.equal(isAuthRejectionStatus(503), false);
+  assert.equal(shouldClearSessionOnBootstrapOutcome({ ok: false, authExpired: true }), true);
+  assert.equal(shouldClearSessionOnBootstrapOutcome({ ok: false, authExpired: false }), false);
+  assert.equal(shouldClearSessionOnBootstrapOutcome({ ok: true, authExpired: false }), false);
 });
 

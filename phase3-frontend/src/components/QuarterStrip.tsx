@@ -54,6 +54,7 @@ export function QuarterStrip({
 
           const calc = calculations.find((c) => c.id === obligation.calculationId)!;
           const paid = obligation.paid;
+          const noTaxDue = obligation.usdOwed <= 0.01 && obligation.zigOwed <= 0.01;
           const partial = obligation.partial;
           const overdue = !paid && obligation.dueDate < today;
           const due = !paid && !overdue && obligation.dueDate >= today;
@@ -74,7 +75,7 @@ export function QuarterStrip({
           let statusLabel = "Calculated";
           let statusClass = "text-zig";
           if (paid) {
-            statusLabel = "Paid in full";
+            statusLabel = noTaxDue ? "Nil \u00B7 settled" : "Paid in full";
             statusClass = "text-seal font-semibold";
           } else if (overdue) {
             statusLabel = partial ? "Overdue · partial" : "Overdue · unpaid";

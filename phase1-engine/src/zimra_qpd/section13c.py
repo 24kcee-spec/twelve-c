@@ -42,6 +42,7 @@ def calculate_section13c_credit(
     prior_year_tax_compliant: bool = False,
     nssa_compliant: bool = False,
     evidence_reference: str | None = None,
+    exchange_rate_source: str | None = ...,
     brought_forward_usd: Decimal | float | int | str = 0,
     brought_forward_zig: Decimal | float | int | str = 0,
     brought_forward_tax_year: int | None = None,
@@ -98,6 +99,8 @@ def calculate_section13c_credit(
             raise ValueError("Enter the Sports and Recreation Commission registration reference for the youth development programme.")
         if not (evidence_reference or "").strip():
             raise ValueError("Enter a reference for evidence of qualifying expenditure furnished or retained for the Commissioner.")
+        if spend_zig > 0 and exchange_rate_source is not ... and not (exchange_rate_source or "").strip():
+            raise ValueError("Enter the exchange-rate source used to convert ZiG qualifying expenditure against the US$10,000 cap.")
         try:
             incurred = date.fromisoformat((expenditure_date or "").strip())
         except ValueError as exc:

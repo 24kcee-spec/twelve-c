@@ -201,6 +201,9 @@ function calculateSection13CExpenditure(data: EngineQpdInput, exchangeRate: numb
     }
     if (activity === "registered_youth_development_programme" && !data.sports_programme_registration_reference?.trim()) throw new Error("Enter the Sports and Recreation Commission registration reference for the programme.");
     if (!data.sports_evidence_reference?.trim()) throw new Error("Enter a reference for evidence of qualifying expenditure furnished or retained for the Commissioner.");
+    if (spendZig > 0 && data.sports_exchange_rate_source !== undefined && !data.sports_exchange_rate_source?.trim()) {
+      throw new Error("Enter the exchange-rate source used to convert ZiG qualifying expenditure against the US$10,000 cap.");
+    }
     const date = data.sports_expenditure_date ?? ""; const parsedDate = new Date(`${date}T00:00:00Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number(date.slice(0, 4)) !== data.tax_year || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) throw new Error("Enter a valid expenditure date within the selected tax year (YYYY-MM-DD).");
   }
@@ -224,6 +227,75 @@ export function roundHalfUpCents(value: number): number {
   return sign * Number(Math.floor(shifted + 0.5) + "e-2");
 }
 
+export interface WithholdingBreakdown {
+  section80Usd: number;
+  section80Zig: number;
+  directorsUsd: number;
+  directorsZig: number;
+  otherUsd: number;
+  otherZig: number;
+  totalUsd: number;
+  totalZig: number;
+}
+
+export function resolveWithholdingBreakdown(data: {
+  withholding_credits_usd?: number;
+  withholding_credits_zig?: number;
+  withholding_section80_usd?: number;
+  withholding_section80_zig?: number;
+  withholding_directors_fees_usd?: number;
+  withholding_directors_fees_zig?: number;
+  withholding_other_usd?: number;
+  withholding_other_zig?: number;
+}): WithholdingBreakdown {
+  const s80Usd = data.withholding_section80_usd ?? 0;
+  const s80Zig = data.withholding_section80_zig ?? 0;
+  const dirUsd = data.withholding_directors_fees_usd ?? 0;
+  const dirZig = data.withholding_directors_fees_zig ?? 0;
+  const othUsdRaw = data.withholding_other_usd ?? 0;
+  const othZigRaw = data.withholding_other_zig ?? 0;
+  const legUsd = data.withholding_credits_usd ?? 0;
+  const legZig = data.withholding_credits_zig ?? 0;
+
+  const all = [s80Usd, s80Zig, dirUsd, dirZig, othUsdRaw, othZigRaw, legUsd, legZig];
+  if (all.some((v) => !Number.isFinite(v))) {
+    throw new Error("Withholding tax figures must be valid finite numbers");
+  }
+  if (all.some((v) => v < 0)) {
+    throw new Error("Withholding tax figures cannot be negative");
+  }
+
+  const hasSplitUsd =
+    data.withholding_section80_usd !== undefined ||
+    data.withholding_directors_fees_usd !== undefined ||
+    data.withholding_other_usd !== undefined;
+  const splitUsdSum = s80Usd + dirUsd + othUsdRaw;
+  const useSplitUsd = hasSplitUsd && (splitUsdSum > 0 || legUsd === 0);
+
+  const hasSplitZig =
+    data.withholding_section80_zig !== undefined ||
+    data.withholding_directors_fees_zig !== undefined ||
+    data.withholding_other_zig !== undefined;
+  const splitZigSum = s80Zig + dirZig + othZigRaw;
+  const useSplitZig = hasSplitZig && (splitZigSum > 0 || legZig === 0);
+
+  const otherUsd = useSplitUsd ? othUsdRaw : legUsd;
+  const otherZig = useSplitZig ? othZigRaw : legZig;
+  const totalUsd = useSplitUsd ? splitUsdSum : legUsd;
+  const totalZig = useSplitZig ? splitZigSum : legZig;
+
+  return {
+    section80Usd: roundHalfUpCents(useSplitUsd ? s80Usd : 0),
+    section80Zig: roundHalfUpCents(useSplitZig ? s80Zig : 0),
+    directorsUsd: roundHalfUpCents(useSplitUsd ? dirUsd : 0),
+    directorsZig: roundHalfUpCents(useSplitZig ? dirZig : 0),
+    otherUsd: roundHalfUpCents(otherUsd),
+    otherZig: roundHalfUpCents(otherZig),
+    totalUsd: roundHalfUpCents(totalUsd),
+    totalZig: roundHalfUpCents(totalZig),
+  };
+}
+
 export interface EngineQpdInput {
   usd_sales: number;
   zig_sales: number;
@@ -240,8 +312,17 @@ export interface EngineQpdInput {
   previous_qpds_paid_zig: number;
   assessed_loss_usd: number;
   assessed_loss_zig: number;
+  other_tax_credits_usd?: number;
+  other_tax_credits_zig?: number;
+  other_tax_credit_reference?: string | null;
   withholding_credits_usd: number;
   withholding_credits_zig: number;
+  withholding_section80_usd?: number;
+  withholding_section80_zig?: number;
+  withholding_directors_fees_usd?: number;
+  withholding_directors_fees_zig?: number;
+  withholding_other_usd?: number;
+  withholding_other_zig?: number;
   withholding_credit_reference?: string | null;
   sports_expenditure_credit_usd?: number;
   sports_expenditure_credit_zig?: number;
@@ -255,6 +336,7 @@ export interface EngineQpdInput {
   sports_nssa_compliant?: boolean;
   sports_evidence_reference?: string | null;
   sports_corporate_taxpayer_confirmed?: boolean;
+  sports_exchange_rate_source?: string | null;
   sports_credit_brought_forward_usd?: number;
   sports_credit_brought_forward_zig?: number;
   sports_credit_brought_forward_tax_year?: number | null;
@@ -356,10 +438,11 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   const fixedQpdAmount = getNotice58FixedQpdAmount(data.tax_year, specialQpdCase, registeredWithZimra, data.notice58_trade_type);
   if (fixedQpdAmount !== null) {
     if ([data.sports_expenditure_credit_usd ?? 0, data.sports_expenditure_credit_zig ?? 0, data.sports_credit_brought_forward_usd ?? 0, data.sports_credit_brought_forward_zig ?? 0].some((value) => value > 0)) throw new Error("Section 13C credits cannot be claimed against a Public Notice 58 fixed-QPD amount.");
+    if ((data.other_tax_credits_usd ?? 0) > 0 || (data.other_tax_credits_zig ?? 0) > 0) throw new Error("Tax credits cannot be applied against a Public Notice 58 fixed-QPD amount.");
     if (!Number.isFinite(data.previous_qpds_paid_usd) || data.previous_qpds_paid_usd < 0) throw new Error("previous_qpds_paid_usd must be finite and non-negative");
     const schedule: QpdInstalmentOut[] = [1, 2, 3, 4].map((q) => { const rule = rules.qpdRules[q]; return { label: `Q${q} - ${rule.paymentDate}`, percentage: 0.25, usd: fixedQpdAmount, zig: 0, usd_paid: 0, zig_paid: 0, usd_balance: fixedQpdAmount, zig_balance: 0, income_tax_usd: 0, income_tax_zig: 0, aids_levy_usd: 0, aids_levy_zig: 0, return_date: rule.returnDate }; });
     const cumulativeDue = roundHalfUpCents(fixedQpdAmount * data.quarter);
-    return { usd_ratio: 0, zig_ratio: 0, payment_ratio_usd: 1, payment_ratio_zig: 0, adjusted_income_usd: 0, adjusted_income_zig: 0, adjusted_deductions_usd: 0, adjusted_deductions_zig: 0, taxable_profit_usd: 0, taxable_profit_zig: 0, tax_payable_usd: 0, tax_payable_zig: 0, aids_levy_usd: 0, aids_levy_zig: 0, total_tax_usd: roundHalfUpCents(fixedQpdAmount * 4), total_tax_zig: 0, sports_credit_eligible_usd: 0, sports_credit_eligible_zig: 0, sports_credit_applied_usd: 0, sports_credit_applied_zig: 0, sports_credit_carried_forward_usd: 0, sports_credit_carried_forward_zig: 0, sports_credit_added_to_assessed_loss_usd: 0, sports_credit_added_to_assessed_loss_zig: 0, schedule, quarter: data.quarter, due_date: rules.qpdPaymentDates[data.quarter], cumulative_percentage: 0, cumulative_due_usd: cumulativeDue, cumulative_due_zig: 0, previous_paid_usd: roundHalfUpCents(data.previous_qpds_paid_usd), previous_paid_zig: roundHalfUpCents(data.previous_qpds_paid_zig), net_payable_usd: roundHalfUpCents(Math.max(0, cumulativeDue - data.previous_qpds_paid_usd)), net_payable_zig: 0, rule_mode: "notice58_fixed_quarterly", return_due_date: rules.qpdReturnDates[data.quarter], own_taxable_profit_usd: 0, own_taxable_profit_zig: 0 };
+    return { usd_ratio: 0, zig_ratio: 0, payment_ratio_usd: 1, payment_ratio_zig: 0, adjusted_income_usd: 0, adjusted_income_zig: 0, adjusted_deductions_usd: 0, adjusted_deductions_zig: 0, taxable_profit_usd: 0, taxable_profit_zig: 0, tax_payable_usd: 0, tax_payable_zig: 0, aids_levy_usd: 0, aids_levy_zig: 0, total_tax_usd: roundHalfUpCents(fixedQpdAmount * 4), total_tax_zig: 0, quarter_percentage: 0.25, original_income_usd: 0, original_income_zig: 0, original_deductions_usd: 0, original_deductions_zig: 0, fifty_fifty_excess_usd_transferred: 0, income_tax_before_credits_usd: 0, income_tax_before_credits_zig: 0, other_credits_applied_usd: 0, other_credits_applied_zig: 0, sports_credit_opening_usd: 0, sports_credit_opening_zig: 0, total_credits_applied_usd: 0, total_credits_applied_zig: 0, withholding_total_usd: 0, withholding_total_zig: 0, sports_credit_eligible_usd: 0, sports_credit_eligible_zig: 0, sports_credit_applied_usd: 0, sports_credit_applied_zig: 0, sports_credit_carried_forward_usd: 0, sports_credit_carried_forward_zig: 0, sports_credit_added_to_assessed_loss_usd: 0, sports_credit_added_to_assessed_loss_zig: 0, schedule, quarter: data.quarter, due_date: rules.qpdPaymentDates[data.quarter], cumulative_percentage: 0, cumulative_due_usd: cumulativeDue, cumulative_due_zig: 0, previous_paid_usd: roundHalfUpCents(data.previous_qpds_paid_usd), previous_paid_zig: roundHalfUpCents(data.previous_qpds_paid_zig), net_payable_usd: roundHalfUpCents(Math.max(0, cumulativeDue - data.previous_qpds_paid_usd)), net_payable_zig: 0, rule_mode: "notice58_fixed_quarterly", return_due_date: rules.qpdReturnDates[data.quarter], own_taxable_profit_usd: 0, own_taxable_profit_zig: 0 };
   }
   const resolvedTaxRate = resolveTaxpayerTaxRate(data.tax_year, taxpayerCategory, data.years_in_operation, data.manufacturing_export_percent, specialQpdCase, registeredWithZimra, data.notice58_trade_type);
   if (Math.abs(data.tax_rate - resolvedTaxRate) > 1e-9) throw new Error("Tax rate does not match the selected taxpayer classification and configured tax-year rules.");
@@ -367,11 +450,16 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   const sportsClaim = calculateSection13CExpenditure(data, data.exchange_rate);
   const sportsCreditUsd = sportsClaim.eligibleUsd, sportsCreditZig = sportsClaim.eligibleZig;
   const sportsCreditBroughtForwardUsd = sportsClaim.openingUsd, sportsCreditBroughtForwardZig = sportsClaim.openingZig;
+  const otherCreditsUsd = data.other_tax_credits_usd ?? 0;
+  const otherCreditsZig = data.other_tax_credits_zig ?? 0;
+  const wht = resolveWithholdingBreakdown(data);
   const creditAndLossValues = [
     data.assessed_loss_usd,
     data.assessed_loss_zig,
-    data.withholding_credits_usd,
-    data.withholding_credits_zig,
+    otherCreditsUsd,
+    otherCreditsZig,
+    wht.totalUsd,
+    wht.totalZig,
     data.previous_qpds_paid_usd,
     data.previous_qpds_paid_zig,
   ];
@@ -382,7 +470,13 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     throw new Error("Deduction/credit/prior-paid inputs cannot be negative");
   }
   if (
-    data.withholding_credits_usd + data.withholding_credits_zig > 0 &&
+    otherCreditsUsd + otherCreditsZig > 0 &&
+    !data.other_tax_credit_reference?.trim()
+  ) {
+    throw new Error("Enter the statutory or double-taxation relief reference for eligible tax credits claimed.");
+  }
+  if (
+    wht.totalUsd + wht.totalZig > 0 &&
     !data.withholding_credit_reference?.trim()
   ) {
     throw new Error("Enter the withholding certificate or official statement reference for claimed credits.");
@@ -471,16 +565,20 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   const assessedLossYearZig = ruleMode === "50_50_basis" ? assessedLossYearUsd : rawIncomeZig - rawDedZig < 0;
   const incomeTaxBeforeCreditUsd = taxableProfitUsd * resolvedTaxRate;
   const incomeTaxBeforeCreditZig = taxableProfitZig * resolvedTaxRate;
+  const otherCreditsAppliedUsd = Math.min(incomeTaxBeforeCreditUsd, otherCreditsUsd);
+  const otherCreditsAppliedZig = Math.min(incomeTaxBeforeCreditZig, otherCreditsZig);
+  const remainingTaxFor13cUsd = Math.max(0, incomeTaxBeforeCreditUsd - otherCreditsAppliedUsd);
+  const remainingTaxFor13cZig = Math.max(0, incomeTaxBeforeCreditZig - otherCreditsAppliedZig);
   const sportsCreditAddedToLossUsd = assessedLossYearUsd ? sportsCreditUsd : 0;
   const sportsCreditAddedToLossZig = assessedLossYearZig ? sportsCreditZig : 0;
   const availableSportsCreditUsd = assessedLossYearUsd ? sportsCreditBroughtForwardUsd : sportsCreditBroughtForwardUsd + sportsCreditUsd;
   const availableSportsCreditZig = assessedLossYearZig ? sportsCreditBroughtForwardZig : sportsCreditBroughtForwardZig + sportsCreditZig;
-  const sportsCreditAppliedUsd = Math.min(incomeTaxBeforeCreditUsd, availableSportsCreditUsd);
-  const sportsCreditAppliedZig = Math.min(incomeTaxBeforeCreditZig, availableSportsCreditZig);
+  const sportsCreditAppliedUsd = Math.min(remainingTaxFor13cUsd, availableSportsCreditUsd);
+  const sportsCreditAppliedZig = Math.min(remainingTaxFor13cZig, availableSportsCreditZig);
   const sportsCreditCarriedForwardUsd = availableSportsCreditUsd - sportsCreditAppliedUsd;
   const sportsCreditCarriedForwardZig = availableSportsCreditZig - sportsCreditAppliedZig;
-  const taxPayableUsd = incomeTaxBeforeCreditUsd - sportsCreditAppliedUsd;
-  const taxPayableZig = incomeTaxBeforeCreditZig - sportsCreditAppliedZig;
+  const taxPayableUsd = Math.max(0, remainingTaxFor13cUsd - sportsCreditAppliedUsd);
+  const taxPayableZig = Math.max(0, remainingTaxFor13cZig - sportsCreditAppliedZig);
   const aidsLevyUsd = taxPayableUsd * data.aids_levy_rate;
   const aidsLevyZig = taxPayableZig * data.aids_levy_rate;
   const totalTaxUsd = taxPayableUsd + aidsLevyUsd;
@@ -508,10 +606,13 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   });
 
   const cumulativePct = rules.qpdCumulativePercentages[data.quarter];
+  const quarterPct = rules.qpdRules[data.quarter].installmentPercentage;
   const cumulativeDueUsd = totalTaxUsd * cumulativePct;
   const cumulativeDueZig = totalTaxZig * cumulativePct;
-  const netPayableUsd = Math.max(0, cumulativeDueUsd - data.previous_qpds_paid_usd - data.withholding_credits_usd);
-  const netPayableZig = Math.max(0, cumulativeDueZig - data.previous_qpds_paid_zig - data.withholding_credits_zig);
+  const netPayableUsd = Math.max(0, cumulativeDueUsd - data.previous_qpds_paid_usd - wht.totalUsd);
+  const netPayableZig = Math.max(0, cumulativeDueZig - data.previous_qpds_paid_zig - wht.totalZig);
+  const excessUsdTransferred =
+    ruleMode === "50_50_basis" ? Math.max(0, rawIncomeUsd - adjustedIncomeUsd) : 0;
 
   return {
     usd_ratio: usdRatio,
@@ -530,6 +631,22 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     aids_levy_zig: aidsLevyZig,
     total_tax_usd: totalTaxUsd,
     total_tax_zig: totalTaxZig,
+    quarter_percentage: quarterPct,
+    original_income_usd: roundHalfUpCents(rawIncomeUsd),
+    original_income_zig: roundHalfUpCents(rawIncomeZig),
+    original_deductions_usd: roundHalfUpCents(rawDedUsd),
+    original_deductions_zig: roundHalfUpCents(rawDedZig),
+    fifty_fifty_excess_usd_transferred: roundHalfUpCents(excessUsdTransferred),
+    income_tax_before_credits_usd: roundHalfUpCents(incomeTaxBeforeCreditUsd),
+    income_tax_before_credits_zig: roundHalfUpCents(incomeTaxBeforeCreditZig),
+    other_credits_applied_usd: roundHalfUpCents(otherCreditsAppliedUsd),
+    other_credits_applied_zig: roundHalfUpCents(otherCreditsAppliedZig),
+    sports_credit_opening_usd: roundHalfUpCents(sportsCreditBroughtForwardUsd),
+    sports_credit_opening_zig: roundHalfUpCents(sportsCreditBroughtForwardZig),
+    total_credits_applied_usd: roundHalfUpCents(otherCreditsAppliedUsd + sportsCreditAppliedUsd),
+    total_credits_applied_zig: roundHalfUpCents(otherCreditsAppliedZig + sportsCreditAppliedZig),
+    withholding_total_usd: wht.totalUsd,
+    withholding_total_zig: wht.totalZig,
     sports_credit_eligible_usd: roundHalfUpCents(sportsCreditUsd),
     sports_credit_eligible_zig: roundHalfUpCents(sportsCreditZig),
     sports_credit_applied_usd: roundHalfUpCents(sportsCreditAppliedUsd),

@@ -113,8 +113,17 @@ class QpdInput:
     previous_qpds_paid_zig: float = 0.0
     assessed_loss_usd: float = 0.0
     assessed_loss_zig: float = 0.0
+    other_tax_credits_usd: float = 0.0
+    other_tax_credits_zig: float = 0.0
+    other_tax_credit_reference: str | None = None
     withholding_credits_usd: float = 0.0
     withholding_credits_zig: float = 0.0
+    withholding_section80_usd: float | None = None
+    withholding_section80_zig: float | None = None
+    withholding_directors_fees_usd: float | None = None
+    withholding_directors_fees_zig: float | None = None
+    withholding_other_usd: float | None = None
+    withholding_other_zig: float | None = None
     # Legacy API field names: values are actual qualifying expenditure incurred this year.
     sports_expenditure_credit_usd: float = 0.0
     sports_expenditure_credit_zig: float = 0.0
@@ -128,6 +137,7 @@ class QpdInput:
     sports_nssa_compliant: bool = False
     sports_evidence_reference: str | None = None
     sports_corporate_taxpayer_confirmed: bool = False
+    sports_exchange_rate_source: str | None = None
     sports_credit_brought_forward_usd: float = 0.0
     sports_credit_brought_forward_zig: float = 0.0
     sports_credit_brought_forward_tax_year: int | None = None
@@ -206,6 +216,22 @@ class QpdResult:
     return_due_date: str | None = None
     own_taxable_profit_usd: float = 0.0
     own_taxable_profit_zig: float = 0.0
+    quarter_percentage: float = 0.0
+    original_income_usd: float = 0.0
+    original_income_zig: float = 0.0
+    original_deductions_usd: float = 0.0
+    original_deductions_zig: float = 0.0
+    fifty_fifty_excess_usd_transferred: float = 0.0
+    income_tax_before_credits_usd: float = 0.0
+    income_tax_before_credits_zig: float = 0.0
+    other_credits_applied_usd: float = 0.0
+    other_credits_applied_zig: float = 0.0
+    sports_credit_opening_usd: float = 0.0
+    sports_credit_opening_zig: float = 0.0
+    total_credits_applied_usd: float = 0.0
+    total_credits_applied_zig: float = 0.0
+    withholding_total_usd: float = 0.0
+    withholding_total_zig: float = 0.0
 
 
 def _validate_adjustments(
@@ -272,6 +298,8 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
             data.sports_credit_brought_forward_usd, data.sports_credit_brought_forward_zig,
         )):
             raise ValueError("Section 13C credits cannot be claimed against a Public Notice 58 fixed-QPD amount.")
+        if _d(data.other_tax_credits_usd) > 0 or _d(data.other_tax_credits_zig) > 0:
+            raise ValueError("Tax credits cannot be applied against a Public Notice 58 fixed-QPD amount.")
         schedule = [
             QpdInstalment(
                 f"Q{q} - {rules.qpd_payment_dates[q]}", 0.25, _money(fixed_qpd), 0.0,
@@ -300,6 +328,7 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
             net_payable_usd=_money(net_payable_usd), net_payable_zig=0.0,
             rule_mode="notice58_fixed_quarterly", return_due_date=rules.qpd_return_dates[data.quarter],
             own_taxable_profit_usd=0.0, own_taxable_profit_zig=0.0,
+            quarter_percentage=0.25,
         )
 
     tax_rate = resolve_taxpayer_tax_rate(
@@ -320,6 +349,7 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
         expenditure_date=data.sports_expenditure_date,
         prior_year_tax_compliant=data.sports_prior_year_tax_compliant, nssa_compliant=data.sports_nssa_compliant,
         evidence_reference=data.sports_evidence_reference,
+        exchange_rate_source=(data.sports_exchange_rate_source if data.sports_exchange_rate_source is not None else ...),
         brought_forward_usd=data.sports_credit_brought_forward_usd,
         brought_forward_zig=data.sports_credit_brought_forward_zig,
         brought_forward_tax_year=data.sports_credit_brought_forward_tax_year,
@@ -358,8 +388,24 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
     previous_paid_zig = _d(data.previous_qpds_paid_zig)
     assessed_loss_usd_in = _d(data.assessed_loss_usd)
     assessed_loss_zig_in = _d(data.assessed_loss_zig)
-    withholding_credits_usd_in = _d(data.withholding_credits_usd)
-    withholding_credits_zig_in = _d(data.withholding_credits_zig)
+    other_credits_usd_in = _d(data.other_tax_credits_usd)
+    other_credits_zig_in = _d(data.other_tax_credits_zig)
+    leg_wht_usd = _d(data.withholding_credits_usd)
+    leg_wht_zig = _d(data.withholding_credits_zig)
+    s80_usd = _d(data.withholding_section80_usd or 0.0)
+    s80_zig = _d(data.withholding_section80_zig or 0.0)
+    dir_usd = _d(data.withholding_directors_fees_usd or 0.0)
+    dir_zig = _d(data.withholding_directors_fees_zig or 0.0)
+    oth_wht_usd = _d(data.withholding_other_usd or 0.0)
+    oth_wht_zig = _d(data.withholding_other_zig or 0.0)
+    if any(v < 0 for v in (s80_usd, s80_zig, dir_usd, dir_zig, oth_wht_usd, oth_wht_zig, leg_wht_usd, leg_wht_zig, other_credits_usd_in, other_credits_zig_in)):
+        raise ValueError("tax credit and withholding credit amounts cannot be negative")
+    has_split_wht_usd = any(v is not None for v in (data.withholding_section80_usd, data.withholding_directors_fees_usd, data.withholding_other_usd))
+    has_split_wht_zig = any(v is not None for v in (data.withholding_section80_zig, data.withholding_directors_fees_zig, data.withholding_other_zig))
+    split_wht_usd = s80_usd + dir_usd + oth_wht_usd
+    split_wht_zig = s80_zig + dir_zig + oth_wht_zig
+    withholding_credits_usd_in = split_wht_usd if (has_split_wht_usd and (split_wht_usd > 0 or leg_wht_usd == 0)) else leg_wht_usd
+    withholding_credits_zig_in = split_wht_zig if (has_split_wht_zig and (split_wht_zig > 0 or leg_wht_zig == 0)) else leg_wht_zig
     if (
         assessed_loss_usd_in < 0
         or assessed_loss_zig_in < 0
@@ -369,6 +415,8 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
         raise ValueError("assessed_loss_usd/zig and withholding_credits_usd/zig cannot be negative")
     if previous_paid_usd < 0 or previous_paid_zig < 0:
         raise ValueError("previous_qpds_paid_usd/zig cannot be negative")
+    if other_credits_usd_in + other_credits_zig_in > 0 and data.other_tax_credit_reference is not None and not data.other_tax_credit_reference.strip():
+        raise ValueError("Enter the statutory or double-taxation relief reference for eligible tax credits claimed.")
 
     raw_income_usd, raw_ded_usd = _validate_adjustments(
         "USD", usd_sales, data.usd_expenses, data.usd_adjustments
@@ -441,19 +489,23 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
         assessed_loss_year_usd = raw_income_usd - raw_ded_usd < ZERO
         assessed_loss_year_zig = raw_income_zig - raw_ded_zig < ZERO
 
-    # --- Section 13C expenditure credit, then AIDS levy ---
+    # --- Other pre-levy tax credits, Section 13C expenditure credit, then AIDS levy ---
     income_tax_before_credit_usd = taxable_profit_usd * tax_rate
     income_tax_before_credit_zig = taxable_profit_zig * tax_rate
+    other_credits_applied_usd = min(income_tax_before_credit_usd, other_credits_usd_in)
+    other_credits_applied_zig = min(income_tax_before_credit_zig, other_credits_zig_in)
+    remaining_tax_for_13c_usd = max(ZERO, income_tax_before_credit_usd - other_credits_applied_usd)
+    remaining_tax_for_13c_zig = max(ZERO, income_tax_before_credit_zig - other_credits_applied_zig)
     sports_credit_added_to_assessed_loss_usd = sports_credit_usd_in if assessed_loss_year_usd else ZERO
     sports_credit_added_to_assessed_loss_zig = sports_credit_zig_in if assessed_loss_year_zig else ZERO
     available_sports_credit_usd = sports_credit_brought_forward_usd if assessed_loss_year_usd else sports_credit_brought_forward_usd + sports_credit_usd_in
     available_sports_credit_zig = sports_credit_brought_forward_zig if assessed_loss_year_zig else sports_credit_brought_forward_zig + sports_credit_zig_in
-    sports_credit_applied_usd = min(income_tax_before_credit_usd, available_sports_credit_usd)
-    sports_credit_applied_zig = min(income_tax_before_credit_zig, available_sports_credit_zig)
+    sports_credit_applied_usd = min(remaining_tax_for_13c_usd, available_sports_credit_usd)
+    sports_credit_applied_zig = min(remaining_tax_for_13c_zig, available_sports_credit_zig)
     sports_credit_carried_forward_usd = available_sports_credit_usd - sports_credit_applied_usd
     sports_credit_carried_forward_zig = available_sports_credit_zig - sports_credit_applied_zig
-    tax_payable_usd = income_tax_before_credit_usd - sports_credit_applied_usd
-    tax_payable_zig = income_tax_before_credit_zig - sports_credit_applied_zig
+    tax_payable_usd = max(ZERO, remaining_tax_for_13c_usd - sports_credit_applied_usd)
+    tax_payable_zig = max(ZERO, remaining_tax_for_13c_zig - sports_credit_applied_zig)
     aids_levy_usd = tax_payable_usd * aids_levy_rate
     aids_levy_zig = tax_payable_zig * aids_levy_rate
     total_tax_usd = tax_payable_usd + aids_levy_usd
@@ -461,7 +513,7 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
 
     schedule = [
         QpdInstalment(
-            f"Q{q} - {rules.qpd_rules[q].payment_date}",
+            f"Q{q} - {rules.qpd_payment_dates[q]}",
             float(rules.qpd_rules[q].installment_percentage),
             _money(total_tax_usd * rules.qpd_rules[q].installment_percentage),
             _money(total_tax_zig * rules.qpd_rules[q].installment_percentage),
@@ -475,10 +527,12 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
     ]
 
     cumulative_pct = cumulative_percentages[data.quarter]
+    quarter_pct = rules.qpd_rules[data.quarter].installment_percentage
     cumulative_due_usd = total_tax_usd * cumulative_pct
     cumulative_due_zig = total_tax_zig * cumulative_pct
     net_payable_usd = max(ZERO, cumulative_due_usd - previous_paid_usd - withholding_credits_usd_in)
     net_payable_zig = max(ZERO, cumulative_due_zig - previous_paid_zig - withholding_credits_zig_in)
+    excess_usd_transferred = max(ZERO, raw_income_usd - adjusted_income_usd) if rule_mode == "50_50_basis" else ZERO
 
     return QpdResult(
         usd_ratio=float(usd_ratio),
@@ -519,6 +573,22 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
         return_due_date=rules.qpd_return_dates[data.quarter],
         own_taxable_profit_usd=float(own_taxable_usd),
         own_taxable_profit_zig=float(own_taxable_zig),
+        quarter_percentage=float(quarter_pct),
+        original_income_usd=_money(raw_income_usd),
+        original_income_zig=_money(raw_income_zig),
+        original_deductions_usd=_money(raw_ded_usd),
+        original_deductions_zig=_money(raw_ded_zig),
+        fifty_fifty_excess_usd_transferred=_money(excess_usd_transferred),
+        income_tax_before_credits_usd=_money(income_tax_before_credit_usd),
+        income_tax_before_credits_zig=_money(income_tax_before_credit_zig),
+        other_credits_applied_usd=_money(other_credits_applied_usd),
+        other_credits_applied_zig=_money(other_credits_applied_zig),
+        sports_credit_opening_usd=_money(sports_credit_brought_forward_usd),
+        sports_credit_opening_zig=_money(sports_credit_brought_forward_zig),
+        total_credits_applied_usd=_money(other_credits_applied_usd + sports_credit_applied_usd),
+        total_credits_applied_zig=_money(other_credits_applied_zig + sports_credit_applied_zig),
+        withholding_total_usd=_money(withholding_credits_usd_in),
+        withholding_total_zig=_money(withholding_credits_zig_in),
     )
 
 

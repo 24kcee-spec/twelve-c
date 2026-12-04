@@ -37,6 +37,7 @@ export interface StoredRefreshToken {
   userId: string;
   expiresAt: number;
   revoked: boolean;
+  rotatedAt?: number | null;
 }
 
 export interface StoredBusiness extends Business {

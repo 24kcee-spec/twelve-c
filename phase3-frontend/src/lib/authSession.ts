@@ -151,3 +151,14 @@ export function isTokenExpiringSoon(
 export function getExpiredRedirectPath(isStudyGuest: boolean): "/study?expired=1" | "/login?expired=1" {
   return isStudyGuest ? "/study?expired=1" : "/login?expired=1";
 }
+
+export function isAuthRejectionStatus(status: number): boolean {
+  return status === 401 || status === 403;
+}
+
+export function shouldClearSessionOnBootstrapOutcome(outcome: {
+  ok: boolean;
+  authExpired: boolean;
+}): boolean {
+  return !outcome.ok && outcome.authExpired;
+}

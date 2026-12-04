@@ -2,7 +2,9 @@ import zlib from "zlib";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { StoredCalculation } from "./store";
-import { getTaxRules } from "./zimraEngine";
+import { getTaxRules, resolveWithholdingBreakdown } from "./zimraEngine";
+
+const INSTALMENT_PCTS = [0.1, 0.25, 0.3, 0.35];
 
 export interface QuarterExportData {
   quarter: number;
@@ -74,7 +76,7 @@ export function buildWorkingPapersPdf(
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
   doc.setTextColor(216, 207, 192);
-  doc.text(`QPD Working Papers — ${taxYear}`, marginX, 50);
+  doc.text(`QPD Working Papers (ITF 12C Sequence) — ${taxYear}`, marginX, 50);
 
   const generatedOn = new Date().toLocaleDateString("en-GB", {
     day: "numeric",
@@ -86,13 +88,17 @@ export function buildWorkingPapersPdf(
   doc.text(businessName, pageWidth - marginX, 34, { align: "right" });
   doc.setTextColor(216, 207, 192);
   doc.text(`Generated ${generatedOn}`, pageWidth - marginX, 46, { align: "right" });
-  doc.text("Internal / accountant working papers", pageWidth - marginX, 58, { align: "right" });
+  doc.text("Not a ZIMRA / TaRMS filing document — internal/accountant use", pageWidth - marginX, 58, {
+    align: "right",
+  });
 
-  let y = 110;
+  let y = 108;
 
   const rows = quarters.map((q) => {
     const r = q.calc?.result_json;
+    const inp = q.calc?.input_json;
     const isNotice58 = r?.rule_mode === "notice58_fixed_quarterly";
+    const quarterPct = r?.quarter_percentage ?? INSTALMENT_PCTS[q.quarter - 1] ?? 0.25;
     const basis =
       isNotice58
         ? "Notice 58 fixed"
@@ -103,24 +109,44 @@ export function buildWorkingPapersPdf(
             : r?.rule_mode === "zero_income"
               ? "Zero income"
               : "—";
+    const rateNote = inp?.exchange_rate && !isNotice58 ? `\n1 USD = ${inp.exchange_rate} ZiG` : "";
+    const creditsAppliedUsd = (r?.other_credits_applied_usd ?? 0) + (r?.sports_credit_applied_usd ?? 0);
+    const creditsAppliedZig = (r?.other_credits_applied_zig ?? 0) + (r?.sports_credit_applied_zig ?? 0);
+    const creditNote =
+      !isNotice58 && (creditsAppliedUsd > 0 || creditsAppliedZig > 0)
+        ? `\nPre-levy cr: ${fmtMoney(creditsAppliedUsd, "USD")} / ${fmtMoney(creditsAppliedZig, "ZIG")}`
+        : "";
+    const wht = inp ? resolveWithholdingBreakdown(inp) : null;
+    const whtNote =
+      !isNotice58 && wht && (wht.totalUsd > 0 || wht.totalZig > 0)
+        ? `\nWHT: ${fmtMoney(wht.totalUsd, "USD")} / ${fmtMoney(wht.totalZig, "ZIG")}`
+        : "";
+    const isNilDue = Boolean(r && r.net_payable_usd <= 0.01 && r.net_payable_zig <= 0.01);
+
     return [
-      `${q.quarterLabel}${basis !== "—" ? `\n(${basis})` : ""}`,
+      `${q.quarterLabel}${basis !== "—" ? `\n(${basis})` : ""}${rateNote}`,
       `Ret ${q.returnDate}\nPay ${q.dueDate}`,
-      r ? (isNotice58 ? "Fixed" : `${Math.round(r.cumulative_percentage * 100)}%`) : "—",
+      r
+        ? isNotice58
+          ? "Fixed\n(25%/Q)"
+          : `${Math.round(r.cumulative_percentage * 100)}% cum.\n(${Math.round(quarterPct * 100)}% inst.)`
+        : "—",
       r
         ? isNotice58
           ? `${fmtMoney(r.total_tax_usd, "USD")} annual\n(${fmtMoney(r.schedule[0]?.usd ?? r.net_payable_usd, "USD")}/QPD)`
-          : `${fmtMoney(r.total_tax_usd, "USD")} (IT ${fmtMoney(r.tax_payable_usd, "USD")})\n${fmtMoney(r.total_tax_zig, "ZIG")} (IT ${fmtMoney(r.tax_payable_zig, "ZIG")})`
+          : `${fmtMoney(r.total_tax_usd, "USD")} (IT ${fmtMoney(r.tax_payable_usd, "USD")})\n${fmtMoney(r.total_tax_zig, "ZIG")} (IT ${fmtMoney(r.tax_payable_zig, "ZIG")})${creditNote}`
         : "—",
       r
         ? isNotice58
           ? fmtMoney(r.cumulative_due_usd, "USD")
-          : `${fmtMoney(r.cumulative_due_usd, "USD")}\n${fmtMoney(r.cumulative_due_zig, "ZIG")}`
+          : `${fmtMoney(r.cumulative_due_usd, "USD")}\n${fmtMoney(r.cumulative_due_zig, "ZIG")}${whtNote}`
         : "—",
       q.calc
         ? isNotice58
           ? fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_usd_paid : null, "USD")
-          : `${fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_usd_paid : null, "USD")}\n${fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_zig_paid : null, "ZIG")}`
+          : isNilDue && !q.calc.payment_confirmed_at
+            ? "Nil ($0.00)"
+            : `${fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_usd_paid : null, "USD")}\n${fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_zig_paid : null, "ZIG")}`
         : "—",
       r
         ? isNotice58
@@ -133,12 +159,12 @@ export function buildWorkingPapersPdf(
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
-    head: [["Quarter", "Return / Pay", "Cum %", "Est. Annual Tax", "Required Cum.", "Paid", "Net Due"]],
+    head: [["Quarter & Rate", "Return / Pay", "Share", "Est. Annual Tax", "Required Cum.", "Paid", "Net Due"]],
     body: rows,
     theme: "plain",
     styles: {
-      fontSize: 8.5,
-      cellPadding: 5,
+      fontSize: 8,
+      cellPadding: 4.5,
       textColor: ink,
       lineColor: line,
       lineWidth: 0.4,
@@ -159,15 +185,70 @@ export function buildWorkingPapersPdf(
   });
 
   // @ts-expect-error jspdf-autotable attaches lastAutoTable at runtime
-  y = (doc.lastAutoTable?.finalY ?? y) + 28;
+  y = (doc.lastAutoTable?.finalY ?? y) + 22;
+
+  const extraNotes: string[] = [];
+  for (const q of quarters) {
+    const r = q.calc?.result_json;
+    const inp = q.calc?.input_json;
+    if (!r || !inp) continue;
+    if (r.rule_mode === "50_50_basis" && (r.fifty_fifty_excess_usd_transferred ?? 0) > 0.01) {
+      extraNotes.push(
+        `${q.quarterLabel}: Par. 1A 50:50 transferred ${fmtMoney(r.fifty_fifty_excess_usd_transferred, "USD")} excess USD income into ZiG at ${inp.exchange_rate} ZiG/USD.`
+      );
+    }
+    const has13c =
+      (r.sports_credit_opening_usd ?? 0) > 0 ||
+      (r.sports_credit_opening_zig ?? 0) > 0 ||
+      (r.sports_credit_eligible_usd ?? 0) > 0 ||
+      (r.sports_credit_eligible_zig ?? 0) > 0 ||
+      (r.sports_credit_applied_usd ?? 0) > 0 ||
+      (r.sports_credit_applied_zig ?? 0) > 0;
+    if (has13c) {
+      extraNotes.push(
+        `${q.quarterLabel} Section 13C: Opening ${fmtMoney(r.sports_credit_opening_usd ?? 0, "USD")}/${fmtMoney(r.sports_credit_opening_zig ?? 0, "ZIG")} | ` +
+          `Eligible ${fmtMoney(r.sports_credit_eligible_usd ?? 0, "USD")}/${fmtMoney(r.sports_credit_eligible_zig ?? 0, "ZIG")} | ` +
+          `Applied ${fmtMoney(r.sports_credit_applied_usd ?? 0, "USD")}/${fmtMoney(r.sports_credit_applied_zig ?? 0, "ZIG")} | ` +
+          `Closing c/f ${fmtMoney(r.sports_credit_carried_forward_usd ?? 0, "USD")}/${fmtMoney(r.sports_credit_carried_forward_zig ?? 0, "ZIG")} ` +
+          `${inp.sports_exchange_rate_source ? `(Rate source: ${inp.sports_exchange_rate_source}) ` : ""}` +
+          `— Requires supporting evidence review.`
+      );
+    }
+    const wht = resolveWithholdingBreakdown(inp);
+    if (wht.section80Usd > 0 || wht.section80Zig > 0 || wht.directorsUsd > 0 || wht.directorsZig > 0) {
+      extraNotes.push(
+        `${q.quarterLabel} WHT prepayments: Sec. 80 ${fmtMoney(wht.section80Usd, "USD")}/${fmtMoney(wht.section80Zig, "ZIG")}, ` +
+          `Directors' fees ${fmtMoney(wht.directorsUsd, "USD")}/${fmtMoney(wht.directorsZig, "ZIG")}, ` +
+          `Other ${fmtMoney(wht.otherUsd, "USD")}/${fmtMoney(wht.otherZig, "ZIG")}.`
+      );
+    }
+  }
+
+  if (extraNotes.length > 0) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(...ink);
+    doc.text("Computation bridge & compliance notes", marginX, y);
+    y += 12;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.8);
+    doc.setTextColor(...inkSoft);
+    for (const lineText of extraNotes) {
+      const wrapped = doc.splitTextToSize(lineText, pageWidth - marginX * 2);
+      doc.text(wrapped, marginX, y);
+      y += wrapped.length * 10 + 3;
+    }
+    y += 6;
+  }
+
   doc.setDrawColor(...line);
-  doc.line(marginX, y - 12, pageWidth - marginX, y - 12);
+  doc.line(marginX, y - 8, pageWidth - marginX, y - 8);
   doc.setFontSize(8);
   doc.setTextColor(...inkSoft);
   const note =
-    "Twelve C is an independent calculation aid and is not affiliated with ZIMRA. " +
+    "Twelve C is an independent calculation aid and is not affiliated with ZIMRA or TaRMS. " +
     "Verify all figures against ZIMRA's TaRMS portal before filing or making payment.";
-  doc.text(doc.splitTextToSize(note, pageWidth - marginX * 2), marginX, y);
+  doc.text(doc.splitTextToSize(note, pageWidth - marginX * 2), marginX, y + 2);
 
   return new Uint8Array(doc.output("arraybuffer"));
 }
@@ -299,60 +380,94 @@ export function buildWorkingPapersWorkbook(
     ["Business", businessName],
     ["Tax Year", taxYear],
     ["Generated", new Date().toISOString().slice(0, 10)],
+    ["Disclaimer", "Independent calculation aid — not affiliated with ZIMRA or TaRMS. Verify all figures on TaRMS before filing."],
     [],
     ["Sheet", "Purpose"],
-    ["Read Me", "Overview and filing disclaimer"],
-    ["Inputs", "Saved sales, expenses, rates, and confirmed payments per quarter"],
-    ["Working Papers", "Live Excel formulas deriving QPD tax due from Inputs"],
+    ["Read Me", "Overview, ITF 12C sequencing guide, and filing disclaimer"],
+    ["Inputs", "Saved sales, expenses, pre-levy credits, separated WHT prepayments, rates, and confirmed payments per quarter"],
+    ["Working Papers", "Live Excel formulas deriving ITF 12C tax due and Section 13C / 50:50 audit breakdown from Inputs"],
   ];
 
+  // Keep columns A..W in exact index order so Inputs!T{r} and Inputs!Q{r}/R{r} remain stable.
   const inputsRows: CellValue[][] = [
     [
-      "Quarter",
-      "Return Due",
-      "Payment Due",
-      "Exchange Rate",
-      "Tax Rate",
-      "AIDS Levy Rate",
-      "Adj. USD Income",
-      "Adj. ZiG Income",
-      "Adj. USD Deductions",
-      "Adj. ZiG Deductions",
-      "Assessed Loss USD",
-      "Assessed Loss ZiG",
-      "Withholding USD",
-      "Withholding ZiG",
-      "Prior Confirmed USD",
-      "Prior Confirmed ZiG",
-      "Section 13C Applied USD",
-      "Section 13C Applied ZiG",
-      "Rule Mode",
-      "Fixed QPD USD",
-      "Confirmed Paid USD",
-      "Confirmed Paid ZiG",
-      "Payment Confirmed Date",
+      "Quarter", // A
+      "Return Due", // B
+      "Payment Due", // C
+      "Exchange Rate", // D
+      "Tax Rate", // E
+      "AIDS Levy Rate", // F
+      "Adj. USD Income", // G
+      "Adj. ZiG Income", // H
+      "Adj. USD Deductions", // I
+      "Adj. ZiG Deductions", // J
+      "Assessed Loss USD", // K
+      "Assessed Loss ZiG", // L
+      "Withholding USD", // M
+      "Withholding ZiG", // N
+      "Prior Confirmed USD", // O
+      "Prior Confirmed ZiG", // P
+      "Section 13C Applied USD", // Q
+      "Section 13C Applied ZiG", // R
+      "Rule Mode", // S
+      "Fixed QPD USD", // T
+      "Confirmed Paid USD", // U
+      "Confirmed Paid ZiG", // V
+      "Payment Confirmed Date", // W
+      "Other Credits Applied USD", // X
+      "Other Credits Applied ZiG", // Y
+      "WHT Sec 80 USD", // Z
+      "WHT Sec 80 ZiG", // AA
+      "WHT Directors USD", // AB
+      "WHT Directors ZiG", // AC
+      "WHT Other USD", // AD
+      "WHT Other ZiG", // AE
+      "13C Opening USD", // AF
+      "13C Opening ZiG", // AG
+      "13C Eligible USD", // AH
+      "13C Eligible ZiG", // AI
+      "13C Rate Source", // AJ
+      "13C Review Status", // AK
     ],
   ];
+
   const wpRows: CellValue[][] = [
     [
-      "Quarter",
-      "Return Due",
-      "Payment Due",
-      "Cum %",
-      "USD Share",
-      "Rule Basis",
-      "Taxable Profit USD",
-      "Taxable Profit ZiG",
-      "Income Tax USD",
-      "AIDS Levy USD",
-      "Total Tax USD",
-      "Income Tax ZiG",
-      "AIDS Levy ZiG",
-      "Total Tax ZiG",
-      "Cum. Due USD",
-      "Cum. Due ZiG",
-      "Net Due USD",
-      "Net Due ZiG",
+      "Quarter", // A
+      "Return Due", // B
+      "Payment Due", // C
+      "Cum %", // D
+      "USD Share", // E
+      "Rule Basis", // F
+      "Taxable Profit USD", // G
+      "Taxable Profit ZiG", // H
+      "Income Tax USD", // I
+      "AIDS Levy USD", // J
+      "Total Tax USD", // K
+      "Income Tax ZiG", // L
+      "AIDS Levy ZiG", // M
+      "Total Tax ZiG", // N
+      "Cum. Due USD", // O
+      "Cum. Due ZiG", // P
+      "Net Due USD", // Q
+      "Net Due ZiG", // R
+      "Inst %", // S
+      "Exchange Rate", // T
+      "Orig Income USD", // U
+      "Orig Income ZiG", // V
+      "50:50 Excess USD Transferred", // W
+      "Gross IT USD", // X
+      "Other Credits USD", // Y
+      "Sec 13C Applied USD", // Z
+      "Gross IT ZiG", // AA
+      "Other Credits ZiG", // AB
+      "Sec 13C Applied ZiG", // AC
+      "WHT Sec 80 USD", // AD
+      "WHT Directors USD", // AE
+      "WHT Other USD", // AF
+      "13C Closing C/F USD", // AG
+      "13C Added Loss USD", // AH
+      "13C Review Note", // AI
     ],
   ];
 
@@ -395,13 +510,31 @@ export function buildWorkingPapersWorkbook(
     const fixedQpdUsd = isNotice58
       ? (res?.schedule?.[0]?.usd ?? res?.net_payable_usd ?? 0)
       : 0;
+    const isNilDue = Boolean(res && res.net_payable_usd <= 0.01 && res.net_payable_zig <= 0.01);
     const confirmedUsd = q.calc?.payment_confirmed_at ? (q.calc.actual_usd_paid ?? 0) : 0;
     const confirmedZig = q.calc?.payment_confirmed_at ? (q.calc.actual_zig_paid ?? 0) : 0;
     const confirmedDate = q.calc?.payment_confirmed_at
       ? q.calc.payment_confirmed_at.slice(0, 10)
       : q.hasCalculation
-        ? "Unconfirmed"
+        ? isNilDue
+          ? "Nil settled"
+          : "Unconfirmed"
         : "";
+
+    const wht = inp
+      ? resolveWithholdingBreakdown(inp)
+      : { section80Usd: 0, section80Zig: 0, directorsUsd: 0, directorsZig: 0, otherUsd: 0, otherZig: 0, totalUsd: 0, totalZig: 0 };
+
+    const has13cActivity = Boolean(
+      res &&
+        ((res.sports_credit_opening_usd ?? 0) > 0 ||
+          (res.sports_credit_opening_zig ?? 0) > 0 ||
+          (res.sports_credit_eligible_usd ?? 0) > 0 ||
+          (res.sports_credit_eligible_zig ?? 0) > 0 ||
+          (res.sports_credit_applied_usd ?? 0) > 0 ||
+          (res.sports_credit_applied_zig ?? 0) > 0)
+    );
+    const reviewStatus = has13cActivity ? "Requires supporting evidence review" : "";
 
     inputsRows.push([
       q.quarterLabel,
@@ -416,8 +549,8 @@ export function buildWorkingPapersWorkbook(
       adjDedZig,
       inp?.assessed_loss_usd ?? 0,
       inp?.assessed_loss_zig ?? 0,
-      inp?.withholding_credits_usd ?? 0,
-      inp?.withholding_credits_zig ?? 0,
+      wht.totalUsd,
+      wht.totalZig,
       inp?.previous_qpds_paid_usd ?? 0,
       inp?.previous_qpds_paid_zig ?? 0,
       res?.sports_credit_applied_usd ?? 0,
@@ -427,9 +560,24 @@ export function buildWorkingPapersWorkbook(
       confirmedUsd,
       confirmedZig,
       confirmedDate,
+      res?.other_credits_applied_usd ?? 0,
+      res?.other_credits_applied_zig ?? 0,
+      wht.section80Usd,
+      wht.section80Zig,
+      wht.directorsUsd,
+      wht.directorsZig,
+      wht.otherUsd,
+      wht.otherZig,
+      res?.sports_credit_opening_usd ?? 0,
+      res?.sports_credit_opening_zig ?? 0,
+      res?.sports_credit_eligible_usd ?? 0,
+      res?.sports_credit_eligible_zig ?? 0,
+      inp?.sports_exchange_rate_source ?? "",
+      reviewStatus,
     ]);
 
     const cumPct = isNotice58 ? 0 : (res?.cumulative_percentage ?? [0.1, 0.35, 0.65, 1.0][idx]);
+    const instPct = isNotice58 ? 0.25 : (res?.quarter_percentage ?? INSTALMENT_PCTS[idx] ?? 0.25);
     const totalUsdEq = `Inputs!G${rNum}+Inputs!H${rNum}/Inputs!D${rNum}`;
     const preSplitLossUsdEq = `Inputs!K${rNum}+Inputs!L${rNum}/Inputs!D${rNum}`;
     const preSplitProfitUsdEq = `MAX(0,(Inputs!G${rNum}-Inputs!I${rNum})+(Inputs!H${rNum}-Inputs!J${rNum})/Inputs!D${rNum}-(${preSplitLossUsdEq}))`;
@@ -452,7 +600,7 @@ export function buildWorkingPapersWorkbook(
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,IF((${totalUsdEq})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEq})*Inputs!D${rNum},MAX(0,Inputs!H${rNum}-Inputs!J${rNum}-Inputs!L${rNum}))))`,
       },
       {
-        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,G${rNum}*Inputs!E${rNum}-Inputs!Q${rNum}))`,
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,G${rNum}*Inputs!E${rNum}-Inputs!X${rNum}-Inputs!Q${rNum}))`,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,I${rNum}*Inputs!F${rNum})`,
@@ -461,7 +609,7 @@ export function buildWorkingPapersWorkbook(
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",4*Inputs!T${rNum},I${rNum}+J${rNum})`,
       },
       {
-        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,H${rNum}*Inputs!E${rNum}-Inputs!R${rNum}))`,
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,H${rNum}*Inputs!E${rNum}-Inputs!Y${rNum}-Inputs!R${rNum}))`,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,L${rNum}*Inputs!F${rNum})`,
@@ -481,6 +629,29 @@ export function buildWorkingPapersWorkbook(
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,P${rNum}-Inputs!P${rNum}-Inputs!N${rNum}))`,
       },
+      instPct,
+      { formula: `=Inputs!D${rNum}` },
+      { formula: `=Inputs!G${rNum}` },
+      { formula: `=Inputs!H${rNum}` },
+      {
+        formula: `IF(Inputs!S${rNum}="50_50_basis",MAX(0,Inputs!G${rNum}-0.5*(${totalUsdEq})),0)`,
+      },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,G${rNum}*Inputs!E${rNum})`,
+      },
+      { formula: `=Inputs!X${rNum}` },
+      { formula: `=Inputs!Q${rNum}` },
+      {
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,H${rNum}*Inputs!E${rNum})`,
+      },
+      { formula: `=Inputs!Y${rNum}` },
+      { formula: `=Inputs!R${rNum}` },
+      { formula: `=Inputs!Z${rNum}` },
+      { formula: `=Inputs!AB${rNum}` },
+      { formula: `=Inputs!AD${rNum}` },
+      res?.sports_credit_carried_forward_usd ?? 0,
+      res?.sports_credit_added_to_assessed_loss_usd ?? 0,
+      reviewStatus,
     ]);
   });
 

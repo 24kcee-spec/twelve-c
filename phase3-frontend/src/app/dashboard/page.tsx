@@ -520,13 +520,16 @@ function DashboardContent() {
               <p className="text-xs font-medium text-ink-faint">Overdue balance</p>
               <p
                 className={`mt-1 font-mono text-lg font-semibold tabular-nums sm:text-xl ${
-                  portfolioSummary.overdueInstalments > 0 ? "text-danger" : "text-usd"
+                  portfolioSummary.overdueUsd > 0.01 ? "text-danger" : "text-usd"
                 }`}
               >
                 {money(portfolioSummary.overdueUsd, "USD")}
               </p>
               <p className="mt-1 font-mono text-xs tabular-nums text-ink-soft">
-                {money(portfolioSummary.overdueZig, "ZIG")} ·{" "}
+                <span className={portfolioSummary.overdueZig > 0.01 ? "font-semibold text-danger" : ""}>
+                  {money(portfolioSummary.overdueZig, "ZIG")}
+                </span>{" "}
+                ·{" "}
                 {portfolioSummary.overdueInstalments === 0
                   ? "No overdue"
                   : `${portfolioSummary.overdueInstalments} overdue`}

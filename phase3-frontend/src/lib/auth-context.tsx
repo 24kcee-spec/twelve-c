@@ -11,6 +11,8 @@ import React, {
 import { usePathname } from "next/navigation";
 import {
   api,
+  bootstrapRefreshSession,
+  clearSessionInvalidation,
   getAccessTokenExpMs,
   hasAccessToken,
   onAccessTokenChange,
@@ -28,6 +30,7 @@ import {
   resolveAuthEffectAction,
   resolveRefreshOrder,
   SessionKindHint,
+  shouldClearSessionOnBootstrapOutcome,
 } from "./authSession";
 import { clearWorkspaceCache } from "./workspaceCache";
 import { AccessTokenResponse, MfaRequiredResponse, TokenPair, UserOut } from "./types";
@@ -117,7 +120,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setTokenExpMs(nextExpMs);
     });
     const unsubExpired = onSessionExpired((kind) => {
-      if (!userRef.current && !hasAccessToken()) return;
+      if (!userRef.current) return;
       const isStudy = userRef.current?.is_study_guest ?? (kind === "study");
       bootstrappedRef.current = true;
       bootstrapInFlightRef.current = false;
@@ -193,6 +196,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setSessionExpiredRedirect(null);
       setLoading(true);
       setStudyError(null);
+      clearSessionInvalidation();
       setAccessToken(null);
       setUser(null);
       setStudySessionMode(true);
@@ -288,34 +292,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLoading(true);
       setStudyError(null);
       try {
-        let tokens: AccessTokenResponse | null = null;
-        let isStudyGuest = false;
-        for (const kind of order) {
-          try {
-            tokens =
-              kind === "study" ? await api.refreshStudySession() : await api.refresh();
-            isStudyGuest = kind === "study";
-            break;
-          } catch {
-            // Try the next cookie type if available
+        const outcome = await bootstrapRefreshSession(order);
+        if (authEpochRef.current !== epoch) return;
+
+        if (!outcome.ok) {
+          if (shouldClearSessionOnBootstrapOutcome(outcome)) {
+            writeSessionHint("none");
           }
-        }
-        if (!tokens) {
-          throw new Error("No active session");
+          setAccessToken(null);
+          setStudySessionMode(false);
+          setUser(null);
+          return;
         }
 
-        if (authEpochRef.current !== epoch) return;
-        writeSessionHint(isStudyGuest ? "study" : "user");
+        writeSessionHint(outcome.isStudyGuest ? "study" : "user");
         setSessionExpiredRedirect(null);
-        setStudySessionMode(isStudyGuest);
-        setAccessToken(tokens.access_token);
         const me = await api.me();
         if (authEpochRef.current === epoch) {
           setUser(me);
         }
       } catch {
         if (authEpochRef.current !== epoch) return;
-        writeSessionHint("none");
         setAccessToken(null);
         setStudySessionMode(false);
         setUser(null);

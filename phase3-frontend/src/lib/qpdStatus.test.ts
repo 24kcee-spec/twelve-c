@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   evaluatedQuarterObligations,
   getConfirmedPaidAmounts,
+  getQuarterReconciliationStatus,
   splitObligations,
 } from "./qpdStatus";
 import type { QpdCalculationOut } from "./types";
@@ -190,4 +191,40 @@ test("latestTaxYear picks the highest tax year regardless of creation order", as
     ]
   );
 });
+
+test("getQuarterReconciliationStatus treats zero-due unconfirmed and zero-due confirmed quarters consistently as nil_settled", () => {
+  const nilUnconfirmed = getQuarterReconciliationStatus({
+    hasCalculation: true,
+    netDueUsd: 0,
+    netDueZig: 0,
+    actualUsdPaid: null,
+    actualZigPaid: null,
+    paymentConfirmedAt: null,
+  });
+  assert.equal(nilUnconfirmed.status, "nil_settled");
+  assert.equal(nilUnconfirmed.noTaxDue, true);
+
+  const nilConfirmed = getQuarterReconciliationStatus({
+    hasCalculation: true,
+    netDueUsd: 0,
+    netDueZig: 0,
+    actualUsdPaid: 0,
+    actualZigPaid: 0,
+    paymentConfirmedAt: "2026-03-25T10:00:00Z",
+  });
+  assert.equal(nilConfirmed.status, "nil_settled");
+  assert.equal(nilConfirmed.noTaxDue, true);
+
+  const unpaidPositive = getQuarterReconciliationStatus({
+    hasCalculation: true,
+    netDueUsd: 500,
+    netDueZig: 0,
+    actualUsdPaid: null,
+    actualZigPaid: null,
+    paymentConfirmedAt: null,
+  });
+  assert.equal(unpaidPositive.status, "unpaid");
+  assert.equal(unpaidPositive.remainingUsd, 500);
+});
+
 

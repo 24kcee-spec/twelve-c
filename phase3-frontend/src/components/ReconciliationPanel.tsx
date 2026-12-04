@@ -4,7 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, extractApiErrorMessage } from "@/lib/api";
 import { money, percent } from "@/lib/format";
 import { buildRecalculationCreatePayload, findStaleCarryForwardQuarters } from "@/lib/qpdPreview";
-import { parsePaymentAmountDraft, QUARTER_DATES } from "@/lib/qpdStatus";
+import {
+  getQuarterReconciliationStatus,
+  parsePaymentAmountDraft,
+  QUARTER_DATES,
+} from "@/lib/qpdStatus";
 import { BusinessCompliance, QpdCalculationOut, QuarterBreakdown } from "@/lib/types";
 import { Button } from "@/components/ui";
 
@@ -222,8 +226,6 @@ export function ReconciliationPanel({
     }
   }
 
-  // Detect any later calculated quarter whose stored previous_paid_* no longer
-  // matches the sum of confirmed payments from earlier quarters.
   const staleCarryForwardQuarters = useMemo(
     () => (data ? findStaleCarryForwardQuarters(data.quarters) : []),
     [data]
@@ -317,13 +319,71 @@ export function ReconciliationPanel({
     }, 0);
 
   const unconfirmedQuarters = data.quarters
-    .filter((q) => q.has_calculation && !q.payment_confirmed_at)
+    .filter((q) => {
+      const recon = getQuarterReconciliationStatus({
+        hasCalculation: q.has_calculation,
+        netDueUsd: q.net_due_usd,
+        netDueZig: q.net_due_zig,
+        actualUsdPaid: q.actual_usd_paid,
+        actualZigPaid: q.actual_zig_paid,
+        paymentConfirmedAt: q.payment_confirmed_at,
+      });
+      return recon.status === "unpaid";
+    })
     .map((q) => q.quarter_label || `Q${q.quarter}`);
 
   const calculatedQuarters = data.quarters.filter((q) => q.has_calculation);
   const isAllNotice58 =
     calculatedQuarters.length > 0 &&
     calculatedQuarters.every((q) => q.rule_mode === "notice58_fixed_quarterly");
+
+  function computeRowView(q: QuarterBreakdown) {
+    const calcId = q.calculation_id!;
+    const draft = drafts[calcId] ?? { usd: "", zig: "" };
+    const recon = getQuarterReconciliationStatus({
+      hasCalculation: q.has_calculation,
+      netDueUsd: q.net_due_usd,
+      netDueZig: q.net_due_zig,
+      actualUsdPaid: q.actual_usd_paid,
+      actualZigPaid: q.actual_zig_paid,
+      paymentConfirmedAt: q.payment_confirmed_at,
+    });
+    const draftUsd = parseNonNegative(draft.usd);
+    const draftZig = parseNonNegative(draft.zig);
+    const netDueUsd = q.net_due_usd ?? 0;
+    const netDueZig = q.net_due_zig ?? 0;
+    const remUsd = Math.max(0, netDueUsd - draftUsd);
+    const remZig = Math.max(0, netDueZig - draftZig);
+
+    const savedPaidUsd = recon.confirmed ? (q.actual_usd_paid ?? 0) : 0;
+    const savedPaidZig = recon.confirmed ? (q.actual_zig_paid ?? 0) : 0;
+    const isDirty = !recon.confirmed
+      ? draft.usd.trim() !== "" || draft.zig.trim() !== ""
+      : Math.abs(draftUsd - savedPaidUsd) > 0.001 || Math.abs(draftZig - savedPaidZig) > 0.001;
+
+    const isNotice58 = q.rule_mode === "notice58_fixed_quarterly";
+    const zigOnlyQuarter = !isNotice58 && netDueUsd <= 0.01 && netDueZig > 0.01;
+    const statusBadge =
+      recon.status === "nil_settled"
+        ? { label: "Nil \u00B7 settled", className: "bg-seal-soft text-seal" }
+        : recon.status === "unpaid"
+          ? { label: "Unpaid", className: "bg-danger-soft text-danger" }
+          : recon.status === "paid"
+            ? { label: "Paid", className: "bg-seal-soft text-seal" }
+            : { label: "Partial", className: "bg-zig-soft text-zig" };
+
+    return {
+      calcId,
+      draft,
+      recon,
+      remUsd,
+      remZig,
+      isDirty,
+      isNotice58,
+      zigOnlyQuarter,
+      statusBadge,
+    };
+  }
 
   return (
     <div className="border border-ink/15 bg-surface">
@@ -342,12 +402,18 @@ export function ReconciliationPanel({
           <div className="text-xs text-ink-faint">Still owing (calculated quarters)</div>
           <div
             className={`mt-1 font-display text-xl font-medium tabular-nums ${
-              totalRemainingUsd > 0.01 || totalRemainingZig > 0.01 ? "text-danger" : "text-seal"
+              totalRemainingUsd > 0.01 ? "text-danger" : "text-seal"
             }`}
           >
             {money(totalRemainingUsd, "USD")}
           </div>
-          <div className="font-mono text-xs tabular-nums text-ink-soft">
+          <div
+            className={`font-mono text-xs tabular-nums ${
+              !isAllNotice58 && totalRemainingZig > 0.01
+                ? "font-semibold text-danger"
+                : "text-ink-soft"
+            }`}
+          >
             {isAllNotice58 ? "USD only (Notice 58)" : money(totalRemainingZig, "ZIG")}
           </div>
         </div>
@@ -417,10 +483,186 @@ export function ReconciliationPanel({
         )}
 
         {syncError && <p className="mt-2 text-xs text-danger">{syncError}</p>}
-
         {downloadError && <p className="mt-2 text-xs text-danger">{downloadError}</p>}
 
-        <div className="mt-4 overflow-x-auto">
+        {/* Stacked mobile cards (zero horizontal scroll on narrow phones) */}
+        <div className="mt-4 space-y-3 md:hidden">
+          {data.quarters.map((q) => {
+            const meta = QUARTER_DATES[q.quarter - 1] ?? QUARTER_DATES[0];
+            if (!q.has_calculation || !q.calculation_id) {
+              return (
+                <div
+                  key={q.quarter}
+                  className="rounded border border-line/70 bg-paper/40 p-3 font-mono text-xs opacity-60"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-ink">{q.quarter_label || `Q${q.quarter}`}</span>
+                    <span className="text-ink-faint">Not yet calculated</span>
+                  </div>
+                  <div className="mt-1 text-[11px] text-ink-faint">
+                    Ret {meta.returnShort} {"\u00B7"} Pay {q.due_date || meta.short}
+                  </div>
+                </div>
+              );
+            }
+
+            const v = computeRowView(q);
+            const isSaving = savingCalcId === v.calcId;
+            const isSaved = savedCalcId === v.calcId;
+            const usdInputBox = (
+              <label className="flex items-center justify-between gap-2 rounded border border-line bg-paper px-2.5 py-1.5">
+                <span className="text-[11px] text-ink-faint">USD paid</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  aria-label={`${q.quarter_label || `Q${q.quarter}`} USD paid`}
+                  placeholder="0.00"
+                  value={v.draft.usd}
+                  onChange={(e) => updateDraft(v.calcId, "usd", e.target.value)}
+                  className="w-28 bg-transparent text-right font-mono text-xs tabular-nums text-ink outline-none"
+                />
+              </label>
+            );
+            const zigInputBox = !v.isNotice58 && (
+              <label className="flex items-center justify-between gap-2 rounded border border-line bg-paper px-2.5 py-1.5">
+                <span className="text-[11px] text-ink-faint">ZiG paid</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  aria-label={`${q.quarter_label || `Q${q.quarter}`} ZiG paid`}
+                  placeholder="0.00"
+                  value={v.draft.zig}
+                  onChange={(e) => updateDraft(v.calcId, "zig", e.target.value)}
+                  className="w-28 bg-transparent text-right font-mono text-xs tabular-nums text-ink outline-none"
+                />
+              </label>
+            );
+
+            return (
+              <div
+                key={q.quarter}
+                className="space-y-3 rounded border border-line bg-paper/40 p-3 font-mono text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/60 pb-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-ink">
+                      {q.quarter_label || `Q${q.quarter}`}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${v.statusBadge.className}`}
+                    >
+                      {v.statusBadge.label}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-ink-faint">
+                    {v.isNotice58 || q.cumulative_percentage === 0
+                      ? "Fixed"
+                      : q.cumulative_percentage !== null
+                        ? `${percent(q.cumulative_percentage)} cum.`
+                        : "\u2014"}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap justify-between gap-2 text-[11px] text-ink-faint">
+                  <span>Ret {meta.returnShort} {"\u00B7"} Pay {q.due_date || meta.short}</span>
+                  <span>
+                    {v.isNotice58 ? "Cum fixed:" : "Cum req:"}{" "}
+                    {moneyOrDash(q.required_cumulative_tax_usd, "USD")}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 rounded border border-line/60 bg-surface px-2.5 py-2 tabular-nums">
+                  <div>
+                    <div className="text-[10px] text-ink-faint">NET DUE</div>
+                    <div className="mt-0.5 font-semibold text-ink">{moneyOrDash(q.net_due_usd, "USD")}</div>
+                    {!v.isNotice58 && (
+                      <div className="text-ink-faint">{moneyOrDash(q.net_due_zig, "ZIG")}</div>
+                    )}
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] text-ink-faint">BALANCE</div>
+                    {v.recon.status === "nil_settled" ? (
+                      <div className="mt-0.5 font-semibold text-seal">Nil {"\u00B7"} settled</div>
+                    ) : v.remUsd <= 0.01 && v.remZig <= 0.01 && v.recon.confirmed ? (
+                      <div className="mt-0.5 font-semibold text-seal">Paid in full</div>
+                    ) : (
+                      <>
+                        <div className={v.remUsd > 0.01 ? "mt-0.5 font-semibold text-danger" : "mt-0.5 text-seal"}>
+                          {money(v.remUsd, "USD")}
+                        </div>
+                        {!v.isNotice58 && (
+                          <div className={v.remZig > 0.01 ? "text-danger" : "text-ink-faint"}>
+                            {money(v.remZig, "ZIG")}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {v.zigOnlyQuarter ? (
+                    <>
+                      {zigInputBox}
+                      {usdInputBox}
+                    </>
+                  ) : (
+                    <>
+                      {usdInputBox}
+                      {zigInputBox}
+                    </>
+                  )}
+                  {v.isNotice58 && (
+                    <div className="text-[10px] text-ink-faint">USD only (Notice 58)</div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => saveQuarterPayment(q)}
+                      disabled={isSaving}
+                      className={`rounded px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                        v.isDirty || (!v.recon.confirmed && !v.recon.noTaxDue)
+                          ? "bg-ink text-paper hover:bg-seal hover:text-paper"
+                          : "border border-line bg-surface-2 text-ink-soft hover:border-ink hover:text-ink"
+                      } disabled:opacity-50`}
+                    >
+                      {isSaving
+                        ? "Saving..."
+                        : v.recon.confirmed
+                          ? "Save"
+                          : v.recon.noTaxDue
+                            ? "Confirm nil"
+                            : "Record payment"}
+                    </button>
+                    {!v.recon.noTaxDue && (
+                      <button
+                        type="button"
+                        onClick={() => fillQuarterDue(q)}
+                        className="text-[11px] font-medium text-brass hover:underline"
+                      >
+                        Fill due
+                      </button>
+                    )}
+                  </div>
+                  {isSaved && !isSaving && (
+                    <span className="text-[11px] font-medium text-seal">Saved</span>
+                  )}
+                </div>
+                {rowError[v.calcId] && (
+                  <p className="text-[11px] text-danger">{rowError[v.calcId]}</p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop table */}
+        <div className="mt-4 hidden overflow-x-auto md:block">
           <table className="w-full min-w-[680px] border-collapse text-sm">
             <thead>
               <tr className="border-b border-line text-left font-mono text-[10px] tracking-wide text-ink-faint">
@@ -454,32 +696,41 @@ export function ReconciliationPanel({
                   );
                 }
 
-                const calcId = q.calculation_id;
-                const draft = drafts[calcId] ?? { usd: "", zig: "" };
-                const confirmed = Boolean(q.payment_confirmed_at);
-                const draftUsd = parseNonNegative(draft.usd);
-                const draftZig = parseNonNegative(draft.zig);
-                const netDueUsd = q.net_due_usd ?? 0;
-                const netDueZig = q.net_due_zig ?? 0;
-                const remUsd = Math.max(0, netDueUsd - draftUsd);
-                const remZig = Math.max(0, netDueZig - draftZig);
+                const v = computeRowView(q);
+                const isSaving = savingCalcId === v.calcId;
+                const isSaved = savedCalcId === v.calcId;
 
-                const savedPaidUsd = confirmed ? (q.actual_usd_paid ?? 0) : 0;
-                const savedPaidZig = confirmed ? (q.actual_zig_paid ?? 0) : 0;
-                const isDirty = !confirmed
-                  ? draft.usd.trim() !== "" || draft.zig.trim() !== ""
-                  : Math.abs(draftUsd - savedPaidUsd) > 0.001 || Math.abs(draftZig - savedPaidZig) > 0.001;
+                const usdInputInline = (
+                  <label className="flex items-center gap-1">
+                    <span className="text-[10px] text-ink-faint">USD</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      aria-label={`${q.quarter_label || `Q${q.quarter}`} USD paid`}
+                      placeholder="0.00"
+                      value={v.draft.usd}
+                      onChange={(e) => updateDraft(v.calcId, "usd", e.target.value)}
+                      className="w-24 rounded border border-line bg-paper px-2 py-1 text-right font-mono text-xs tabular-nums text-ink outline-none focus:border-seal"
+                    />
+                  </label>
+                );
 
-                const isSettled =
-                  (netDueUsd <= 0.01 && netDueZig <= 0.01) ||
-                  (confirmed &&
-                    netDueUsd - savedPaidUsd <= 0.01 &&
-                    netDueZig - savedPaidZig <= 0.01 &&
-                    !isDirty);
-
-                const isSaving = savingCalcId === calcId;
-                const isSaved = savedCalcId === calcId;
-                const isNotice58 = q.rule_mode === "notice58_fixed_quarterly";
+                const zigInputInline = !v.isNotice58 && (
+                  <label className="flex items-center gap-1">
+                    <span className="text-[10px] text-ink-faint">ZiG</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      aria-label={`${q.quarter_label || `Q${q.quarter}`} ZiG paid`}
+                      placeholder="0.00"
+                      value={v.draft.zig}
+                      onChange={(e) => updateDraft(v.calcId, "zig", e.target.value)}
+                      className="w-24 rounded border border-line bg-paper px-2 py-1 text-right font-mono text-xs tabular-nums text-ink outline-none focus:border-seal"
+                    />
+                  </label>
+                );
 
                 return (
                   <tr
@@ -488,26 +739,18 @@ export function ReconciliationPanel({
                   >
                     <td className="py-3 pr-3 font-semibold text-ink">
                       <div>{q.quarter_label || `Q${q.quarter}`}</div>
-                      {!confirmed ? (
-                        <span className="mt-1 inline-block rounded bg-danger-soft px-1.5 py-0.5 text-[10px] font-medium text-danger">
-                          Unpaid
-                        </span>
-                      ) : isSettled ? (
-                        <span className="mt-1 inline-block rounded bg-seal-soft px-1.5 py-0.5 text-[10px] font-medium text-seal">
-                          Paid
-                        </span>
-                      ) : (
-                        <span className="mt-1 inline-block rounded bg-zig-soft px-1.5 py-0.5 text-[10px] font-medium text-zig">
-                          Partial
-                        </span>
-                      )}
+                      <span
+                        className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-medium ${v.statusBadge.className}`}
+                      >
+                        {v.statusBadge.label}
+                      </span>
                     </td>
                     <td className="py-3 pr-3 text-ink-faint">
                       <div className="text-ink-soft">Ret {meta.returnShort}</div>
                       <div>Pay {q.due_date || meta.short}</div>
                     </td>
                     <td className="py-3 pr-3 text-right text-ink-faint">
-                      {isNotice58 || q.cumulative_percentage === 0
+                      {v.isNotice58 || q.cumulative_percentage === 0
                         ? "Fixed"
                         : q.cumulative_percentage !== null
                           ? percent(q.cumulative_percentage)
@@ -515,47 +758,32 @@ export function ReconciliationPanel({
                     </td>
                     <td className="py-3 pr-3 text-right tabular-nums">
                       <div className="font-semibold text-ink">{moneyOrDash(q.net_due_usd, "USD")}</div>
-                      {!isNotice58 && (
+                      {!v.isNotice58 && (
                         <div className="text-ink-faint">{moneyOrDash(q.net_due_zig, "ZIG")}</div>
                       )}
                       <div className="mt-1 text-[10px] text-ink-faint">
-                        {isNotice58 ? "Cum fixed:" : "Cum req:"}{" "}
+                        {v.isNotice58 ? "Cum fixed:" : "Cum req:"}{" "}
                         {moneyOrDash(q.required_cumulative_tax_usd, "USD")}
                       </div>
                     </td>
                     <td className="py-3 px-3">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <label className="flex items-center gap-1">
-                          <span className="text-[10px] text-ink-faint">USD</span>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min={0}
-                            aria-label={`${q.quarter_label || `Q${q.quarter}`} USD paid`}
-                            placeholder="0.00"
-                            value={draft.usd}
-                            onChange={(e) => updateDraft(calcId, "usd", e.target.value)}
-                            className="w-24 rounded border border-line bg-paper px-2 py-1 text-right font-mono text-xs tabular-nums text-ink outline-none focus:border-seal"
-                          />
-                        </label>
-                        {isNotice58 ? (
-                          <span className="rounded border border-line bg-surface-2 px-2 py-1 text-[10px] text-ink-faint">
-                            USD only (Notice 58)
-                          </span>
+                        {v.zigOnlyQuarter ? (
+                          <>
+                            {zigInputInline}
+                            {usdInputInline}
+                          </>
                         ) : (
-                          <label className="flex items-center gap-1">
-                            <span className="text-[10px] text-ink-faint">ZiG</span>
-                            <input
-                              type="number"
-                              step="0.01"
-                              min={0}
-                              aria-label={`${q.quarter_label || `Q${q.quarter}`} ZiG paid`}
-                              placeholder="0.00"
-                              value={draft.zig}
-                              onChange={(e) => updateDraft(calcId, "zig", e.target.value)}
-                              className="w-24 rounded border border-line bg-paper px-2 py-1 text-right font-mono text-xs tabular-nums text-ink outline-none focus:border-seal"
-                            />
-                          </label>
+                          <>
+                            {usdInputInline}
+                            {v.isNotice58 ? (
+                              <span className="rounded border border-line bg-surface-2 px-2 py-1 text-[10px] text-ink-faint">
+                                USD only (Notice 58)
+                              </span>
+                            ) : (
+                              zigInputInline
+                            )}
+                          </>
                         )}
                       </div>
                       <div className="mt-1.5 flex items-center gap-2">
@@ -564,39 +792,49 @@ export function ReconciliationPanel({
                           onClick={() => saveQuarterPayment(q)}
                           disabled={isSaving}
                           className={`rounded px-2 py-1 text-[11px] font-semibold transition ${
-                            isDirty || !confirmed
+                            v.isDirty || (!v.recon.confirmed && !v.recon.noTaxDue)
                               ? "bg-ink text-paper hover:bg-seal hover:text-paper"
                               : "border border-line bg-surface-2 text-ink-soft hover:border-ink hover:text-ink"
                           } disabled:opacity-50`}
                         >
-                          {isSaving ? "Saving..." : confirmed ? "Save" : "Record payment"}
+                          {isSaving
+                            ? "Saving..."
+                            : v.recon.confirmed
+                              ? "Save"
+                              : v.recon.noTaxDue
+                                ? "Confirm nil"
+                                : "Record payment"}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => fillQuarterDue(q)}
-                          className="text-[11px] font-medium text-brass hover:underline"
-                        >
-                          Fill due
-                        </button>
+                        {!v.recon.noTaxDue && (
+                          <button
+                            type="button"
+                            onClick={() => fillQuarterDue(q)}
+                            className="text-[11px] font-medium text-brass hover:underline"
+                          >
+                            Fill due
+                          </button>
+                        )}
                         {isSaved && !isSaving && (
                           <span className="text-[11px] font-medium text-seal">Saved</span>
                         )}
                       </div>
-                      {rowError[calcId] && (
-                        <p className="mt-1 text-[11px] text-danger">{rowError[calcId]}</p>
+                      {rowError[v.calcId] && (
+                        <p className="mt-1 text-[11px] text-danger">{rowError[v.calcId]}</p>
                       )}
                     </td>
                     <td className="py-3 pl-3 text-right tabular-nums">
-                      {remUsd <= 0.01 && remZig <= 0.01 && (confirmed || (netDueUsd <= 0.01 && netDueZig <= 0.01)) ? (
+                      {v.recon.status === "nil_settled" ? (
+                        <span className="font-semibold text-seal">Nil {"\u00B7"} settled</span>
+                      ) : v.remUsd <= 0.01 && v.remZig <= 0.01 && v.recon.confirmed ? (
                         <span className="font-semibold text-seal">Paid in full</span>
                       ) : (
                         <>
-                          <div className={remUsd > 0.01 ? "font-semibold text-danger" : "text-seal"}>
-                            {money(remUsd, "USD")}
+                          <div className={v.remUsd > 0.01 ? "font-semibold text-danger" : "text-seal"}>
+                            {money(v.remUsd, "USD")}
                           </div>
-                          {!isNotice58 && (
-                            <div className={remZig > 0.01 ? "text-danger" : "text-ink-faint"}>
-                              {money(remZig, "ZIG")}
+                          {!v.isNotice58 && (
+                            <div className={v.remZig > 0.01 ? "text-danger" : "text-ink-faint"}>
+                              {money(v.remZig, "ZIG")}
                             </div>
                           )}
                         </>

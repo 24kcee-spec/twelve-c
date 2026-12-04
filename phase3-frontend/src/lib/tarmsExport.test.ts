@@ -137,3 +137,44 @@ test("buildTarmsFilingSheet orders IT_GROSS before 13C before Net IT and preserv
   assert.ok(sheet.checklist.some((item) => item.includes("Section 13C expenditure invoices")));
 });
 
+test("buildTarmsFilingSheet exposes QPD3 instalment & cumulative %, 50:50 excess transfer, CRD box, separated WHT boxes, and TaRMS disclaimer", () => {
+  const input: QpdStoredInput = {
+    usd_sales: 100000,
+    zig_sales: 0,
+    usd_expenses: emptyExpenses(),
+    zig_expenses: emptyExpenses(),
+    exchange_rate: 26.8,
+    tax_rate: 0.25,
+    aids_levy_rate: 0.03,
+    quarter: 3,
+    previous_qpds_paid_usd: 0,
+    previous_qpds_paid_zig: 0,
+    assessed_loss_usd: 0,
+    assessed_loss_zig: 0,
+    other_tax_credits_usd: 500,
+    other_tax_credits_zig: 0,
+    other_tax_credit_reference: "DTR-01",
+    withholding_credits_usd: 0,
+    withholding_credits_zig: 0,
+    withholding_section80_usd: 200,
+    withholding_directors_fees_usd: 75,
+    withholding_other_usd: 25,
+    withholding_credit_reference: "WHT-2026-Q3",
+  };
+  const result = calculateQpd({ ...input, tax_year: 2026 });
+  const sheet = buildTarmsFilingSheet(result, input, 2026);
+  const byId = new Map(sheet.rows.map((r) => [r.id, r]));
+
+  assert.match(byId.get("adj-income")?.hint ?? "", /excess USD income converted/i);
+  assert.equal(byId.get("other-credits")?.boxCode, "CRD");
+  assert.equal(byId.get("other-credits")?.usdCopyValue, "500.00");
+  assert.match(byId.get("cum-target")?.hint ?? "", /30% of estimated annual tax; 65% cumulative target/i);
+  assert.equal(byId.get("wht-sec80")?.boxCode, "WHT80");
+  assert.equal(byId.get("wht-sec80")?.usdCopyValue, "200.00");
+  assert.equal(byId.get("wht-directors")?.boxCode, "WHTDR");
+  assert.equal(byId.get("wht-directors")?.usdCopyValue, "75.00");
+  assert.equal(byId.get("wht")?.usdCopyValue, "25.00");
+  assert.ok(sheet.checklist.some((c) => /not affiliated with ZIMRA/i.test(c)));
+});
+
+

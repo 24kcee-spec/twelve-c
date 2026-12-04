@@ -12,6 +12,13 @@ import {
 
 const PLACEHOLDER_HOSTS = new Set(["host", "your-host", "db_host", "placeholder", "example.com"]);
 
+export class PgUnavailableError extends Error {
+  constructor(message = "PostgreSQL database temporarily unavailable") {
+    super(message);
+    this.name = "PgUnavailableError";
+  }
+}
+
 const globalForPg = globalThis as unknown as {
   __twelveCPgPool?: Pool;
   __twelveCPgSchemaReady?: Promise<boolean>;

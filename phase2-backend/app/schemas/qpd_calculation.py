@@ -58,10 +58,21 @@ class QpdCalculationCreate(BaseModel):
     assessed_loss_usd: float = Field(default=0.0, ge=0)
     assessed_loss_zig: float = Field(default=0.0, ge=0)
 
+    # Eligible pre-levy tax credits & double-taxation relief (ITF 12C sequence)
+    other_tax_credits_usd: float = Field(default=0.0, ge=0)
+    other_tax_credits_zig: float = Field(default=0.0, ge=0)
+    other_tax_credit_reference: str | None = Field(default=None, max_length=120)
+
     # Only non-final withholding tax that is legally creditable and supported
     # by a certificate or official statement may be entered here.
     withholding_credits_usd: float = Field(default=0.0, ge=0)
     withholding_credits_zig: float = Field(default=0.0, ge=0)
+    withholding_section80_usd: float | None = Field(default=None, ge=0)
+    withholding_section80_zig: float | None = Field(default=None, ge=0)
+    withholding_directors_fees_usd: float | None = Field(default=None, ge=0)
+    withholding_directors_fees_zig: float | None = Field(default=None, ge=0)
+    withholding_other_usd: float | None = Field(default=None, ge=0)
+    withholding_other_zig: float | None = Field(default=None, ge=0)
     withholding_credit_reference: str | None = Field(default=None, max_length=120)
 
     # Legacy field names: record qualifying expenditure incurred in this tax year.
@@ -77,6 +88,7 @@ class QpdCalculationCreate(BaseModel):
     sports_nssa_compliant: bool = False
     sports_evidence_reference: str | None = Field(default=None, max_length=255)
     sports_corporate_taxpayer_confirmed: bool = False
+    sports_exchange_rate_source: str | None = Field(default=None, max_length=255)
     sports_credit_brought_forward_usd: float = Field(default=0.0, ge=0)
     sports_credit_brought_forward_zig: float = Field(default=0.0, ge=0)
     sports_credit_brought_forward_tax_year: int | None = Field(default=None, ge=2026, le=2100)
@@ -116,6 +128,22 @@ class QpdResultJson(BaseModel):
     aids_levy_zig: float
     total_tax_usd: float
     total_tax_zig: float
+    quarter_percentage: float = 0.0
+    original_income_usd: float = 0.0
+    original_income_zig: float = 0.0
+    original_deductions_usd: float = 0.0
+    original_deductions_zig: float = 0.0
+    fifty_fifty_excess_usd_transferred: float = 0.0
+    income_tax_before_credits_usd: float = 0.0
+    income_tax_before_credits_zig: float = 0.0
+    other_credits_applied_usd: float = 0.0
+    other_credits_applied_zig: float = 0.0
+    sports_credit_opening_usd: float = 0.0
+    sports_credit_opening_zig: float = 0.0
+    total_credits_applied_usd: float = 0.0
+    total_credits_applied_zig: float = 0.0
+    withholding_total_usd: float = 0.0
+    withholding_total_zig: float = 0.0
     sports_credit_eligible_usd: float = 0.0
     sports_credit_eligible_zig: float = 0.0
     sports_credit_applied_usd: float = 0.0
