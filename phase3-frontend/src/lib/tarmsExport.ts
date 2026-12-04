@@ -89,11 +89,20 @@ export function buildTarmsFilingSheet(
         ? "Par. 1B (Currency of Trade) — USD sales 50% or less"
         : "Zero income — Currency of Trade";
 
+  const sportsAppliedUsd = result.sports_credit_applied_usd ?? 0;
+  const sportsAppliedZig = result.sports_credit_applied_zig ?? 0;
+  const sportsCarriedForwardUsd = result.sports_credit_carried_forward_usd ?? 0;
+  const sportsCarriedForwardZig = result.sports_credit_carried_forward_zig ?? 0;
+  const sportsAddedToLossUsd = result.sports_credit_added_to_assessed_loss_usd ?? 0;
+  const sportsAddedToLossZig = result.sports_credit_added_to_assessed_loss_zig ?? 0;
+  const grossItUsd = Math.round((result.tax_payable_usd + sportsAppliedUsd) * 100) / 100;
+  const grossItZig = Math.round((result.tax_payable_zig + sportsAppliedZig) * 100) / 100;
+
   const taxRatePct =
     result.taxable_profit_usd > 0
-      ? (result.tax_payable_usd / result.taxable_profit_usd) * 100
+      ? (grossItUsd / result.taxable_profit_usd) * 100
       : result.taxable_profit_zig > 0
-        ? (result.tax_payable_zig / result.taxable_profit_zig) * 100
+        ? (grossItZig / result.taxable_profit_zig) * 100
         : input?.tax_rate !== undefined
           ? input.tax_rate * 100
           : null;
@@ -219,33 +228,22 @@ export function buildTarmsFilingSheet(
           : undefined,
       usd: result.taxable_profit_usd,
       zig: result.taxable_profit_zig,
-    }),
-    makeRow({
-      id: "income-tax",
-      boxCode: "IT",
-      label:
-        taxRatePct !== null
-          ? `Income tax (${Number(taxRatePct.toFixed(2))}%)`
-          : "Income tax payable",
-      usd: result.tax_payable_usd,
-      zig: result.tax_payable_zig,
-    }),
-    makeRow({
-      id: "aids-levy",
-      boxCode: "AL",
-      label:
-        aidsLevyPct !== null
-          ? `AIDS levy (${Number(aidsLevyPct.toFixed(2))}% of income tax)`
-          : "AIDS levy",
-      usd: result.aids_levy_usd,
-      zig: result.aids_levy_zig,
     })
   );
 
-  const sportsAppliedUsd = result.sports_credit_applied_usd ?? 0;
-  const sportsAppliedZig = result.sports_credit_applied_zig ?? 0;
-  if (sportsAppliedUsd > 0 || sportsAppliedZig > 0) {
+  const hasAppliedSportsCredit = sportsAppliedUsd > 0 || sportsAppliedZig > 0;
+  if (hasAppliedSportsCredit) {
     rows.push(
+      makeRow({
+        id: "gross-income-tax",
+        boxCode: "IT0",
+        label:
+          taxRatePct !== null
+            ? `Gross income tax (${Number(taxRatePct.toFixed(2))}%)`
+            : "Gross income tax before Section 13C",
+        usd: grossItUsd,
+        zig: grossItZig,
+      }),
       makeRow({
         id: "sec-13c",
         boxCode: "13C",
@@ -258,6 +256,27 @@ export function buildTarmsFilingSheet(
   }
 
   rows.push(
+    makeRow({
+      id: "income-tax",
+      boxCode: "IT",
+      label: hasAppliedSportsCredit
+        ? "Net income tax payable (after Section 13C)"
+        : taxRatePct !== null
+          ? `Income tax (${Number(taxRatePct.toFixed(2))}%)`
+          : "Income tax payable",
+      usd: result.tax_payable_usd,
+      zig: result.tax_payable_zig,
+    }),
+    makeRow({
+      id: "aids-levy",
+      boxCode: "AL",
+      label:
+        aidsLevyPct !== null
+          ? `AIDS levy (${Number(aidsLevyPct.toFixed(2))}% of ${hasAppliedSportsCredit ? "net " : ""}income tax)`
+          : "AIDS levy",
+      usd: result.aids_levy_usd,
+      zig: result.aids_levy_zig,
+    }),
     makeRow({
       id: "total-annual-tax",
       boxCode: "TAX",
@@ -318,9 +337,25 @@ export function buildTarmsFilingSheet(
         : "Keep valid non-final withholding tax certificates ready to substantiate WHT credits on TaRMS."
     );
   }
-  if (sportsAppliedUsd > 0 || sportsAppliedZig > 0) {
+  if (
+    hasAppliedSportsCredit ||
+    sportsCarriedForwardUsd > 0 ||
+    sportsCarriedForwardZig > 0 ||
+    sportsAddedToLossUsd > 0 ||
+    sportsAddedToLossZig > 0
+  ) {
     checklist.push(
       "Retain Section 13C expenditure invoices, SRC registration or Rural District Council proof, and tax/NSSA clearance evidence."
+    );
+  }
+  if (sportsCarriedForwardUsd > 0 || sportsCarriedForwardZig > 0) {
+    checklist.push(
+      `Carry forward unused Section 13C credit (${money(sportsCarriedForwardUsd, "USD")} / ${money(sportsCarriedForwardZig, "ZIG")}) to the next tax year's working papers.`
+    );
+  }
+  if (sportsAddedToLossUsd > 0 || sportsAddedToLossZig > 0) {
+    checklist.push(
+      `Record ${money(sportsAddedToLossUsd, "USD")} / ${money(sportsAddedToLossZig, "ZIG")} of current-year Section 13C expenditure as an addition to assessed loss carried forward.`
     );
   }
 

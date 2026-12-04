@@ -82,3 +82,58 @@ test("buildTarmsFilingSheet builds USD-only fixed boxes for Public Notice 58", (
   assert.match(summary, /Public Notice 58/);
   assert.doesNotMatch(summary, /ZiG/);
 });
+
+test("buildTarmsFilingSheet orders IT_GROSS before 13C before Net IT and preserves 25% statutory rate", () => {
+  const input: QpdStoredInput = {
+    usd_sales: 100000,
+    zig_sales: 0,
+    usd_expenses: { cost_of_sales: 40000, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+    zig_expenses: emptyExpenses(),
+    exchange_rate: 26.8,
+    tax_rate: 0.25,
+    aids_levy_rate: 0.03,
+    quarter: 1,
+    previous_qpds_paid_usd: 0,
+    previous_qpds_paid_zig: 0,
+    assessed_loss_usd: 0,
+    assessed_loss_zig: 0,
+    withholding_credits_usd: 0,
+    withholding_credits_zig: 0,
+    sports_expenditure_credit_usd: 4000,
+    sports_expenditure_credit_zig: 0,
+    sports_activity_type: "rural_sports_academy",
+    sports_programme_name: "Chivi Rural Sports Academy",
+    sports_rural_location: "Chivi RDC",
+    sports_rural_academy_qualification_confirmed: true,
+    sports_expenditure_date: "2026-02-10",
+    sports_prior_year_tax_compliant: true,
+    sports_nssa_compliant: true,
+    sports_evidence_reference: "INV-S13C-2026-09",
+    sports_corporate_taxpayer_confirmed: true,
+  };
+  const result = calculateQpd({ ...input, tax_year: 2026 });
+  const sheet = buildTarmsFilingSheet(result, input, 2026);
+
+  assert.equal(Number((sheet.taxRatePct ?? 0).toFixed(2)), 25);
+  assert.equal(Number((sheet.aidsLevyPct ?? 0).toFixed(2)), 3);
+
+  const ids = sheet.rows.map((r) => r.id);
+  const idxGross = ids.indexOf("gross-income-tax");
+  const idx13c = ids.indexOf("sec-13c");
+  const idxNetIt = ids.indexOf("income-tax");
+  const idxAl = ids.indexOf("aids-levy");
+  const idxTotal = ids.indexOf("total-annual-tax");
+
+  assert.ok(idxGross >= 0 && idx13c > idxGross && idxNetIt > idx13c && idxAl > idxNetIt && idxTotal > idxAl);
+
+  const byId = new Map(sheet.rows.map((r) => [r.id, r]));
+  assert.equal(byId.get("gross-income-tax")?.boxCode, "IT0");
+  assert.equal(byId.get("gross-income-tax")?.label, "Gross income tax (25%)");
+  assert.equal(byId.get("gross-income-tax")?.usdCopyValue, "7500.00");
+  assert.equal(byId.get("sec-13c")?.usdCopyValue, "4000.00");
+  assert.equal(byId.get("income-tax")?.usdCopyValue, "3500.00");
+  assert.equal(byId.get("aids-levy")?.usdCopyValue, "105.00");
+  assert.equal(byId.get("total-annual-tax")?.usdCopyValue, "3605.00");
+  assert.ok(sheet.checklist.some((item) => item.includes("Section 13C expenditure invoices")));
+});
+

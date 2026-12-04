@@ -5,11 +5,18 @@ import { QpdCalculationOut } from "./types";
  * zimra_qpd.calculator.QUARTER_DUE_DATES (25 March / 25 June /
  * 25 September / 20 December).
  */
-export const QUARTER_DATES: { month: number; day: number; short: string }[] = [
-  { month: 2, day: 25, short: "25 Mar" },
-  { month: 5, day: 25, short: "25 Jun" },
-  { month: 8, day: 25, short: "25 Sep" },
-  { month: 11, day: 20, short: "20 Dec" },
+export const QUARTER_DATES: {
+  month: number;
+  day: number;
+  short: string;
+  returnMonth: number;
+  returnDay: number;
+  returnShort: string;
+}[] = [
+  { month: 2, day: 25, short: "25 Mar", returnMonth: 2, returnDay: 20, returnShort: "20 Mar" },
+  { month: 5, day: 25, short: "25 Jun", returnMonth: 5, returnDay: 20, returnShort: "20 Jun" },
+  { month: 8, day: 25, short: "25 Sep", returnMonth: 8, returnDay: 20, returnShort: "20 Sep" },
+  { month: 11, day: 20, short: "20 Dec", returnMonth: 11, returnDay: 15, returnShort: "15 Dec" },
 ];
 
 export function startOfDay(d: Date): Date {
@@ -21,11 +28,49 @@ export function quarterDueDate(taxYear: number, quarter: number): Date {
   return new Date(taxYear, meta.month, meta.day);
 }
 
+export function quarterReturnDate(taxYear: number, quarter: number): Date {
+  const meta = QUARTER_DATES[quarter - 1] ?? QUARTER_DATES[0];
+  return new Date(taxYear, meta.returnMonth, meta.returnDay);
+}
+
+export function latestTaxYear(calculations: Pick<QpdCalculationOut, "tax_year">[]): number | null {
+  if (calculations.length === 0) return null;
+  let maxYear = calculations[0].tax_year;
+  for (let i = 1; i < calculations.length; i += 1) {
+    if (calculations[i].tax_year > maxYear) maxYear = calculations[i].tax_year;
+  }
+  return maxYear;
+}
+
+export function groupCalculationsByYear(
+  calculations: QpdCalculationOut[]
+): { year: number; items: QpdCalculationOut[] }[] {
+  const byYear = new Map<number, QpdCalculationOut[]>();
+  for (const calc of calculations) {
+    const bucket = byYear.get(calc.tax_year);
+    if (bucket) {
+      bucket.push(calc);
+    } else {
+      byYear.set(calc.tax_year, [calc]);
+    }
+  }
+  return Array.from(byYear.entries())
+    .sort(([a], [b]) => b - a)
+    .map(([year, items]) => ({
+      year,
+      items: [...items].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
+    }));
+}
+
 export interface QuarterObligation {
   quarter: number;
   label: string;
   taxYear: number;
+  returnDate: Date;
   dueDate: Date;
+  returnShort: string;
+  paymentShort: string;
+  isNotice58: boolean;
   usdOwed: number;
   zigOwed: number;
   usdPaid: number;
@@ -79,6 +124,7 @@ export function evaluatedQuarterObligations(
 
   return Array.from(latestByQuarter.values())
     .map((calc): QuarterObligation => {
+      const meta = QUARTER_DATES[calc.quarter - 1] ?? QUARTER_DATES[0];
       const usdOwed = calc.result_json.net_payable_usd ?? 0;
       const zigOwed = calc.result_json.net_payable_zig ?? 0;
       const { usd: usdPaid, zig: zigPaid, confirmed } = getConfirmedPaidAmounts(calc);
@@ -91,7 +137,11 @@ export function evaluatedQuarterObligations(
         quarter: calc.quarter,
         label: calc.quarter_label || `Q${calc.quarter}`,
         taxYear: calc.tax_year,
+        returnDate: quarterReturnDate(calc.tax_year, calc.quarter),
         dueDate: quarterDueDate(calc.tax_year, calc.quarter),
+        returnShort: meta.returnShort,
+        paymentShort: meta.short,
+        isNotice58: calc.result_json.rule_mode === "notice58_fixed_quarterly",
         usdOwed,
         zigOwed,
         usdPaid,

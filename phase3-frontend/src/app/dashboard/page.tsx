@@ -26,7 +26,7 @@ import {
   validateBusinessProfileDraft,
 } from "@/lib/businessProfile";
 import { money } from "@/lib/format";
-import { evaluatedQuarterObligations, splitObligations, startOfDay } from "@/lib/qpdStatus";
+import { evaluatedQuarterObligations, latestTaxYear, splitObligations, startOfDay } from "@/lib/qpdStatus";
 
 interface NextDueBadge {
   tone: "danger" | "warn" | "ok";
@@ -34,10 +34,21 @@ interface NextDueBadge {
   amount: string | null;
 }
 
-function nextDueBadge(calculations: QpdCalculationOut[] | undefined): NextDueBadge | null {
+function formatDuePair(usd: number, zig: number, notice58Only: boolean): string {
+  if (notice58Only) return `${money(usd, "USD")} (Notice 58)`;
+  if (usd <= 0.005 && zig > 0.005) return money(zig, "ZIG");
+  if (zig <= 0.005 && usd > 0.005) return money(usd, "USD");
+  return `${money(usd, "USD")} / ${money(zig, "ZIG")}`;
+}
+
+function nextDueBadge(
+  calculations: QpdCalculationOut[] | undefined,
+  business?: Pick<Business, "special_qpd_case">
+): NextDueBadge | null {
   if (!calculations || calculations.length === 0) return null;
   const today = startOfDay(new Date());
   const metrics = getBusinessPortfolioMetrics(calculations, today);
+  const notice58Only = metrics.notice58Only || business?.special_qpd_case === "notice58_unregistered_trade";
 
   if (metrics.overdueCount > 0) {
     return {
@@ -46,11 +57,11 @@ function nextDueBadge(calculations: QpdCalculationOut[] | undefined): NextDueBad
         metrics.overdueCount === 1
           ? "1 instalment overdue"
           : `${metrics.overdueCount} instalments overdue`,
-      amount: `${money(metrics.overdueUsd, "USD")} / ${money(metrics.overdueZig, "ZIG")}`,
+      amount: formatDuePair(metrics.overdueUsd, metrics.overdueZig, notice58Only),
     };
   }
 
-  const latestYear = calculations[0].tax_year;
+  const latestYear = latestTaxYear(calculations) ?? calculations[0].tax_year;
   const { upcoming } = splitObligations(evaluatedQuarterObligations(calculations, latestYear), today);
 
   if (upcoming.length > 0) {
@@ -59,7 +70,7 @@ function nextDueBadge(calculations: QpdCalculationOut[] | undefined): NextDueBad
     return {
       tone: days <= 14 ? "warn" : "ok",
       label: days === 0 ? "Due today" : `Due in ${days}d`,
-      amount: `${money(next.usdBalance, "USD")} / ${money(next.zigBalance, "ZIG")}`,
+      amount: formatDuePair(next.usdBalance, next.zigBalance, notice58Only || next.isNotice58),
     };
   }
 
@@ -667,7 +678,7 @@ function DashboardContent() {
               </div>
 
               {filteredBusinesses.map((b, idx) => {
-                const badge = nextDueBadge(calcByBusiness.get(b.id));
+                const badge = nextDueBadge(calcByBusiness.get(b.id), b);
                 const initials = b.name
                   .split(/\s+/)
                   .filter(Boolean)

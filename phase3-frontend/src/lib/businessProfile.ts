@@ -65,6 +65,26 @@ export const NOTICE58_TRADE_OPTIONS: { value: string; label: string }[] = [
   { value: "tourism_lodge", label: "Lodge — US$5,000 per QPD" },
 ];
 
+export const TAXPAYER_CATEGORY_SHORT_LABELS: Record<TaxpayerCategory, string> = {
+  company_or_trust: "Company / trust",
+  individual_trade: "Individual trade",
+  pension_fund: "Pension fund",
+  licensed_investor: "Licensed investor",
+  special_mining_lease: "Special mining lease",
+  mining_company_or_trust: "Mining company / trust",
+  boot_bot_operator: "BOOT / BOT operator",
+  industrial_park_developer: "Industrial park developer",
+  tourist_development_zone_operator: "TDZ operator",
+  manufacturing_exporter: "Manufacturing exporter",
+  special_economic_zone_operator: "SEZ operator",
+};
+
+export const SPECIAL_CASE_SHORT_LABELS: Partial<Record<SpecialQpdCase, string>> = {
+  migrated_transport_operator: "Migrated transport operator",
+  migrated_professional: "Migrated professional",
+  notice58_unregistered_trade: "Public Notice 58 fixed QPD",
+};
+
 export const REQUIRES_YEARS_CATEGORIES: TaxpayerCategory[] = [
   "licensed_investor",
   "boot_bot_operator",

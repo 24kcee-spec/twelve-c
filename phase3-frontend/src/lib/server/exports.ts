@@ -112,11 +112,21 @@ export function buildWorkingPapersPdf(
           ? `${fmtMoney(r.total_tax_usd, "USD")} annual\n(${fmtMoney(r.schedule[0]?.usd ?? r.net_payable_usd, "USD")}/QPD)`
           : `${fmtMoney(r.total_tax_usd, "USD")} (IT ${fmtMoney(r.tax_payable_usd, "USD")})\n${fmtMoney(r.total_tax_zig, "ZIG")} (IT ${fmtMoney(r.tax_payable_zig, "ZIG")})`
         : "—",
-      r ? `${fmtMoney(r.cumulative_due_usd, "USD")}\n${fmtMoney(r.cumulative_due_zig, "ZIG")}` : "—",
-      q.calc
-        ? `${fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_usd_paid : null, "USD")}\n${fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_zig_paid : null, "ZIG")}`
+      r
+        ? isNotice58
+          ? fmtMoney(r.cumulative_due_usd, "USD")
+          : `${fmtMoney(r.cumulative_due_usd, "USD")}\n${fmtMoney(r.cumulative_due_zig, "ZIG")}`
         : "—",
-      r ? `${fmtMoney(r.net_payable_usd, "USD")}\n${fmtMoney(r.net_payable_zig, "ZIG")}` : "—",
+      q.calc
+        ? isNotice58
+          ? fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_usd_paid : null, "USD")
+          : `${fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_usd_paid : null, "USD")}\n${fmtMoney(q.calc.payment_confirmed_at ? q.calc.actual_zig_paid : null, "ZIG")}`
+        : "—",
+      r
+        ? isNotice58
+          ? fmtMoney(r.net_payable_usd, "USD")
+          : `${fmtMoney(r.net_payable_usd, "USD")}\n${fmtMoney(r.net_payable_zig, "ZIG")}`
+        : "—",
     ];
   });
 

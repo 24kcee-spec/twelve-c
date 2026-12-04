@@ -155,4 +155,47 @@ test("buildCommandActions and filterCommandActions rank business & reconciliatio
   assert.equal(reconMatches.length, 3);
   assert.equal(reconMatches[0].title, "Kwekwe Mining");
   assert.ok(reconMatches.some((a) => a.href === "/dashboard/b2?view=reconciliation"));
+
+  assert.equal(filterCommandActions(actions, "section 72").length, 0);
+  assert.equal(filterCommandActions(actions, "notice 71").length, 0);
+  assert.ok(filterCommandActions(actions, "notice 58").some((a) => a.id === "ref-learn"));
 });
+
+test("getBusinessPortfolioMetrics detects Notice 58 USD-only portfolios", () => {
+  const today = new Date(2026, 3, 1);
+  const stdMetrics = getBusinessPortfolioMetrics([makeCalc({ id: "s1", quarter: 1 })], today);
+  assert.equal(stdMetrics.notice58Only, false);
+
+  const n58Input = {
+    usd_sales: 0,
+    zig_sales: 0,
+    usd_expenses: emptyExpenses(),
+    zig_expenses: emptyExpenses(),
+    exchange_rate: 26.8,
+    tax_rate: 0.25,
+    aids_levy_rate: 0.03,
+    quarter: 1,
+    previous_qpds_paid_usd: 0,
+    previous_qpds_paid_zig: 0,
+    assessed_loss_usd: 0,
+    assessed_loss_zig: 0,
+    withholding_credits_usd: 0,
+    withholding_credits_zig: 0,
+  };
+  const n58Calc: QpdCalculationOut = {
+    ...makeCalc({ id: "n1", quarter: 1 }),
+    input_json: n58Input,
+    result_json: calculateQpd({
+      ...n58Input,
+      tax_year: 2026,
+      special_qpd_case: "notice58_unregistered_trade",
+      registered_with_zimra: false,
+      notice58_trade_type: "car_dealer",
+    }),
+  };
+  const n58Metrics = getBusinessPortfolioMetrics([n58Calc], today);
+  assert.equal(n58Metrics.notice58Only, true);
+  assert.equal(n58Metrics.overdueUsd, 15000);
+  assert.equal(n58Metrics.overdueZig, 0);
+});
+

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, extractApiErrorMessage } from "@/lib/api";
 import { money, percent } from "@/lib/format";
 import { buildRecalculationCreatePayload, findStaleCarryForwardQuarters } from "@/lib/qpdPreview";
-import { parsePaymentAmountDraft } from "@/lib/qpdStatus";
+import { parsePaymentAmountDraft, QUARTER_DATES } from "@/lib/qpdStatus";
 import { BusinessCompliance, QpdCalculationOut, QuarterBreakdown } from "@/lib/types";
 import { Button } from "@/components/ui";
 
@@ -164,12 +164,13 @@ export function ReconciliationPanel({
 
   function fillQuarterDue(q: QuarterBreakdown) {
     if (!q.calculation_id) return;
+    const isNotice58 = q.rule_mode === "notice58_fixed_quarterly";
     dirtyDraftsRef.current.add(q.calculation_id);
     setDrafts((prev) => ({
       ...prev,
       [q.calculation_id!]: {
         usd: (q.net_due_usd ?? 0).toFixed(2),
-        zig: (q.net_due_zig ?? 0).toFixed(2),
+        zig: isNotice58 ? "0" : (q.net_due_zig ?? 0).toFixed(2),
       },
     }));
     setSavedCalcId((curr) => (curr === q.calculation_id ? null : curr));
@@ -319,6 +320,11 @@ export function ReconciliationPanel({
     .filter((q) => q.has_calculation && !q.payment_confirmed_at)
     .map((q) => q.quarter_label || `Q${q.quarter}`);
 
+  const calculatedQuarters = data.quarters.filter((q) => q.has_calculation);
+  const isAllNotice58 =
+    calculatedQuarters.length > 0 &&
+    calculatedQuarters.every((q) => q.rule_mode === "notice58_fixed_quarterly");
+
   return (
     <div className="border border-ink/15 bg-surface">
       {/* Top summary strip synced with payments */}
@@ -328,7 +334,9 @@ export function ReconciliationPanel({
           <div className="mt-1 font-display text-xl font-medium tabular-nums text-seal">
             {money(totalConfirmedUsd, "USD")}
           </div>
-          <div className="font-mono text-xs tabular-nums text-ink-soft">{money(totalConfirmedZig, "ZIG")}</div>
+          <div className="font-mono text-xs tabular-nums text-ink-soft">
+            {isAllNotice58 ? "USD only (Notice 58)" : money(totalConfirmedZig, "ZIG")}
+          </div>
         </div>
         <div className="px-4 py-3.5 sm:px-5">
           <div className="text-xs text-ink-faint">Still owing (calculated quarters)</div>
@@ -339,15 +347,19 @@ export function ReconciliationPanel({
           >
             {money(totalRemainingUsd, "USD")}
           </div>
-          <div className="font-mono text-xs tabular-nums text-ink-soft">{money(totalRemainingZig, "ZIG")}</div>
+          <div className="font-mono text-xs tabular-nums text-ink-soft">
+            {isAllNotice58 ? "USD only (Notice 58)" : money(totalRemainingZig, "ZIG")}
+          </div>
         </div>
         <div className="px-4 py-3.5 sm:px-5">
-          <div className="text-xs text-ink-faint">Est. annual tax (latest run)</div>
+          <div className="text-xs text-ink-faint">
+            {isAllNotice58 ? "Annual fixed obligation" : "Est. annual tax (latest run)"}
+          </div>
           <div className="mt-1 font-display text-xl font-medium tabular-nums text-ink">
             {money(data.usd?.reference_tax ?? 0, "USD")}
           </div>
           <div className="font-mono text-xs tabular-nums text-ink-soft">
-            {money(data.zig?.reference_tax ?? 0, "ZIG")}
+            {isAllNotice58 ? "4 fixed USD QPDs" : money(data.zig?.reference_tax ?? 0, "ZIG")}
           </div>
         </div>
       </div>
@@ -422,6 +434,7 @@ export function ReconciliationPanel({
             </thead>
             <tbody>
               {data.quarters.map((q) => {
+                const meta = QUARTER_DATES[q.quarter - 1] ?? QUARTER_DATES[0];
                 if (!q.has_calculation || !q.calculation_id) {
                   return (
                     <tr
@@ -429,7 +442,10 @@ export function ReconciliationPanel({
                       className="border-b border-line/60 font-mono text-xs opacity-50 last:border-b-0"
                     >
                       <td className="py-3 pr-3 font-semibold text-ink">{q.quarter_label || `Q${q.quarter}`}</td>
-                      <td className="py-3 pr-3 text-ink-faint">{q.due_date}</td>
+                      <td className="py-3 pr-3 text-ink-faint">
+                        <div>Ret {meta.returnShort}</div>
+                        <div>Pay {q.due_date || meta.short}</div>
+                      </td>
                       <td className="py-3 pr-3 text-right text-ink-faint">{"\u2014"}</td>
                       <td className="py-3 pr-3 text-right text-ink-faint">{"\u2014"}</td>
                       <td className="py-3 px-3 text-ink-faint">Not yet calculated</td>
@@ -463,6 +479,7 @@ export function ReconciliationPanel({
 
                 const isSaving = savingCalcId === calcId;
                 const isSaved = savedCalcId === calcId;
+                const isNotice58 = q.rule_mode === "notice58_fixed_quarterly";
 
                 return (
                   <tr
@@ -485,9 +502,12 @@ export function ReconciliationPanel({
                         </span>
                       )}
                     </td>
-                    <td className="py-3 pr-3 text-ink-faint">{q.due_date}</td>
+                    <td className="py-3 pr-3 text-ink-faint">
+                      <div className="text-ink-soft">Ret {meta.returnShort}</div>
+                      <div>Pay {q.due_date || meta.short}</div>
+                    </td>
                     <td className="py-3 pr-3 text-right text-ink-faint">
-                      {q.rule_mode === "notice58_fixed_quarterly" || q.cumulative_percentage === 0
+                      {isNotice58 || q.cumulative_percentage === 0
                         ? "Fixed"
                         : q.cumulative_percentage !== null
                           ? percent(q.cumulative_percentage)
@@ -495,9 +515,12 @@ export function ReconciliationPanel({
                     </td>
                     <td className="py-3 pr-3 text-right tabular-nums">
                       <div className="font-semibold text-ink">{moneyOrDash(q.net_due_usd, "USD")}</div>
-                      <div className="text-ink-faint">{moneyOrDash(q.net_due_zig, "ZIG")}</div>
+                      {!isNotice58 && (
+                        <div className="text-ink-faint">{moneyOrDash(q.net_due_zig, "ZIG")}</div>
+                      )}
                       <div className="mt-1 text-[10px] text-ink-faint">
-                        Cum req: {moneyOrDash(q.required_cumulative_tax_usd, "USD")}
+                        {isNotice58 ? "Cum fixed:" : "Cum req:"}{" "}
+                        {moneyOrDash(q.required_cumulative_tax_usd, "USD")}
                       </div>
                     </td>
                     <td className="py-3 px-3">
@@ -515,19 +538,25 @@ export function ReconciliationPanel({
                             className="w-24 rounded border border-line bg-paper px-2 py-1 text-right font-mono text-xs tabular-nums text-ink outline-none focus:border-seal"
                           />
                         </label>
-                        <label className="flex items-center gap-1">
-                          <span className="text-[10px] text-ink-faint">ZiG</span>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min={0}
-                            aria-label={`${q.quarter_label || `Q${q.quarter}`} ZiG paid`}
-                            placeholder="0.00"
-                            value={draft.zig}
-                            onChange={(e) => updateDraft(calcId, "zig", e.target.value)}
-                            className="w-24 rounded border border-line bg-paper px-2 py-1 text-right font-mono text-xs tabular-nums text-ink outline-none focus:border-seal"
-                          />
-                        </label>
+                        {isNotice58 ? (
+                          <span className="rounded border border-line bg-surface-2 px-2 py-1 text-[10px] text-ink-faint">
+                            USD only (Notice 58)
+                          </span>
+                        ) : (
+                          <label className="flex items-center gap-1">
+                            <span className="text-[10px] text-ink-faint">ZiG</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              aria-label={`${q.quarter_label || `Q${q.quarter}`} ZiG paid`}
+                              placeholder="0.00"
+                              value={draft.zig}
+                              onChange={(e) => updateDraft(calcId, "zig", e.target.value)}
+                              className="w-24 rounded border border-line bg-paper px-2 py-1 text-right font-mono text-xs tabular-nums text-ink outline-none focus:border-seal"
+                            />
+                          </label>
+                        )}
                       </div>
                       <div className="mt-1.5 flex items-center gap-2">
                         <button
@@ -565,9 +594,11 @@ export function ReconciliationPanel({
                           <div className={remUsd > 0.01 ? "font-semibold text-danger" : "text-seal"}>
                             {money(remUsd, "USD")}
                           </div>
-                          <div className={remZig > 0.01 ? "text-danger" : "text-ink-faint"}>
-                            {money(remZig, "ZIG")}
-                          </div>
+                          {!isNotice58 && (
+                            <div className={remZig > 0.01 ? "text-danger" : "text-ink-faint"}>
+                              {money(remZig, "ZIG")}
+                            </div>
+                          )}
                         </>
                       )}
                     </td>

@@ -61,6 +61,8 @@ export function NextPaymentDue({
   if (overdue.length > 0) {
     const usdOwed = overdue.reduce((sum, o) => sum + o.usdBalance, 0);
     const zigOwed = overdue.reduce((sum, o) => sum + o.zigBalance, 0);
+    const notice58Only = overdue.every((o) => o.isNotice58);
+    const zigOnly = !notice58Only && usdOwed <= 0.005 && zigOwed > 0.005;
     return (
       <div className="flex items-start gap-3 border border-l-4 border-danger bg-danger-soft p-5">
         <span className="mt-0.5 shrink-0 text-danger">
@@ -71,10 +73,21 @@ export function NextPaymentDue({
             {overdue.length === 1 ? "1 instalment overdue" : `${overdue.length} instalments overdue`}
           </p>
           <p className="mt-1 font-display text-3xl text-ink sm:text-4xl">
-            {money(usdOwed, "USD")} <span className="text-lg text-ink-soft">/ {money(zigOwed, "ZIG")}</span>
+            {notice58Only ? (
+              <>
+                {money(usdOwed, "USD")}{" "}
+                <span className="font-mono text-sm text-ink-soft">Notice 58 USD only</span>
+              </>
+            ) : zigOnly ? (
+              money(zigOwed, "ZIG")
+            ) : (
+              <>
+                {money(usdOwed, "USD")} <span className="text-lg text-ink-soft">/ {money(zigOwed, "ZIG")}</span>
+              </>
+            )}
           </p>
           <p className="mt-3 border-t border-danger/25 pt-3 text-sm text-danger">
-            {overdue.map((o) => o.label.split(" - ")[0]).join(", ")} &mdash; pay as soon as possible to limit
+            {overdue.map((o) => o.label.split(" - ")[0]).join(", ")} &mdash; file return and pay as soon as possible to limit
             interest and penalties.
           </p>
         </div>
@@ -86,6 +99,8 @@ export function NextPaymentDue({
     const next = upcoming[0];
     const days = daysBetween(today, next.dueDate);
     const urgent = days <= 14;
+    const notice58 = next.isNotice58;
+    const zigOnly = !notice58 && next.usdBalance <= 0.005 && next.zigBalance > 0.005;
     return (
       <div
         className={`flex items-start gap-3 border border-l-4 p-5 ${
@@ -100,10 +115,29 @@ export function NextPaymentDue({
             Next payment, {next.label}
           </p>
           <p className="mt-1 font-display text-3xl text-ink sm:text-4xl">
-            {money(next.usdBalance, "USD")} <span className="text-lg text-ink-soft">/ {money(next.zigBalance, "ZIG")}</span>
+            {notice58 ? (
+              <>
+                {money(next.usdBalance, "USD")}{" "}
+                <span className="font-mono text-sm text-ink-soft">Notice 58 USD only</span>
+              </>
+            ) : zigOnly ? (
+              money(next.zigBalance, "ZIG")
+            ) : (
+              <>
+                {money(next.usdBalance, "USD")}{" "}
+                <span className="text-lg text-ink-soft">/ {money(next.zigBalance, "ZIG")}</span>
+              </>
+            )}
           </p>
           <p className="mt-3 border-t border-line pt-3 text-sm text-ink-soft">
-            Due{" "}
+            Return due{" "}
+            {next.returnDate.toLocaleDateString("en-GB", {
+              day: "numeric",
+              month: "long",
+              year: "numeric",
+            })}
+            {" · "}
+            Payment due{" "}
             {next.dueDate.toLocaleDateString("en-GB", {
               day: "numeric",
               month: "long",

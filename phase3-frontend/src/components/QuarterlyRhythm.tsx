@@ -35,7 +35,41 @@ export function QuarterlyRhythm({
 }) {
   return (
     <div className="w-full">
-      <div className="flex h-20 w-full overflow-hidden rounded-md border border-line">
+      <div className="grid grid-cols-2 overflow-hidden rounded-md border border-line sm:hidden">
+        {segments.map((seg, i) => {
+          const isActive = i === activeIndex;
+          return (
+            <div
+              key={seg.label}
+              className={`${TINTS[i % TINTS.length]} flex flex-col justify-center border-b border-r border-paper/40 px-3 py-2.5 [&:nth-child(2n)]:border-r-0 [&:nth-last-child(-n+2)]:border-b-0 ${
+                isActive ? "ring-2 ring-inset ring-ink" : ""
+              }`}
+            >
+              <span className={`font-mono text-[11px] uppercase tracking-wide ${TEXT_ON[i % TEXT_ON.length]} opacity-85`}>
+                {seg.label} · {seg.date}{isActive ? " · Next" : ""}
+              </span>
+              <div className="mt-0.5 flex items-baseline justify-between gap-2">
+                <span className={`font-display text-lg leading-tight ${TEXT_ON[i % TEXT_ON.length]}`}>
+                  {(seg.percentage * 100).toFixed(0)}%
+                </span>
+                {showAmounts && (
+                  <span className={`font-mono text-xs tabular-nums ${TEXT_ON[i % TEXT_ON.length]}`}>
+                    {currency === "USD"
+                      ? seg.amountUsd !== undefined
+                        ? money(seg.amountUsd, "USD")
+                        : "-"
+                      : seg.amountZig !== undefined
+                      ? money(seg.amountZig, "ZIG")
+                      : "-"}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="hidden h-20 w-full overflow-hidden rounded-md border border-line sm:flex">
         {segments.map((seg, i) => {
           const isActive = i === activeIndex;
           return (
@@ -61,8 +95,8 @@ export function QuarterlyRhythm({
         })}
       </div>
       {showAmounts && (
-        <div className="mt-2 flex w-full">
-          {segments.map((seg, i) => (
+        <div className="mt-2 hidden w-full sm:flex">
+          {segments.map((seg) => (
             <div
               key={seg.label}
               className="px-3 text-sm text-ink-soft tabular-nums"

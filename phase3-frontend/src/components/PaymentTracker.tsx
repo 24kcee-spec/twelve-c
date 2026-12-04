@@ -27,6 +27,7 @@ export function PaymentTracker({
   onSubmit: (actualUsdPaid: number, actualZigPaid: number) => Promise<void>;
 }) {
   const result = calculation.result_json;
+  const isNotice58 = result.rule_mode === "notice58_fixed_quarterly";
   const owedUsd = result.net_payable_usd;
   const owedZig = result.net_payable_zig;
 
@@ -36,7 +37,7 @@ export function PaymentTracker({
     confirmedState.confirmed ? String(confirmedState.usd) : ""
   );
   const [zigInput, setZigInput] = useState<string>(
-    confirmedState.confirmed ? String(confirmedState.zig) : ""
+    isNotice58 ? "0" : confirmedState.confirmed ? String(confirmedState.zig) : ""
   );
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -45,19 +46,19 @@ export function PaymentTracker({
   useEffect(() => {
     const next = getConfirmedPaidAmounts(calculation);
     setUsdInput(next.confirmed ? String(next.usd) : "");
-    setZigInput(next.confirmed ? String(next.zig) : "");
-  }, [calculation]);
+    setZigInput(isNotice58 ? "0" : next.confirmed ? String(next.zig) : "");
+  }, [calculation, isNotice58]);
 
   const usdPaid = parseNonNegative(usdInput);
-  const zigPaid = parseNonNegative(zigInput);
+  const zigPaid = isNotice58 ? 0 : parseNonNegative(zigInput);
   const usdBalance = owedUsd - usdPaid;
   const zigBalance = owedZig - zigPaid;
 
   const isDirty =
     !confirmedState.confirmed
-      ? usdInput.trim() !== "" || zigInput.trim() !== ""
+      ? usdInput.trim() !== "" || (!isNotice58 && zigInput.trim() !== "")
       : Math.abs(usdPaid - confirmedState.usd) > 0.001 ||
-        Math.abs(zigPaid - confirmedState.zig) > 0.001;
+        (!isNotice58 && Math.abs(zigPaid - confirmedState.zig) > 0.001);
 
   function balanceInfo(balance: number, currency: "USD" | "ZIG") {
     if (balance > 0.005) {
@@ -76,7 +77,7 @@ export function PaymentTracker({
     (owedUsd <= 0.01 && owedZig <= 0.01) ||
     (confirmedState.confirmed &&
       owedUsd - confirmedState.usd <= 0.01 &&
-      owedZig - confirmedState.zig <= 0.01);
+      (isNotice58 || owedZig - confirmedState.zig <= 0.01));
 
   let statusChip = { text: "Not yet paid", className: "bg-danger-soft text-danger" };
   if (paidInFullSaved) {
@@ -87,7 +88,7 @@ export function PaymentTracker({
 
   function fillFullDue() {
     setUsdInput(owedUsd.toFixed(2));
-    setZigInput(owedZig.toFixed(2));
+    setZigInput(isNotice58 ? "0" : owedZig.toFixed(2));
     setSaved(false);
     setError("");
   }
@@ -97,7 +98,7 @@ export function PaymentTracker({
     setError("");
     setSaved(false);
     const parsedUsd = parsePaymentAmountDraft(usdInput);
-    const parsedZig = parsePaymentAmountDraft(zigInput);
+    const parsedZig = isNotice58 ? { valid: true as const, amount: 0 } : parsePaymentAmountDraft(zigInput);
     if (!parsedUsd.valid || !parsedZig.valid) {
       setError("Enter valid non-negative payment amounts.");
       return;
@@ -130,8 +131,13 @@ export function PaymentTracker({
         </div>
         <div className="flex items-center gap-3 text-xs text-ink-faint">
           <span>
-            Net due: <span className="font-mono text-ink">{money(owedUsd, "USD")}</span> /{" "}
-            <span className="font-mono text-ink">{money(owedZig, "ZIG")}</span>
+            Net due: <span className="font-mono text-ink">{money(owedUsd, "USD")}</span>
+            {!isNotice58 && (
+              <>
+                {" / "}
+                <span className="font-mono text-ink">{money(owedZig, "ZIG")}</span>
+              </>
+            )}
           </span>
           <button
             type="button"
@@ -143,7 +149,11 @@ export function PaymentTracker({
         </div>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-start">
+      <div
+        className={`mt-3 grid grid-cols-1 gap-3 sm:items-start ${
+          isNotice58 ? "sm:grid-cols-[1fr_auto]" : "sm:grid-cols-[1fr_1fr_auto]"
+        }`}
+      >
         <div>
           <Field
             label="USD paid"
@@ -159,24 +169,31 @@ export function PaymentTracker({
             className="tabular-nums"
           />
           <span className={`mt-1 block text-xs ${usdInfo.className}`}>{usdInfo.text}</span>
+          {isNotice58 && (
+            <span className="mt-0.5 block text-[11px] text-ink-faint">
+              Public Notice 58 fixed obligations are USD only.
+            </span>
+          )}
         </div>
 
-        <div>
-          <Field
-            label="ZiG paid"
-            type="number"
-            step="0.01"
-            min={0}
-            placeholder="0.00"
-            value={zigInput}
-            onChange={(e) => {
-              setZigInput(e.target.value);
-              setSaved(false);
-            }}
-            className="tabular-nums"
-          />
-          <span className={`mt-1 block text-xs ${zigInfo.className}`}>{zigInfo.text}</span>
-        </div>
+        {!isNotice58 && (
+          <div>
+            <Field
+              label="ZiG paid"
+              type="number"
+              step="0.01"
+              min={0}
+              placeholder="0.00"
+              value={zigInput}
+              onChange={(e) => {
+                setZigInput(e.target.value);
+                setSaved(false);
+              }}
+              className="tabular-nums"
+            />
+            <span className={`mt-1 block text-xs ${zigInfo.className}`}>{zigInfo.text}</span>
+          </div>
+        )}
 
         <div className="sm:pt-6">
           <Button

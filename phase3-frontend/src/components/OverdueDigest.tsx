@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { getBusinessPortfolioMetrics } from "@/lib/bankingWorkspace";
 import { money } from "@/lib/format";
+import { startOfDay } from "@/lib/qpdStatus";
 import { Business, QpdCalculationOut } from "@/lib/types";
-import { evaluatedQuarterObligations, splitObligations, startOfDay } from "@/lib/qpdStatus";
 
 export interface DigestItem {
   business: Business;
@@ -16,18 +17,17 @@ export function OverdueDigest({ items }: { items: DigestItem[] }) {
   const flagged = items
     .map(({ business, calculations }) => {
       if (calculations.length === 0) return null;
-      // Scoped to the most recent tax year this business has calculated -
-      // same scope the old logic used (it only ever looked at the latest
-      // calculation). Only quarters with their OWN record for that year
-      // ever count - a calculation for QPD3 can never flag QPD1/QPD2 as
-      // overdue unless QPD1/QPD2 were themselves calculated. See
-      // lib/qpdStatus.ts for the full root-cause explanation.
-      const taxYear = calculations[0].tax_year;
-      const { overdue } = splitObligations(evaluatedQuarterObligations(calculations, taxYear), today);
-      if (overdue.length === 0) return null;
-      const usdOwed = overdue.reduce((s, o) => s + o.usdBalance, 0);
-      const zigOwed = overdue.reduce((s, o) => s + o.zigBalance, 0);
-      return { business, usdOwed, zigOwed, count: overdue.length };
+      const metrics = getBusinessPortfolioMetrics(calculations, today);
+      if (metrics.overdueCount === 0) return null;
+      const isNotice58 =
+        business.special_qpd_case === "notice58_unregistered_trade" || metrics.notice58Only;
+      return {
+        business,
+        usdOwed: metrics.overdueUsd,
+        zigOwed: metrics.overdueZig,
+        count: metrics.overdueCount,
+        isNotice58,
+      };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
 
@@ -36,6 +36,7 @@ export function OverdueDigest({ items }: { items: DigestItem[] }) {
   const totalUsd = flagged.reduce((s, f) => s + f.usdOwed, 0);
   const totalZig = flagged.reduce((s, f) => s + f.zigOwed, 0);
   const totalInstalments = flagged.reduce((s, f) => s + f.count, 0);
+  const allNotice58 = flagged.every((f) => f.isNotice58);
   const worst = [...flagged].sort((a, b) => b.usdOwed - a.usdOwed)[0];
 
   return (
@@ -49,7 +50,9 @@ export function OverdueDigest({ items }: { items: DigestItem[] }) {
             <span className="font-display text-4xl leading-none text-[#F5F0E3] sm:text-5xl">
               {money(totalUsd, "USD")}
             </span>
-            <span className="font-mono text-lg text-[#F5F0E3]/65">{money(totalZig, "ZIG")}</span>
+            {!allNotice58 && (
+              <span className="font-mono text-lg text-[#F5F0E3]/65">{money(totalZig, "ZIG")}</span>
+            )}
           </div>
         </div>
         <span className="stamp-mark stamp-in shrink-0 !border-[#E2857A] !bg-[#E2857A]/15 !text-[#F2ACA3]">
@@ -66,7 +69,11 @@ export function OverdueDigest({ items }: { items: DigestItem[] }) {
           >
             <span>{f.business.name}</span>
             <span className="font-mono tabular-nums text-[#F5F0E3]/75">
-              {money(f.usdOwed, "USD")} / {money(f.zigOwed, "ZIG")}
+              {f.isNotice58
+                ? `${money(f.usdOwed, "USD")} (Notice 58)`
+                : f.usdOwed <= 0.005 && f.zigOwed > 0.005
+                  ? money(f.zigOwed, "ZIG")
+                  : `${money(f.usdOwed, "USD")} / ${money(f.zigOwed, "ZIG")}`}
             </span>
           </Link>
         ))}

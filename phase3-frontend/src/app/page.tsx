@@ -24,14 +24,14 @@ const FEATURES: { title: string; body: string }[] = [
   },
   {
     title: "A schedule you can hand to your accountant",
-    body: "Every calculation exports as a clean PDF summary, and payments you've confirmed carry forward automatically into the next quarter's numbers.",
+    body: "Every calculation produces TaRMS ITF12C copy sheets, live Excel working papers, and a clean PDF summary, while confirmed payments carry forward into the next quarter.",
   },
 ];
 
 const STEPS = [
   { n: "01", title: "Add a business", body: "Your entity's exchange rate, corporate tax rate, and AIDS levy rate — set once, editable per calculation." },
   { n: "02", title: "Enter this quarter", body: "USD and ZiG sales and expenses. Twelve C works out the cumulative instalment ZIMRA expects." },
-  { n: "03", title: "Confirm and file", body: "Download the PDF summary, pay ZIMRA, then confirm what actually went through so next quarter nets correctly." },
+  { n: "03", title: "Confirm and file", body: "Copy into TaRMS ITF12C or export Excel/PDF working papers, pay ZIMRA, then confirm what actually went through." },
 ];
 
 function LandingFooter() {

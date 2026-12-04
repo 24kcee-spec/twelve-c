@@ -43,8 +43,8 @@ export function QuarterStrip({
                 className="flex items-center gap-3 px-4 py-3 transition duration-150 hover:bg-surface-2 sm:gap-4"
               >
                 <span className="w-12 shrink-0 font-display text-base text-ink-faint sm:w-14">QPD{quarter}</span>
-                <span className="min-w-0 flex-1 text-sm text-ink-faint sm:w-44 sm:flex-none">
-                  {meta.short} · not yet calculated
+                <span className="min-w-0 flex-1 text-xs text-ink-faint sm:w-56 sm:flex-none sm:text-sm">
+                  Ret {meta.returnShort} · Pay {meta.short} · not yet calculated
                 </span>
                 <span className="hidden sm:block sm:flex-1" />
                 <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-brass">Calculate &rarr;</span>
@@ -58,6 +58,18 @@ export function QuarterStrip({
           const overdue = !paid && obligation.dueDate < today;
           const due = !paid && !overdue && obligation.dueDate >= today;
           const isSelected = calc.id === selected.id;
+          const isNotice58 = obligation.isNotice58;
+
+          const usdShown = paid ? obligation.usdOwed : obligation.usdBalance;
+          const zigShown = paid ? obligation.zigOwed : obligation.zigBalance;
+          const showZig =
+            !isNotice58 &&
+            (obligation.zigOwed > 0.005 || obligation.zigBalance > 0.005 || obligation.zigPaid > 0.005);
+          const zigPrimaryOnly =
+            showZig &&
+            obligation.usdOwed <= 0.005 &&
+            obligation.usdBalance <= 0.005 &&
+            obligation.usdPaid <= 0.005;
 
           let statusLabel = "Calculated";
           let statusClass = "text-zig";
@@ -83,10 +95,10 @@ export function QuarterStrip({
             >
               <span className="w-12 shrink-0 font-display text-base text-ink sm:w-14">QPD{quarter}</span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-4">
-                <span className="text-xs text-ink-faint sm:w-44 sm:shrink-0 sm:text-sm">
-                  {calc.result_json.rule_mode === "notice58_fixed_quarterly"
-                    ? `${meta.short} \u00B7 Notice 58 fixed`
-                    : `${meta.short} \u00B7 ${percent(calc.result_json.cumulative_percentage)} cumulative`}
+                <span className="text-xs text-ink-faint sm:w-56 sm:shrink-0 sm:text-sm">
+                  {isNotice58
+                    ? `Ret ${meta.returnShort} \u00B7 Pay ${meta.short} \u00B7 Notice 58 fixed`
+                    : `Ret ${meta.returnShort} \u00B7 Pay ${meta.short} \u00B7 ${percent(calc.result_json.cumulative_percentage)} cum.`}
                 </span>
                 <span className={`flex items-center gap-1.5 text-sm sm:flex-1 ${statusClass}`}>
                   {paid && (
@@ -104,12 +116,24 @@ export function QuarterStrip({
                 </span>
               </span>
               <span className="shrink-0 text-right font-mono tabular-nums">
-                <span className="block text-sm font-semibold text-ink">
-                  {paid ? money(obligation.usdOwed, "USD") : money(obligation.usdBalance, "USD")}
-                </span>
+                {zigPrimaryOnly ? (
+                  <span className="block text-sm font-semibold text-zig">{money(zigShown, "ZIG")}</span>
+                ) : (
+                  <>
+                    <span className="block text-sm font-semibold text-ink">{money(usdShown, "USD")}</span>
+                    {showZig && (
+                      <span className="block text-xs text-zig">{money(zigShown, "ZIG")}</span>
+                    )}
+                  </>
+                )}
                 {partial && (
                   <span className="block text-[11px] text-ink-faint">
-                    paid {money(obligation.usdPaid, "USD")}
+                    paid{" "}
+                    {zigPrimaryOnly
+                      ? money(obligation.zigPaid, "ZIG")
+                      : showZig && obligation.zigPaid > 0.005
+                        ? `${money(obligation.usdPaid, "USD")} / ${money(obligation.zigPaid, "ZIG")}`
+                        : money(obligation.usdPaid, "USD")}
                   </span>
                 )}
               </span>

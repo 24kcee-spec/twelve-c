@@ -634,6 +634,44 @@ export function findStaleCarryForwardQuarters(quarters: QuarterBreakdown[]): num
 }
 
 /**
+ * Detects stale carried-forward quarters directly from stored calculation records
+ * for a given tax year (using latest-created calculation per quarter).
+ */
+export function findStaleCarryForwardQuartersFromCalculations(
+  calculations: QpdCalculationOut[],
+  taxYear: number
+): number[] {
+  const latestByQuarter = new Map<number, QpdCalculationOut>();
+  for (const calc of calculations) {
+    if (calc.tax_year !== taxYear) continue;
+    const current = latestByQuarter.get(calc.quarter);
+    if (!current || Date.parse(calc.created_at) > Date.parse(current.created_at)) {
+      latestByQuarter.set(calc.quarter, calc);
+    }
+  }
+
+  const stale: number[] = [];
+  for (const [quarter, calc] of latestByQuarter) {
+    if (quarter <= 1) continue;
+    let priorUsd = 0;
+    let priorZig = 0;
+    for (const [prevQuarter, prev] of latestByQuarter) {
+      if (prevQuarter < quarter && prev.payment_confirmed_at !== null) {
+        priorUsd += prev.actual_usd_paid ?? 0;
+        priorZig += prev.actual_zig_paid ?? 0;
+      }
+    }
+    if (
+      Math.abs((calc.result_json.previous_paid_usd ?? 0) - priorUsd) > 0.02 ||
+      Math.abs((calc.result_json.previous_paid_zig ?? 0) - priorZig) > 0.02
+    ) {
+      stale.push(quarter);
+    }
+  }
+  return stale.sort((a, b) => a - b);
+}
+
+/**
  * Rebuilds a QpdCalculationCreate payload from a stored calculation without
  * passing previous_qpds_paid_*, letting the API auto-sum latest confirmed
  * prior-quarter payments.

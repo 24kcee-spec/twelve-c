@@ -14,6 +14,7 @@ export interface BusinessPortfolioMetrics {
   upcomingZig: number;
   unconfirmedCount: number;
   hasCalculations: boolean;
+  notice58Only: boolean;
   status: "overdue" | "attention" | "clear" | "empty";
 }
 
@@ -56,6 +57,7 @@ export function getBusinessPortfolioMetrics(
       upcomingZig: 0,
       unconfirmedCount: 0,
       hasCalculations: false,
+      notice58Only: false,
       status: "empty",
     };
   }
@@ -93,6 +95,10 @@ export function getBusinessPortfolioMetrics(
   if (overdueCount > 0) status = "overdue";
   else if (unconfirmedCount > 0 || upcomingCount > 0) status = "attention";
 
+  const notice58Only =
+    calculations.length > 0 &&
+    calculations.every((c) => c.result_json.rule_mode === "notice58_fixed_quarterly");
+
   return {
     overdueCount,
     overdueUsd: roundHalfUpCents(overdueUsd),
@@ -102,6 +108,7 @@ export function getBusinessPortfolioMetrics(
     upcomingZig: roundHalfUpCents(upcomingZig),
     unconfirmedCount,
     hasCalculations: true,
+    notice58Only,
     status,
   };
 }
@@ -220,7 +227,7 @@ export function buildCommandActions({
         title: `Reconciliation — ${currentBusiness.name}`,
         subtitle: "QPD payments confirmed versus amounts due",
         href: getBusinessViewHref(currentBusiness.id, "reconciliation"),
-        keywords: `reconciliation section 72 audit ${currentBusiness.name}`,
+        keywords: `reconciliation qpd compliance audit ${currentBusiness.name}`,
       },
       {
         id: `current-history-${currentBusiness.id}`,
@@ -312,7 +319,7 @@ export function buildCommandActions({
       subtitle: "ZIMRA business types, VAT & QPD rules",
       href: "/learn",
       shortcut: "G L",
-      keywords: "learn tax guide zimra rules public notice 71",
+      keywords: "learn tax guide zimra rules public notice 17 notice 36 notice 58 2026",
     },
     {
       id: "theme-light",

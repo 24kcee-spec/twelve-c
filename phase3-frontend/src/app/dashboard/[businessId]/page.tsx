@@ -16,28 +16,14 @@ import { downloadTaxSummaryPdf } from "@/lib/generatePdf";
 import { Badge, Button, Card, ChevronDown, ErrorNote, Eyebrow, TrashIcon } from "@/components/ui";
 import { api, extractApiErrorMessage } from "@/lib/api";
 import { extractTaxYears } from "@/lib/bankingWorkspace";
+import { SPECIAL_CASE_SHORT_LABELS, TAXPAYER_CATEGORY_SHORT_LABELS } from "@/lib/businessProfile";
 import { formatDateTime, money } from "@/lib/format";
-import { Business, QpdCalculationOut, SpecialQpdCase, TaxpayerCategory } from "@/lib/types";
-
-const CATEGORY_LABELS: Record<TaxpayerCategory, string> = {
-  company_or_trust: "Company / trust",
-  individual_trade: "Individual trade",
-  pension_fund: "Pension fund",
-  licensed_investor: "Licensed investor",
-  special_mining_lease: "Special mining lease",
-  mining_company_or_trust: "Mining company / trust",
-  boot_bot_operator: "BOOT / BOT operator",
-  industrial_park_developer: "Industrial park developer",
-  tourist_development_zone_operator: "TDZ operator",
-  manufacturing_exporter: "Manufacturing exporter",
-  special_economic_zone_operator: "SEZ operator",
-};
-
-const SPECIAL_CASE_LABELS: Partial<Record<SpecialQpdCase, string>> = {
-  migrated_transport_operator: "Migrated transport operator",
-  migrated_professional: "Migrated professional",
-  notice58_unregistered_trade: "Public Notice 58 fixed QPD",
-};
+import {
+  buildRecalculationCreatePayload,
+  findStaleCarryForwardQuartersFromCalculations,
+} from "@/lib/qpdPreview";
+import { groupCalculationsByYear, latestTaxYear } from "@/lib/qpdStatus";
+import { Business, QpdCalculationOut } from "@/lib/types";
 
 // This page used to also hold the "New QPD calculation" wizard, with
 // results squeezed into a sticky column beside it. That form now lives at
@@ -72,13 +58,16 @@ function BusinessContent({ businessId }: { businessId: string }) {
 
   const [expandedYears, setExpandedYears] = useState<Set<number>>(() => {
     const cachedCalcs = api.peekCalculations(businessId) ?? [];
-    return cachedCalcs.length > 0 ? new Set([cachedCalcs[0].tax_year]) : new Set();
+    const yr = latestTaxYear(cachedCalcs);
+    return yr !== null ? new Set([yr]) : new Set();
   });
   const yearsInitialized = useRef((api.peekCalculations(businessId) ?? []).length > 0);
   const [confirmingDeleteCalcId, setConfirmingDeleteCalcId] = useState<string | null>(null);
   const [deletingCalcId, setDeletingCalcId] = useState<string | null>(null);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [editBusinessOpen, setEditBusinessOpen] = useState(false);
+  const [syncingOverviewCarryForward, setSyncingOverviewCarryForward] = useState(false);
+  const [overviewSyncError, setOverviewSyncError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -101,9 +90,10 @@ function BusinessContent({ businessId }: { businessId: string }) {
         curr && cachedCalcs.some((c) => c.id === curr.id) ? curr : (cachedCalcs[0] ?? null)
       );
       if (cachedCalcs.length > 0) {
-        setExpandedYears(new Set([cachedCalcs[0].tax_year]));
+        const latestCachedYear = latestTaxYear(cachedCalcs) ?? cachedCalcs[0].tax_year;
+        setExpandedYears(new Set([latestCachedYear]));
         yearsInitialized.current = true;
-        void api.getCompliance(businessId, cachedCalcs[0].tax_year).catch(() => {});
+        void api.getCompliance(businessId, latestCachedYear).catch(() => {});
       } else {
         setExpandedYears(new Set());
         yearsInitialized.current = false;
@@ -131,7 +121,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
           return calcs[0] ?? null;
         });
         if (!yearsInitialized.current && calcs.length > 0) {
-          setExpandedYears(new Set([calcs[0].tax_year]));
+          setExpandedYears(new Set([latestTaxYear(calcs) ?? calcs[0].tax_year]));
           yearsInitialized.current = true;
         }
         if (calcs.length > 0) {
@@ -151,15 +141,18 @@ function BusinessContent({ businessId }: { businessId: string }) {
     };
   }, [businessId]);
 
-  const groupedCalculations = useMemo(() => {
-    const groups: { year: number; items: QpdCalculationOut[] }[] = [];
-    for (const c of calculations) {
-      const current = groups[groups.length - 1];
-      if (current && current.year === c.tax_year) current.items.push(c);
-      else groups.push({ year: c.tax_year, items: [c] });
-    }
-    return groups;
-  }, [calculations]);
+  const groupedCalculations = useMemo(
+    () => groupCalculationsByYear(calculations),
+    [calculations]
+  );
+
+  const overviewStaleQuarters = useMemo(
+    () =>
+      selected
+        ? findStaleCarryForwardQuartersFromCalculations(calculations, selected.tax_year)
+        : [],
+    [calculations, selected]
+  );
 
   const taxYears = useMemo(() => extractTaxYears(calculations), [calculations]);
   const latestCalculationId = calculations[0]?.id ?? null;
@@ -218,6 +211,57 @@ function BusinessContent({ businessId }: { businessId: string }) {
   async function onConfirmPayment(actualUsdPaid: number, actualZigPaid: number) {
     if (!selected) return;
     await onConfirmPaymentForCalc(selected.id, actualUsdPaid, actualZigPaid);
+  }
+
+  async function handleSyncOverviewCarryForward() {
+    if (!selected || overviewStaleQuarters.length === 0) return;
+    setSyncingOverviewCarryForward(true);
+    setOverviewSyncError("");
+    try {
+      const currentCalcs = await api.listCalculations(businessId, { force: true });
+      const latestInYear = new Map<number, QpdCalculationOut>();
+      for (const c of currentCalcs) {
+        if (c.tax_year !== selected.tax_year) continue;
+        const cur = latestInYear.get(c.quarter);
+        if (!cur || Date.parse(c.created_at) > Date.parse(cur.created_at)) {
+          latestInYear.set(c.quarter, c);
+        }
+      }
+      for (const quarterNum of overviewStaleQuarters) {
+        const existingCalc = latestInYear.get(quarterNum);
+        if (!existingCalc) continue;
+        const payload = buildRecalculationCreatePayload(existingCalc);
+        const created = await api.createCalculation(businessId, payload);
+        if (existingCalc.payment_confirmed_at !== null) {
+          await api.confirmActualPayment(businessId, created.id, {
+            actual_usd_paid: existingCalc.actual_usd_paid ?? 0,
+            actual_zig_paid: existingCalc.actual_zig_paid ?? 0,
+          });
+        }
+        if (existingCalc.id !== created.id) {
+          await api.deleteCalculation(businessId, existingCalc.id);
+        }
+        latestInYear.set(quarterNum, created);
+      }
+      const refreshedCalcs = await api.listCalculations(businessId, { force: true });
+      void api.getCompliance(businessId, selected.tax_year, { force: true }).catch(() => {});
+      setCalculations(refreshedCalcs);
+      setSelected((curr) =>
+        curr
+          ? (refreshedCalcs.find(
+              (c) => c.tax_year === curr.tax_year && c.quarter === curr.quarter
+            ) ??
+            refreshedCalcs[0] ??
+            null)
+          : (refreshedCalcs[0] ?? null)
+      );
+    } catch (err) {
+      setOverviewSyncError(
+        extractApiErrorMessage(err, "Couldn't sync carried-forward quarters.")
+      );
+    } finally {
+      setSyncingOverviewCarryForward(false);
+    }
   }
 
   async function handleDownloadOverviewExcel() {
@@ -313,9 +357,9 @@ function BusinessContent({ businessId }: { businessId: string }) {
           </Button>
         </div>
         <p className="mt-2 font-mono text-xs text-ink-faint sm:text-sm">
-          {CATEGORY_LABELS[business.taxpayer_category ?? "company_or_trust"]}
-          {SPECIAL_CASE_LABELS[business.special_qpd_case ?? "standard"]
-            ? ` · ${SPECIAL_CASE_LABELS[business.special_qpd_case ?? "standard"]}`
+          {TAXPAYER_CATEGORY_SHORT_LABELS[business.taxpayer_category ?? "company_or_trust"]}
+          {SPECIAL_CASE_SHORT_LABELS[business.special_qpd_case ?? "standard"]
+            ? ` · ${SPECIAL_CASE_SHORT_LABELS[business.special_qpd_case ?? "standard"]}`
             : ""}
           {" · "}
           ZiG {business.default_exchange_rate} / USD
@@ -403,6 +447,25 @@ function BusinessContent({ businessId }: { businessId: string }) {
             {tab === "overview" && (
               <div className="mt-6 space-y-6">
                 <NextPaymentDue calculations={calculations} taxYear={selected.tax_year} />
+                {overviewStaleQuarters.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
+                    <span>
+                      Prior-quarter payments changed after{" "}
+                      {overviewStaleQuarters.map((q) => `QPD${q}`).join(", ")}{" "}
+                      {overviewStaleQuarters.length === 1 ? "was" : "were"} calculated. Sync to
+                      recalculate carried-forward net due with your latest confirmed payments.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleSyncOverviewCarryForward}
+                      disabled={syncingOverviewCarryForward}
+                      className="shrink-0 rounded bg-danger px-2.5 py-1 text-xs font-semibold text-paper transition hover:bg-danger/90 disabled:opacity-50"
+                    >
+                      {syncingOverviewCarryForward ? "Syncing\u2026" : "Sync carried-forward due"}
+                    </button>
+                  </div>
+                )}
+                {overviewSyncError && <p className="text-xs text-danger">{overviewSyncError}</p>}
                 <QuarterStrip
                   businessId={businessId}
                   calculations={calculations}
@@ -599,7 +662,9 @@ function BusinessContent({ businessId }: { businessId: string }) {
                                         </span>
                                       </span>
                                       <span className="shrink-0 font-mono tabular-nums">
-                                        {money(c.result_json.total_tax_usd, "USD")}
+                                        {c.result_json.total_tax_usd <= 0.005 && c.result_json.total_tax_zig > 0.005
+                                          ? money(c.result_json.total_tax_zig, "ZIG")
+                                          : money(c.result_json.total_tax_usd, "USD")}
                                       </span>
                                     </button>
                                     <button

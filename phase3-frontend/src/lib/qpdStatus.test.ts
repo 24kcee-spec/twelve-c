@@ -151,4 +151,43 @@ test("parsePaymentAmountDraft accepts empty and non-negative inputs and rejects 
   assert.deepEqual(parsePaymentAmountDraft("Infinity"), { valid: false });
 });
 
+test("evaluatedQuarterObligations tracks return dates, payment dates, and Notice 58 flags", () => {
+  const n58Calc = makeCalc({
+    id: "n58-1",
+    quarter: 2,
+    result_json: {
+      ...makeCalc().result_json,
+      quarter: 2,
+      rule_mode: "notice58_fixed_quarterly",
+      net_payable_usd: 15000,
+      net_payable_zig: 0,
+    },
+  });
+  const [obligation] = evaluatedQuarterObligations([n58Calc], 2026);
+  assert.equal(obligation.returnShort, "20 Jun");
+  assert.equal(obligation.paymentShort, "25 Jun");
+  assert.equal(obligation.returnDate.getMonth(), 5);
+  assert.equal(obligation.returnDate.getDate(), 20);
+  assert.equal(obligation.isNotice58, true);
+});
+
+test("latestTaxYear picks the highest tax year regardless of creation order", async () => {
+  const { latestTaxYear, groupCalculationsByYear } = await import("./qpdStatus");
+  const c2026First = makeCalc({ id: "a", tax_year: 2026, created_at: "2026-03-10T10:00:00Z" });
+  const c2025Later = makeCalc({ id: "b", tax_year: 2025, created_at: "2026-04-01T10:00:00Z" });
+  const c2026Newest = makeCalc({ id: "c", tax_year: 2026, created_at: "2026-06-15T10:00:00Z" });
+
+  // Interleaved array as when a 2025 run is logged between two 2026 runs
+  assert.equal(latestTaxYear([c2025Later, c2026First]), 2026);
+  assert.equal(latestTaxYear([]), null);
+
+  const grouped = groupCalculationsByYear([c2026First, c2025Later, c2026Newest]);
+  assert.deepEqual(
+    grouped.map((g) => ({ year: g.year, ids: g.items.map((i) => i.id) })),
+    [
+      { year: 2026, ids: ["c", "a"] },
+      { year: 2025, ids: ["b"] },
+    ]
+  );
+});
 

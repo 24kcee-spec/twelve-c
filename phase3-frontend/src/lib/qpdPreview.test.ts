@@ -7,6 +7,7 @@ import {
   computeLiveQpdPreview,
   computePriorConfirmedPaid,
   findStaleCarryForwardQuarters,
+  findStaleCarryForwardQuartersFromCalculations,
   parseMonthlySalesCsv,
   resolveBroughtForwardTaxYear,
   resolveDefaultExchangeRatePrefill,
@@ -610,3 +611,43 @@ test("buildRecalculationCreatePayload preserves inputs and omits previous_qpds_p
   assert.equal("previous_qpds_paid_usd" in payload, false);
   assert.equal("previous_qpds_paid_zig" in payload, false);
 });
+
+test("findStaleCarryForwardQuartersFromCalculations detects Q2 needing sync after Q1 payment confirmation", () => {
+  const q1Confirmed = makeCalc({
+    id: "q1-c",
+    quarter: 1,
+    quarter_label: "QPD1",
+    actual_usd_paid: 1.29,
+    actual_zig_paid: 34.51,
+    payment_confirmed_at: "2026-03-25T10:00:00Z",
+    created_at: "2026-03-20T10:00:00Z",
+  });
+  const q2BeforeConfirm = makeCalc({
+    id: "q2-c",
+    quarter: 2,
+    quarter_label: "QPD2",
+    created_at: "2026-06-01T10:00:00Z",
+  });
+  assert.deepEqual(
+    findStaleCarryForwardQuartersFromCalculations([q1Confirmed, q2BeforeConfirm], 2026),
+    [2]
+  );
+
+  const q2AfterSync = makeCalc({
+    id: "q2-synced",
+    quarter: 2,
+    quarter_label: "QPD2",
+    input_json: {
+      ...q2BeforeConfirm.input_json,
+      quarter: 2,
+      previous_qpds_paid_usd: 1.29,
+      previous_qpds_paid_zig: 34.51,
+    },
+    created_at: "2026-06-02T10:00:00Z",
+  });
+  assert.deepEqual(
+    findStaleCarryForwardQuartersFromCalculations([q1Confirmed, q2BeforeConfirm, q2AfterSync], 2026),
+    []
+  );
+});
+

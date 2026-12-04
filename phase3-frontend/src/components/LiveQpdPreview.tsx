@@ -163,22 +163,27 @@ export function LiveQpdPreview({
             <span className="whitespace-nowrap text-ink-soft">{money(result.taxable_profit_zig, "ZIG")}</span>
           </span>
         </div>
+        {sportsAppliedUsd > 0 || sportsAppliedZig > 0 ? (
+          <div className="flex items-start justify-between gap-3 py-2">
+            <span className="text-ink-faint">Section 13C credit applied</span>
+            <span className="flex flex-col items-end font-mono tabular-nums text-ink">
+              <span>-{money(sportsAppliedUsd, "USD")}</span>
+              <span className="text-ink-soft">-{money(sportsAppliedZig, "ZIG")}</span>
+            </span>
+          </div>
+        ) : null}
         <div className="flex items-start justify-between gap-3 py-2">
-          <span className="text-ink-faint">Annual tax ({effectiveTaxRatePct.toFixed(2)}%)</span>
+          <span className="text-ink-faint">
+            Annual tax ({effectiveTaxRatePct.toFixed(2)}%
+            {sportsAppliedUsd > 0 || sportsAppliedZig > 0 ? ", net of 13C" : ""})
+          </span>
           <span className="flex flex-col items-end font-mono tabular-nums text-ink">
             <span className="whitespace-nowrap">{money(result.total_tax_usd, "USD")}</span>
             <span className="whitespace-nowrap text-ink-soft">{money(result.total_tax_zig, "ZIG")}</span>
           </span>
         </div>
-        {hasSportsCredit && (
+        {hasSportsCredit && (sportsCarryUsd > 0 || sportsCarryZig > 0 || sportsLossUsd > 0 || sportsLossZig > 0) && (
           <>
-            <div className="flex items-start justify-between gap-3 py-2">
-              <span className="text-ink-faint">Section 13C credit applied</span>
-              <span className="flex flex-col items-end font-mono tabular-nums text-ink">
-                <span>{money(sportsAppliedUsd, "USD")}</span>
-                <span className="text-ink-soft">{money(sportsAppliedZig, "ZIG")}</span>
-              </span>
-            </div>
             {(sportsCarryUsd > 0 || sportsCarryZig > 0) && (
               <div className="flex items-start justify-between gap-3 py-2">
                 <span className="text-ink-faint">Excess credit to carry forward</span>

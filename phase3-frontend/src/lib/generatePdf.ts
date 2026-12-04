@@ -149,9 +149,12 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   y = doc.lastAutoTable.finalY + 24;
 
   // --- Adjusted computation & instalment reconciliation ---
-  const hasSportsCredit =
-    (r.sports_credit_applied_usd ?? 0) > 0 ||
-    (r.sports_credit_applied_zig ?? 0) > 0 ||
+  const sportsAppliedUsd = r.sports_credit_applied_usd ?? 0;
+  const sportsAppliedZig = r.sports_credit_applied_zig ?? 0;
+  const grossItUsd = Math.round((r.tax_payable_usd + sportsAppliedUsd) * 100) / 100;
+  const grossItZig = Math.round((r.tax_payable_zig + sportsAppliedZig) * 100) / 100;
+  const hasSportsApplied = sportsAppliedUsd > 0 || sportsAppliedZig > 0;
+  const hasSportsCarryOrLoss =
     (r.sports_credit_carried_forward_usd ?? 0) > 0 ||
     (r.sports_credit_carried_forward_zig ?? 0) > 0 ||
     (r.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
@@ -159,24 +162,33 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
 
   const computationRows: string[][] = isNotice58
     ? [
-        ["Fixed quarterly obligation", money(notice58PerQuarterUsd, IS_USD), money(0, IS_ZIG)],
-        ["Annual fixed obligation (4 QPDs)", money(r.total_tax_usd, IS_USD), money(0, IS_ZIG)],
-        [`Cumulative obligation through Q${r.quarter}`, money(r.cumulative_due_usd, IS_USD), money(0, IS_ZIG)],
-        ["Less confirmed prior QPDs paid", money(r.previous_paid_usd, IS_USD), money(0, IS_ZIG)],
+        ["Fixed quarterly obligation", money(notice58PerQuarterUsd, IS_USD), "\u2014"],
+        ["Annual fixed obligation (4 QPDs)", money(r.total_tax_usd, IS_USD), "\u2014"],
+        [`Cumulative obligation through Q${r.quarter}`, money(r.cumulative_due_usd, IS_USD), "\u2014"],
+        ["Less confirmed prior QPDs paid", money(r.previous_paid_usd, IS_USD), "\u2014"],
       ]
     : [
         ["Adjusted income", money(r.adjusted_income_usd, IS_USD), money(r.adjusted_income_zig, IS_ZIG)],
         ["Adjusted deductions", money(r.adjusted_deductions_usd, IS_USD), money(r.adjusted_deductions_zig, IS_ZIG)],
         ["Taxable profit", money(r.taxable_profit_usd, IS_USD), money(r.taxable_profit_zig, IS_ZIG)],
-        ...(hasSportsCredit
+        ...(hasSportsApplied
           ? [
-              ["Section 13C credit applied", money(r.sports_credit_applied_usd ?? 0, IS_USD), money(r.sports_credit_applied_zig ?? 0, IS_ZIG)],
-              ["Excess Section 13C credit to carry forward", money(r.sports_credit_carried_forward_usd ?? 0, IS_USD), money(r.sports_credit_carried_forward_zig ?? 0, IS_ZIG)],
-              ["Section 13C credit added to assessed loss", money(r.sports_credit_added_to_assessed_loss_usd ?? 0, IS_USD), money(r.sports_credit_added_to_assessed_loss_zig ?? 0, IS_ZIG)],
+              ["Gross income tax (before Section 13C)", money(grossItUsd, IS_USD), money(grossItZig, IS_ZIG)],
+              ["Less Section 13C credit applied", money(sportsAppliedUsd, IS_USD), money(sportsAppliedZig, IS_ZIG)],
             ]
           : []),
-        ["Tax payable", money(r.tax_payable_usd, IS_USD), money(r.tax_payable_zig, IS_ZIG)],
+        [hasSportsApplied ? "Net tax payable (after Section 13C)" : "Tax payable", money(r.tax_payable_usd, IS_USD), money(r.tax_payable_zig, IS_ZIG)],
         ["AIDS levy", money(r.aids_levy_usd, IS_USD), money(r.aids_levy_zig, IS_ZIG)],
+        ...(hasSportsCarryOrLoss
+          ? [
+              ...((r.sports_credit_carried_forward_usd ?? 0) > 0 || (r.sports_credit_carried_forward_zig ?? 0) > 0
+                ? [["Excess Section 13C credit to carry forward", money(r.sports_credit_carried_forward_usd ?? 0, IS_USD), money(r.sports_credit_carried_forward_zig ?? 0, IS_ZIG)]]
+                : []),
+              ...((r.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 || (r.sports_credit_added_to_assessed_loss_zig ?? 0) > 0
+                ? [["Section 13C credit added to assessed loss", money(r.sports_credit_added_to_assessed_loss_usd ?? 0, IS_USD), money(r.sports_credit_added_to_assessed_loss_zig ?? 0, IS_ZIG)]]
+                : []),
+            ]
+          : []),
         ["Total tax due (annual)", money(r.total_tax_usd, IS_USD), money(r.total_tax_zig, IS_ZIG)],
         [`Cumulative target (${percent(r.cumulative_percentage)})`, money(r.cumulative_due_usd, IS_USD), money(r.cumulative_due_zig, IS_ZIG)],
         ["Less confirmed prior QPDs paid", money(r.previous_paid_usd, IS_USD), money(r.previous_paid_zig, IS_ZIG)],
@@ -188,9 +200,9 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
-    head: [[isNotice58 ? "Public Notice 58 obligation" : "Adjusted computation", "USD", "ZiG"]],
+    head: [[isNotice58 ? "Public Notice 58 obligation (USD only)" : "Adjusted computation", "USD", "ZiG"]],
     body: computationRows,
-    foot: [["Net payable now", money(r.net_payable_usd, IS_USD), money(r.net_payable_zig, IS_ZIG)]],
+    foot: [["Net payable now", money(r.net_payable_usd, IS_USD), isNotice58 ? "\u2014" : money(r.net_payable_zig, IS_ZIG)]],
     theme: "plain",
     styles: bodyStyles,
     headStyles: sectionHeadStyles,
@@ -212,7 +224,7 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   const scheduleRows = r.schedule.map((inst, i) => {
     const usdBalance = inst.usd_balance ?? inst.usd - (inst.usd_paid ?? 0);
     const zigBalance = inst.zig_balance ?? inst.zig - (inst.zig_paid ?? 0);
-    const paid = usdBalance <= 0.01 && zigBalance <= 0.01;
+    const paid = isNotice58 ? usdBalance <= 0.01 : usdBalance <= 0.01 && zigBalance <= 0.01;
     const retDate = inst.return_date ?? RETURN_DATES[i] ?? "";
     const payDate = DUE_DATES[i] ?? inst.label;
     const itUsd = inst.income_tax_usd ?? Math.round(inst.usd * taxRatio * 100) / 100;
@@ -227,9 +239,13 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
         ? money(inst.usd, IS_USD)
         : `${money(inst.usd, IS_USD)}\n(IT ${money(itUsd, IS_USD)} + AL ${money(alUsd, IS_USD)})`,
       isNotice58
-        ? money(inst.zig, IS_ZIG)
+        ? "\u2014"
         : `${money(inst.zig, IS_ZIG)}\n(IT ${money(itZig, IS_ZIG)} + AL ${money(alZig, IS_ZIG)})`,
-      paid ? "Paid" : `${money(usdBalance, IS_USD)} / ${money(zigBalance, IS_ZIG)}`,
+      paid
+        ? "Paid"
+        : isNotice58
+          ? money(usdBalance, IS_USD)
+          : `${money(usdBalance, IS_USD)} / ${money(zigBalance, IS_ZIG)}`,
     ];
   });
 

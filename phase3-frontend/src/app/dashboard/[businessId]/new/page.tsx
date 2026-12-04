@@ -12,6 +12,7 @@ import { LiveQpdPreview } from "@/components/LiveQpdPreview";
 import { MonthlyIncomeCalculator, MonthlyIncomeHandle } from "@/components/MonthlyIncomeCalculator";
 import { Button, Card, ErrorNote, Eyebrow, Field } from "@/components/ui";
 import { api, extractApiErrorMessage } from "@/lib/api";
+import { SPECIAL_CASE_SHORT_LABELS, TAXPAYER_CATEGORY_SHORT_LABELS } from "@/lib/businessProfile";
 import { useBusinessData } from "@/lib/useBusinessData";
 import { formatDateTime, money } from "@/lib/format";
 import { getTaxRules, resolveTaxpayerTaxRate } from "@/lib/zimraMath";
@@ -694,6 +695,18 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
           <div>
             <Eyebrow>{business ? business.name : "Loading\u2026"}</Eyebrow>
             <h1 className="mt-0.5 font-display text-2xl text-ink sm:text-3xl">{pageTitle}</h1>
+            {business && (
+              <p className="mt-1.5 font-mono text-xs text-ink-faint">
+                {TAXPAYER_CATEGORY_SHORT_LABELS[business.taxpayer_category ?? "company_or_trust"]}
+                {SPECIAL_CASE_SHORT_LABELS[business.special_qpd_case ?? "standard"]
+                  ? ` · ${SPECIAL_CASE_SHORT_LABELS[business.special_qpd_case ?? "standard"]}`
+                  : ""}
+                {" · "}
+                {business.special_qpd_case === "notice58_unregistered_trade"
+                  ? "Fixed USD per QPD"
+                  : `${Number(((taxRatePct ?? (business.default_tax_rate ?? 0.25) * 100)).toFixed(2))}% tax + ${Number(((aidsLevyPct ?? (business.default_aids_levy_rate ?? 0.03) * 100)).toFixed(2))}% AIDS levy`}
+              </p>
+            )}
           </div>
           <Link
             href={`/dashboard/${businessId}`}

@@ -32,12 +32,12 @@ function Row({
 }: {
   label: string;
   usd: number;
-  zig: number;
+  zig: number | null;
   strong?: boolean;
   muted?: boolean;
 }) {
   const usdAnim = useCountUp(usd);
-  const zigAnim = useCountUp(zig);
+  const zigAnim = useCountUp(zig ?? 0);
   return (
     <div
       className={`flex items-center justify-between py-2.5 text-sm ${
@@ -51,8 +51,8 @@ function Row({
         <span className={`w-20 whitespace-nowrap text-right text-brass sm:w-24 ${strong ? "font-semibold" : ""}`}>
           {money(usdAnim, "USD")}
         </span>
-        <span className={`w-32 whitespace-nowrap text-right text-zig sm:w-36 ${strong ? "font-semibold" : ""}`}>
-          {money(zigAnim, "ZIG")}
+        <span className={`w-28 whitespace-nowrap text-right text-zig sm:w-36 ${strong ? "font-semibold" : ""}`}>
+          {zig === null ? "\u2014" : money(zigAnim, "ZIG")}
         </span>
       </div>
     </div>
@@ -185,9 +185,13 @@ export function ResultsPanel({
         ? "50_50_basis"
         : "currency_of_trade");
   const isNotice58 = ruleMode === "notice58_fixed_quarterly";
+  const sportsAppliedUsd = result.sports_credit_applied_usd ?? 0;
+  const sportsAppliedZig = result.sports_credit_applied_zig ?? 0;
+  const hasSportsApplied = sportsAppliedUsd > 0 || sportsAppliedZig > 0;
+  const grossItUsd = Math.round((result.tax_payable_usd + sportsAppliedUsd) * 100) / 100;
+  const grossItZig = Math.round((result.tax_payable_zig + sportsAppliedZig) * 100) / 100;
   const hasSportsCredit =
-    (result.sports_credit_applied_usd ?? 0) > 0 ||
-    (result.sports_credit_applied_zig ?? 0) > 0 ||
+    hasSportsApplied ||
     (result.sports_credit_carried_forward_usd ?? 0) > 0 ||
     (result.sports_credit_carried_forward_zig ?? 0) > 0 ||
     (result.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
@@ -196,13 +200,13 @@ export function ResultsPanel({
   const whtUsd = input?.withholding_credits_usd ?? 0;
   const whtZig = input?.withholding_credits_zig ?? 0;
 
-  // Effective rates, derived from actual figures or stored input_json rather
-  // than hardcoded — stays accurate across 0%/15%/17.5%/20%/25% regimes.
+  // Effective rates, derived from actual figures (gross of Section 13C) or
+  // stored input_json — stays accurate across 0%/15%/17.5%/20%/25% regimes.
   const taxRatePct =
     result.taxable_profit_usd > 0
-      ? (result.tax_payable_usd / result.taxable_profit_usd) * 100
+      ? (grossItUsd / result.taxable_profit_usd) * 100
       : result.taxable_profit_zig > 0
-        ? (result.tax_payable_zig / result.taxable_profit_zig) * 100
+        ? (grossItZig / result.taxable_profit_zig) * 100
         : input?.tax_rate !== undefined
           ? input.tax_rate * 100
           : null;
@@ -278,16 +282,22 @@ export function ResultsPanel({
         <div className="px-4 py-3 sm:px-5 sm:py-4">
           <div className="text-xs text-ink-faint">Net payable, ZiG</div>
           <div className="mt-1 font-display text-2xl font-medium tabular-nums text-zig">
-            {money(result.net_payable_zig, "ZIG")}
+            {isNotice58 ? "\u2014" : money(result.net_payable_zig, "ZIG")}
           </div>
           <div className="mt-1 font-mono text-[11px] tabular-nums text-ink-faint">
-            Paid: {money(paidZig, "ZIG")}
-            {!confirmed ? (
-              <span className="text-danger"> &middot; unpaid</span>
-            ) : currentBalanceZig > 0.005 ? (
-              <span className="text-danger"> &middot; {money(currentBalanceZig, "ZIG")} owing</span>
+            {isNotice58 ? (
+              <span>USD-only fixed regime</span>
             ) : (
-              <span className="text-seal"> &middot; settled</span>
+              <>
+                Paid: {money(paidZig, "ZIG")}
+                {!confirmed ? (
+                  <span className="text-danger"> &middot; unpaid</span>
+                ) : currentBalanceZig > 0.005 ? (
+                  <span className="text-danger"> &middot; {money(currentBalanceZig, "ZIG")} owing</span>
+                ) : (
+                  <span className="text-seal"> &middot; settled</span>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -339,27 +349,27 @@ export function ResultsPanel({
                 <span>Line item</span>
                 <div className="flex shrink-0 gap-3 sm:gap-6">
                   <span className="w-20 text-right sm:w-24">USD</span>
-                  <span className="w-32 text-right sm:w-36">ZiG</span>
+                  <span className="w-28 text-right sm:w-36">{isNotice58 ? "ZiG (n/a)" : "ZiG"}</span>
                 </div>
               </div>
               {isNotice58 ? (
                 <div>
                   <SectionLabel>Public Notice 58 fixed assessment</SectionLabel>
-                  <Row label="Fixed quarterly charge" usd={notice58PerQuarterUsd} zig={0} />
+                  <Row label="Fixed quarterly charge" usd={notice58PerQuarterUsd} zig={null} />
                   <Row
                     label="Annual fixed obligation (4 QPDs)"
                     usd={result.total_tax_usd}
-                    zig={0}
+                    zig={null}
                     muted
                   />
                   <SectionLabel>Instalment reconciliation</SectionLabel>
                   <Row
                     label={`Cumulative obligation through Q${result.quarter}`}
                     usd={result.cumulative_due_usd}
-                    zig={0}
+                    zig={null}
                   />
-                  <Row label="Less confirmed prior paid" usd={result.previous_paid_usd} zig={0} muted />
-                  <Row label="Net payable now" usd={result.net_payable_usd} zig={0} strong />
+                  <Row label="Less confirmed prior paid" usd={result.previous_paid_usd} zig={null} muted />
+                  <Row label="Net payable now" usd={result.net_payable_usd} zig={null} strong />
                 </div>
               ) : (
                 <div>
@@ -374,36 +384,53 @@ export function ResultsPanel({
                   />
                   <SectionLabel>Computation</SectionLabel>
                   <Row label="Taxable profit" usd={result.taxable_profit_usd} zig={result.taxable_profit_zig} strong />
-                  {hasSportsCredit && (
+                  {hasSportsApplied && (
                     <>
                       <Row
-                        label="Section 13C credit applied"
-                        usd={result.sports_credit_applied_usd ?? 0}
-                        zig={result.sports_credit_applied_zig ?? 0}
+                        label={
+                          taxRatePct !== null
+                            ? `Gross income tax (${fmtRatePct(taxRatePct)})`
+                            : "Gross income tax"
+                        }
+                        usd={grossItUsd}
+                        zig={grossItZig}
                         muted
                       />
-                      {((result.sports_credit_carried_forward_usd ?? 0) > 0 ||
-                        (result.sports_credit_carried_forward_zig ?? 0) > 0) && (
-                        <Row
-                          label="Section 13C excess credit c/f"
-                          usd={result.sports_credit_carried_forward_usd ?? 0}
-                          zig={result.sports_credit_carried_forward_zig ?? 0}
-                          muted
-                        />
-                      )}
-                      {((result.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
-                        (result.sports_credit_added_to_assessed_loss_zig ?? 0) > 0) && (
-                        <Row
-                          label="Section 13C added to assessed loss"
-                          usd={result.sports_credit_added_to_assessed_loss_usd ?? 0}
-                          zig={result.sports_credit_added_to_assessed_loss_zig ?? 0}
-                          muted
-                        />
-                      )}
+                      <Row
+                        label="Less Section 13C credit applied"
+                        usd={sportsAppliedUsd}
+                        zig={sportsAppliedZig}
+                        muted
+                      />
                     </>
                   )}
-                  <Row label="Tax payable" usd={result.tax_payable_usd} zig={result.tax_payable_zig} muted />
+                  <Row
+                    label={hasSportsApplied ? "Net tax payable (after 13C)" : "Tax payable"}
+                    usd={result.tax_payable_usd}
+                    zig={result.tax_payable_zig}
+                    muted
+                  />
                   <Row label="AIDS levy" usd={result.aids_levy_usd} zig={result.aids_levy_zig} muted />
+                  {hasSportsCredit &&
+                    ((result.sports_credit_carried_forward_usd ?? 0) > 0 ||
+                      (result.sports_credit_carried_forward_zig ?? 0) > 0) && (
+                      <Row
+                        label="Section 13C excess credit c/f"
+                        usd={result.sports_credit_carried_forward_usd ?? 0}
+                        zig={result.sports_credit_carried_forward_zig ?? 0}
+                        muted
+                      />
+                    )}
+                  {hasSportsCredit &&
+                    ((result.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
+                      (result.sports_credit_added_to_assessed_loss_zig ?? 0) > 0) && (
+                      <Row
+                        label="Section 13C added to assessed loss"
+                        usd={result.sports_credit_added_to_assessed_loss_usd ?? 0}
+                        zig={result.sports_credit_added_to_assessed_loss_zig ?? 0}
+                        muted
+                      />
+                    )}
                   <Row label="Total tax due (annual)" usd={result.total_tax_usd} zig={result.total_tax_zig} strong />
                   <SectionLabel>Instalment reconciliation</SectionLabel>
                   <Row
@@ -582,11 +609,15 @@ export function ResultsPanel({
                             )}
                           </td>
                           <td className="py-2.5 pr-3 text-right align-top tabular-nums">
-                            <div className="font-medium text-zig">{money(row.amountZig, "ZIG")}</div>
-                            {!isNotice58 && (
-                              <div className="text-[11px] text-ink-faint">
-                                {money(row.incomeTaxZig, "ZIG")} + {money(row.aidsLevyZig, "ZIG")}
-                              </div>
+                            {isNotice58 ? (
+                              <span className="text-ink-faint">{"\u2014"}</span>
+                            ) : (
+                              <>
+                                <div className="font-medium text-zig">{money(row.amountZig, "ZIG")}</div>
+                                <div className="text-[11px] text-ink-faint">
+                                  {money(row.incomeTaxZig, "ZIG")} + {money(row.aidsLevyZig, "ZIG")}
+                                </div>
+                              </>
                             )}
                           </td>
                           <td className={`py-2.5 pl-3 align-top ${meta.className}`}>
@@ -622,7 +653,72 @@ export function ResultsPanel({
                 </button>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="space-y-2 sm:hidden">
+                {tarmsSheet.rows.map((row) => {
+                  const usdKey = `${row.id}:usd`;
+                  const zigKey = `${row.id}:zig`;
+                  return (
+                    <div
+                      key={row.id}
+                      className={`rounded border p-3 ${
+                        row.emphasis
+                          ? "border-ink bg-surface-2/60"
+                          : "border-line bg-paper/40"
+                      }`}
+                    >
+                      <div className="flex items-baseline gap-2 text-sm">
+                        <span className="font-mono text-[10px] font-semibold text-ink-faint">
+                          {row.boxCode}
+                        </span>
+                        <span className={row.emphasis ? "font-semibold text-ink" : "text-ink-soft"}>
+                          {row.label}
+                        </span>
+                      </div>
+                      {row.hint && (
+                        <div className="mt-1 text-[11px] text-ink-faint">{row.hint}</div>
+                      )}
+                      <div className="mt-2.5 grid grid-cols-1 gap-2">
+                        <div className="flex items-center justify-between gap-2 rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-xs tabular-nums">
+                          <div className="min-w-0">
+                            <span className="block text-[10px] text-ink-faint">USD</span>
+                            <span className="block truncate font-semibold text-brass">
+                              {money(row.usd, "USD")}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Copy ${row.label} USD`}
+                            onClick={() => handleCopyValue(usdKey, row.usdCopyValue)}
+                            className="shrink-0 rounded border border-line bg-paper px-1.5 py-0.5 text-[10px] font-semibold text-ink-faint transition hover:border-ink hover:text-ink"
+                          >
+                            {copiedKey === usdKey ? "Copied" : "Copy"}
+                          </button>
+                        </div>
+                        {!tarmsSheet.isNotice58 && (
+                          <div className="flex items-center justify-between gap-2 rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-xs tabular-nums">
+                            <div className="min-w-0">
+                              <span className="block text-[10px] text-ink-faint">ZiG</span>
+                              <span className="block truncate font-semibold text-zig">
+                                {money(row.zig, "ZIG")}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`Copy ${row.label} ZiG`}
+                              onClick={() => handleCopyValue(zigKey, row.zigCopyValue)}
+                              className="shrink-0 rounded border border-line bg-paper px-1.5 py-0.5 text-[10px] font-semibold text-ink-faint transition hover:border-ink hover:text-ink"
+                            >
+                              {copiedKey === zigKey ? "Copied" : "Copy"}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden overflow-x-auto sm:block">
                 <table className="w-full min-w-[520px] border-collapse text-sm">
                   <thead>
                     <tr className="border-b border-ink/15 text-left text-xs text-ink-faint">
