@@ -269,26 +269,15 @@ export function buildCommandActions({
     );
   }
 
-  actions.push(
-    {
-      id: "nav-dashboard",
-      group: "Navigation",
-      title: "All businesses (Dashboard)",
-      subtitle: "Portfolio overview, filters, and due alerts",
-      href: "/dashboard",
-      shortcut: "G D",
-      keywords: "dashboard home portfolio businesses",
-    },
-    {
-      id: "nav-integrations",
-      group: "Navigation",
-      title: "Plugins & Integrations",
-      subtitle: "Link Vercel, Render, Neon & TinyFish",
-      href: "/integrations",
-      shortcut: "G P",
-      keywords: "plugins integrations vercel render neon tinyfish deploy database",
-    }
-  );
+  actions.push({
+    id: "nav-dashboard",
+    group: "Navigation",
+    title: "All businesses (Dashboard)",
+    subtitle: "Portfolio overview, filters, and due alerts",
+    href: "/dashboard",
+    shortcut: "G D",
+    keywords: "dashboard home portfolio businesses",
+  });
 
   if (!isStudyGuest) {
     actions.push({
