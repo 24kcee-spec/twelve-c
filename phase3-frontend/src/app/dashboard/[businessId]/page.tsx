@@ -380,7 +380,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
         {selected ? (
           <>
             <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-b border-line">
-              <div role="tablist" aria-label="Business views" className="flex gap-6">
+              <div role="tablist" aria-label="Business views" className="flex max-w-full gap-6 overflow-x-auto scrollbar-thin">
                 {(
                   [
                     { id: "overview", label: "Overview" },
@@ -394,7 +394,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
                     role="tab"
                     aria-selected={tab === t.id}
                     onClick={() => setTab(t.id)}
-                    className={`-mb-px inline-flex items-center gap-2 whitespace-nowrap border-b-2 pb-2.5 text-sm font-medium transition duration-150 ${
+                    className={`-mb-px inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 pb-2.5 text-sm font-medium transition duration-150 ${
                       tab === t.id
                         ? "border-seal text-ink"
                         : "border-transparent text-ink-faint hover:text-ink-soft"
@@ -606,6 +606,23 @@ function BusinessContent({ businessId }: { businessId: string }) {
                               const isSelected = selected?.id === c.id;
                               const isLatest = c.id === latestCalculationId;
                               const isConfirming = confirmingDeleteCalcId === c.id;
+                              const paidUsd = c.payment_confirmed_at ? (c.actual_usd_paid ?? 0) : 0;
+                              const paidZig = c.payment_confirmed_at ? (c.actual_zig_paid ?? 0) : 0;
+                              const balanceUsd = Math.max(0, c.result_json.net_payable_usd - paidUsd);
+                              const balanceZig = Math.max(0, c.result_json.net_payable_zig - paidZig);
+                              const noTaxDue = c.result_json.net_payable_usd <= 0.01 && c.result_json.net_payable_zig <= 0.01;
+                              const paymentState = noTaxDue
+                                ? "Nil due"
+                                : !c.payment_confirmed_at
+                                  ? "Not recorded"
+                                  : balanceUsd <= 0.01 && balanceZig <= 0.01
+                                    ? "Paid"
+                                    : "Part paid";
+                              const paymentTone = noTaxDue || paymentState === "Paid"
+                                ? "bg-seal-soft text-seal"
+                                : paymentState === "Part paid"
+                                  ? "bg-zig-soft text-zig"
+                                  : "bg-surface-2 text-ink-faint";
 
                               if (isConfirming) {
                                 return (
@@ -652,8 +669,10 @@ function BusinessContent({ businessId }: { businessId: string }) {
                                       className="flex min-w-0 flex-1 items-center justify-between gap-3 px-3 py-2 text-left"
                                     >
                                       <span className="flex min-w-0 flex-col items-start">
-                                        <span className="flex items-center gap-2">
-                                          <span className="truncate">{c.quarter_label}</span>
+                                        <span className="flex flex-wrap items-center gap-2">
+                                          <span className="truncate">{c.quarter_label}</span><span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${paymentTone}`}>
+                                            {paymentState}
+                                          </span>
                                           {isLatest && <Badge>Latest</Badge>}
                                           {isSelected && <Badge variant="outline">Viewing</Badge>}
                                         </span>

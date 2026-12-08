@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Badge, Button, Card, Disclosure, Eyebrow, SectionHeading } from "@/components/ui";
 import { PublicHeader } from "@/components/PublicHeader";
 import { ContextualBackNav } from "@/components/PageBreadcrumb";
+import { InPageNavigation } from "@/components/InPageNavigation";
 
 export const metadata = { title: "Documentation | Twelve C" };
 
@@ -151,19 +152,9 @@ export default function TutorialPage() {
           ZIMRA&apos;s own ITF12C figures.
         </p>
 
-        <nav aria-label="On this page" className="mt-8 flex flex-wrap gap-2">
-          {SECTIONS.map((s) => (
-            <a
-              key={s.id}
-              href={`#${s.id}`}
-              className="rounded-md border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink-soft transition duration-150 hover:border-seal hover:text-ink"
-            >
-              {s.label}
-            </a>
-          ))}
-        </nav>
+        <InPageNavigation sections={SECTIONS} />
 
-        <section id="who" className="mt-12 scroll-mt-6">
+        <section id="who" className="mt-12 scroll-mt-28">
           <SectionHeading n="01" title="Who must pay QPDs" />
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-soft">
             Every registered company, Private Business Corporation, and any
@@ -189,7 +180,7 @@ export default function TutorialPage() {
           </Card>
         </section>
 
-        <section id="inputs" className="mt-12 scroll-mt-6">
+        <section id="inputs" className="mt-12 scroll-mt-28">
           <SectionHeading n="02" title="What you enter" />
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-soft">
             Five inputs feed every calculation. Set the first once per
@@ -210,7 +201,7 @@ export default function TutorialPage() {
           </div>
         </section>
 
-        <section id="method" className="mt-12 scroll-mt-6">
+        <section id="method" className="mt-12 scroll-mt-28">
           <SectionHeading n="03" title="How it's calculated" />
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-soft">
             Four steps, run in order, every time. Expand any step for the
@@ -237,7 +228,7 @@ export default function TutorialPage() {
           </div>
         </section>
 
-        <section id="dates" className="mt-12 scroll-mt-6">
+        <section id="dates" className="mt-12 scroll-mt-28">
           <SectionHeading n="04" title="QPD dates" />
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-soft">
             A running cumulative target, not four equal chunks. Each
@@ -270,7 +261,7 @@ export default function TutorialPage() {
           </div>
         </section>
 
-        <section id="example" className="mt-12 scroll-mt-6">
+        <section id="example" className="mt-12 scroll-mt-28">
           <SectionHeading n="05" title="Worked example" />
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-soft">
             A complete calculation from raw inputs to the final schedule,
@@ -353,7 +344,7 @@ export default function TutorialPage() {
           </div>
         </section>
 
-        <section id="mistakes" className="mt-12 scroll-mt-6">
+        <section id="mistakes" className="mt-12 scroll-mt-28">
           <SectionHeading n="06" title="Common mistakes" />
           <Card className="mt-4 border-danger/30">
             <ul className="space-y-2.5 text-sm leading-relaxed text-ink-soft">
@@ -367,7 +358,7 @@ export default function TutorialPage() {
           </Card>
         </section>
 
-        <section id="faq" className="mt-12 scroll-mt-6">
+        <section id="faq" className="mt-12 scroll-mt-28">
           <SectionHeading n="07" title="Frequently asked questions" />
           <Card className="mt-4">
             {FAQ.map((item) => (
