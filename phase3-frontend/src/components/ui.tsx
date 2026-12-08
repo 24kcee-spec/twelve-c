@@ -108,7 +108,7 @@ export function SectionHeading({ n, title }: { n: string; title: string }) {
 export function ErrorNote({ children }: { children: React.ReactNode }) {
   if (!children) return null;
   return (
-    <div className="rounded border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+    <div role="alert" className="rounded border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
       {children}
     </div>
   );
@@ -390,17 +390,24 @@ export function Modal({
   children: ReactNode;
   className?: string;
 }) {
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!open) return;
+    const prevFocused = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panelRef.current?.focus();
+
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     document.addEventListener("keydown", onKeyDown);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = prevOverflow;
+      prevFocused?.focus?.();
     };
   }, [open, onClose]);
 
@@ -412,12 +419,18 @@ export function Modal({
       className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-ink/50 px-4 py-10"
     >
       <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        aria-label={!title ? "Dialog" : undefined}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={`letterhead w-full max-w-lg rounded-lg border border-line bg-surface p-6 shadow-card-raised ${className}`}
+        className={`letterhead w-full max-w-lg rounded-lg border border-line bg-surface p-6 shadow-card-raised outline-none ${className}`}
       >
         {title && (
           <div className="mb-4 flex items-center justify-between gap-4">
-            <h2 className="font-display text-lg text-ink">{title}</h2>
+            <h2 id={titleId} className="font-display text-lg text-ink">{title}</h2>
             <button
               type="button"
               onClick={onClose}

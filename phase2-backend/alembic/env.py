@@ -12,7 +12,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 
 from app.config import get_settings  # noqa: E402
 from app.database import Base  # noqa: E402
-from app.models import Business, QpdCalculation, RefreshToken, User  # noqa: E402,F401
+from app.models import (  # noqa: E402,F401
+    Business,
+    CapitalAsset,
+    ConsumedMfaChallenge,
+    MonthlyIncomeEntry,
+    QpdCalculation,
+    QpdPayment,
+    RefreshToken,
+    User,
+)
 
 config = context.config
 settings = get_settings()

@@ -75,7 +75,7 @@ export function QuarterStrip({
           let statusLabel = "Calculated";
           let statusClass = "text-zig";
           if (paid) {
-            statusLabel = noTaxDue ? "Nil \u00B7 settled" : "Paid in full";
+            statusLabel = noTaxDue ? "Nil \u00B7 no tax due" : "Paid in full";
             statusClass = "text-seal font-semibold";
           } else if (overdue) {
             statusLabel = partial ? "Overdue · partial" : "Overdue · unpaid";

@@ -2,12 +2,14 @@ import crypto from "crypto";
 import {
   AssetCategory,
   Business,
+  CalculationStatus,
   CapitalAssetOut,
   MonthlyIncomeEntryOut,
   PluginConfigFields,
   PluginId,
   PluginSyncSummary,
   QpdCalculationOut,
+  QpdPaymentOut,
   QpdResultJson,
   QpdStoredInput,
 } from "@/lib/types";
@@ -23,6 +25,7 @@ export interface StoredUser {
   mfaEnabled: boolean;
   mfaSecret: string | null;
   mfaSecretPending: string | null;
+  mfaLastTotpStep?: number | null;
   verificationCodeHash: string | null;
   verificationCodeExpiresAt: number | null;
   verificationAttempts: number;
@@ -44,10 +47,15 @@ export interface StoredBusiness extends Business {
   userId: string;
 }
 
+export interface StoredPayment extends QpdPaymentOut {}
+
 export interface StoredCalculation extends QpdCalculationOut {
   input_json: QpdStoredInput;
   result_json: QpdResultJson;
   payment_confirmed_at: string | null;
+  status: CalculationStatus;
+  superseded_by_id: string | null;
+  payments: StoredPayment[];
 }
 
 export interface StoredAsset extends CapitalAssetOut {
@@ -68,8 +76,10 @@ export interface StoredPluginLink {
 export interface TwelveCStore {
   users: Map<string, StoredUser>;
   refreshTokens: Map<string, StoredRefreshToken>;
+  consumedMfaChallenges: Set<string>;
   businesses: Map<string, StoredBusiness>;
   calculations: Map<string, StoredCalculation>;
+  payments: Map<string, StoredPayment>;
   assets: Map<string, StoredAsset>;
   monthlyIncome: Map<string, StoredMonthlyEntry[]>; // key: `${businessId}:${taxYear}`
   pluginLinks: Map<string, StoredPluginLink>; // key: `${userId}:${pluginId}`
@@ -82,12 +92,21 @@ export function getStore(): TwelveCStore {
     globalForStore.__twelveCStore = {
       users: new Map(),
       refreshTokens: new Map(),
+      consumedMfaChallenges: new Set(),
       businesses: new Map(),
       calculations: new Map(),
+      payments: new Map(),
       assets: new Map(),
       monthlyIncome: new Map(),
       pluginLinks: new Map(),
     };
+  } else {
+    if (!globalForStore.__twelveCStore.consumedMfaChallenges) {
+      globalForStore.__twelveCStore.consumedMfaChallenges = new Set();
+    }
+    if (!globalForStore.__twelveCStore.payments) {
+      globalForStore.__twelveCStore.payments = new Map();
+    }
   }
   return globalForStore.__twelveCStore;
 }

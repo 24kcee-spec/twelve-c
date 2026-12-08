@@ -115,7 +115,7 @@ export function evaluatedQuarterObligations(
 ): QuarterObligation[] {
   const latestByQuarter = new Map<number, QpdCalculationOut>();
   for (const calc of calculations) {
-    if (calc.tax_year !== taxYear) continue;
+    if (calc.tax_year !== taxYear || (calc.status ?? "active") !== "active") continue;
     const existing = latestByQuarter.get(calc.quarter);
     if (!existing || new Date(calc.created_at) > new Date(existing.created_at)) {
       latestByQuarter.set(calc.quarter, calc);

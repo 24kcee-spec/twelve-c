@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -61,17 +62,26 @@ def create_mfa_pending_token(user_id: uuid.UUID) -> str:
 
 
 def generate_verification_code() -> str:
-    """A zero-padded 6-digit numeric OTP, e.g. '042917'.
-
-    Uses `secrets` (CSPRNG), not `random` - this is a security-sensitive value.
-    """
+    """A zero-padded 6-digit numeric OTP, e.g. '042917'."""
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
 def hash_verification_code(code: str) -> str:
-    # Same principle as password/refresh-token storage: the DB never holds
-    # the usable secret, only a hash of it.
-    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+    """Keyed HMAC-SHA256 digest so a leaked DB cannot brute-force 6-digit OTPs offline."""
+    return hmac.new(
+        settings.jwt_secret_key.encode("utf-8"),
+        b"twelvec-otp:" + code.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def verify_verification_code(code: str, stored_hash: str) -> bool:
+    expected = hash_verification_code(code)
+    if hmac.compare_digest(expected, stored_hash):
+        return True
+    # Backward-compatible check for legacy unkeyed hashes that have not yet expired.
+    legacy = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(legacy, stored_hash)
 
 
 def decode_token(token: str) -> dict:
@@ -80,8 +90,6 @@ def decode_token(token: str) -> dict:
 
 
 def hash_refresh_token(token: str) -> str:
-    # Refresh tokens are bearer secrets - only their SHA-256 hash is stored,
-    # the same principle as password storage: the DB never holds the usable secret.
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
@@ -95,6 +103,7 @@ __all__ = [
     "create_mfa_pending_token",
     "generate_verification_code",
     "hash_verification_code",
+    "verify_verification_code",
     "decode_token",
     "hash_refresh_token",
 ]

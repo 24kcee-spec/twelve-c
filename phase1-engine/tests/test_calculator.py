@@ -295,6 +295,7 @@ def test_itf12c_prelevy_credits_split_wht_and_qpd3_bridge():
             withholding_section80_usd=400,
             withholding_directors_fees_usd=100,
             withholding_other_usd=50,
+            withholding_credit_reference="WHT-2026-01",
             sports_expenditure_credit_usd=2_000,
             sports_corporate_taxpayer_confirmed=True,
             sports_activity_type="registered_youth_development_programme",
@@ -318,4 +319,24 @@ def test_itf12c_prelevy_credits_split_wht_and_qpd3_bridge():
     assert result.total_tax_usd == pytest.approx(9_270)
     assert result.withholding_total_usd == pytest.approx(550)
     assert result.net_payable_usd == pytest.approx(5_475.50)
+    assert result.rule_version == "2026.2"
+
+
+def test_engine_does_not_mutate_global_decimal_context_and_rejects_nan_or_bool():
+    from decimal import getcontext
+    from zimra_qpd.tax_rules import TAX_RULE_REGISTRY, TaxRuleNotFoundError, get_tax_rules
+
+    before_prec = getcontext().prec
+    calculate_qpd(QpdInput(usd_sales=12000, zig_sales=0))
+    assert getcontext().prec == before_prec
+
+    with pytest.raises(TypeError):
+        TAX_RULE_REGISTRY[2027] = TAX_RULE_REGISTRY[2026]  # type: ignore[index]
+
+    with pytest.raises(TaxRuleNotFoundError):
+        get_tax_rules(True)  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="Non-finite"):
+        calculate_qpd(QpdInput(usd_sales=float("nan"), zig_sales=0))
+
 

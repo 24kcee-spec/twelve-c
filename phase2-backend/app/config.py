@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     # App
     environment: str = "development"
     cors_origins: str = "http://localhost:3000,https://twelve-c.vercel.app,https://twelvec.vercel.app"
+    trust_proxy_headers: bool = False
+    trusted_proxies: str = ""
 
     # Frontend base URL - used to build the link inside verification emails,
     # e.g. https://twelvec.vercel.app or http://localhost:3000
@@ -55,6 +57,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def trusted_proxy_list(self) -> list[str]:
+        return [ip.strip() for ip in self.trusted_proxies.split(",") if ip.strip()]
 
 
 @lru_cache

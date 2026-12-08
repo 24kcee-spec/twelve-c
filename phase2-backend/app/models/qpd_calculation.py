@@ -60,6 +60,17 @@ class QpdCalculation(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # Controlled revision lifecycle: active | superseded | voided
+    status: Mapped[str] = mapped_column(String(24), nullable=False, server_default="active")
+    superseded_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("qpd_calculations.id", ondelete="SET NULL"), nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     business: Mapped["Business"] = relationship(back_populates="calculations")  # noqa: F821
+    payments: Mapped[list["QpdPayment"]] = relationship(  # noqa: F821
+        back_populates="calculation",
+        cascade="all, delete-orphan",
+        order_by="QpdPayment.payment_date.asc(), QpdPayment.created_at.asc()",
+    )

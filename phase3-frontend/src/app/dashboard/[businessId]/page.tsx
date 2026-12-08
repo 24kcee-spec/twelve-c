@@ -64,6 +64,10 @@ function BusinessContent({ businessId }: { businessId: string }) {
   const yearsInitialized = useRef((api.peekCalculations(businessId) ?? []).length > 0);
   const [confirmingDeleteCalcId, setConfirmingDeleteCalcId] = useState<string | null>(null);
   const [deletingCalcId, setDeletingCalcId] = useState<string | null>(null);
+  const [confirmingVoidCalcId, setConfirmingVoidCalcId] = useState<string | null>(null);
+  const [voidingCalcId, setVoidingCalcId] = useState<string | null>(null);
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<"all" | "active" | "superseded" | "voided">("all");
+  const [historyQuarterFilter, setHistoryQuarterFilter] = useState<number | "all">("all");
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [editBusinessOpen, setEditBusinessOpen] = useState(false);
   const [syncingOverviewCarryForward, setSyncingOverviewCarryForward] = useState(false);
@@ -76,6 +80,8 @@ function BusinessContent({ businessId }: { businessId: string }) {
 
     setConfirmingDeleteCalcId(null);
     setDeletingCalcId(null);
+    setConfirmingVoidCalcId(null);
+    setVoidingCalcId(null);
     setError("");
 
     if (cachedBiz) {
@@ -86,8 +92,10 @@ function BusinessContent({ businessId }: { businessId: string }) {
 
     if (cachedCalcs) {
       setCalculations(cachedCalcs);
+      const firstActiveCached =
+        cachedCalcs.find((c) => (c.status ?? "active") === "active") ?? cachedCalcs[0] ?? null;
       setSelected((curr) =>
-        curr && cachedCalcs.some((c) => c.id === curr.id) ? curr : (cachedCalcs[0] ?? null)
+        curr && cachedCalcs.some((c) => c.id === curr.id) ? curr : firstActiveCached
       );
       if (cachedCalcs.length > 0) {
         const latestCachedYear = latestTaxYear(cachedCalcs) ?? cachedCalcs[0].tax_year;
@@ -113,12 +121,14 @@ function BusinessContent({ businessId }: { businessId: string }) {
         if (cancelled) return;
         setBusiness(b);
         setCalculations(calcs);
+        const firstActive =
+          calcs.find((c) => (c.status ?? "active") === "active") ?? calcs[0] ?? null;
         setSelected((curr) => {
           if (curr) {
             const match = calcs.find((c) => c.id === curr.id);
             if (match) return match;
           }
-          return calcs[0] ?? null;
+          return firstActive;
         });
         if (!yearsInitialized.current && calcs.length > 0) {
           setExpandedYears(new Set([latestTaxYear(calcs) ?? calcs[0].tax_year]));
@@ -141,9 +151,18 @@ function BusinessContent({ businessId }: { businessId: string }) {
     };
   }, [businessId]);
 
+  const filteredHistoryCalculations = useMemo(() => {
+    return calculations.filter((c) => {
+      const status = c.status ?? "active";
+      if (historyStatusFilter !== "all" && status !== historyStatusFilter) return false;
+      if (historyQuarterFilter !== "all" && c.quarter !== historyQuarterFilter) return false;
+      return true;
+    });
+  }, [calculations, historyStatusFilter, historyQuarterFilter]);
+
   const groupedCalculations = useMemo(
-    () => groupCalculationsByYear(calculations),
-    [calculations]
+    () => groupCalculationsByYear(filteredHistoryCalculations),
+    [filteredHistoryCalculations]
   );
 
   const overviewStaleQuarters = useMemo(
@@ -155,10 +174,13 @@ function BusinessContent({ businessId }: { businessId: string }) {
   );
 
   const taxYears = useMemo(() => extractTaxYears(calculations), [calculations]);
-  const latestCalculationId = calculations[0]?.id ?? null;
+  const latestCalculationId =
+    calculations.find((c) => (c.status ?? "active") === "active")?.id ?? calculations[0]?.id ?? null;
 
   function selectTaxYear(year: number) {
-    const match = calculations.find((c) => c.tax_year === year);
+    const match =
+      calculations.find((c) => c.tax_year === year && (c.status ?? "active") === "active") ??
+      calculations.find((c) => c.tax_year === year);
     if (!match) return;
     setSelected(match);
     setExpandedYears((prev) => new Set(prev).add(year));
@@ -192,6 +214,21 @@ function BusinessContent({ businessId }: { businessId: string }) {
     }
   }
 
+  async function onVoidCalculation(calc: QpdCalculationOut) {
+    setVoidingCalcId(calc.id);
+    setError("");
+    try {
+      const updated = await api.voidCalculation(businessId, calc.id);
+      setCalculations((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setSelected((curr) => (curr?.id === updated.id ? updated : curr));
+      setConfirmingVoidCalcId(null);
+    } catch (err) {
+      setError(extractApiErrorMessage(err, "Couldn't void that calculation. Try again in a moment."));
+    } finally {
+      setVoidingCalcId(null);
+    }
+  }
+
   // Confirms what was ACTUALLY remitted to ZIMRA for a given calculation -
   // shared by both the Overview inline PaymentTracker and ReconciliationPanel
   // so both views stay in sync immediately and later quarters net against it.
@@ -213,6 +250,11 @@ function BusinessContent({ businessId }: { businessId: string }) {
     await onConfirmPaymentForCalc(selected.id, actualUsdPaid, actualZigPaid);
   }
 
+  function onCalculationPaymentUpdated(updated: QpdCalculationOut) {
+    setSelected((curr) => (curr?.id === updated.id ? updated : curr));
+    setCalculations((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+  }
+
   async function handleSyncOverviewCarryForward() {
     if (!selected || overviewStaleQuarters.length === 0) return;
     setSyncingOverviewCarryForward(true);
@@ -221,7 +263,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
       const currentCalcs = await api.listCalculations(businessId, { force: true });
       const latestInYear = new Map<number, QpdCalculationOut>();
       for (const c of currentCalcs) {
-        if (c.tax_year !== selected.tax_year) continue;
+        if (c.tax_year !== selected.tax_year || (c.status ?? "active") !== "active") continue;
         const cur = latestInYear.get(c.quarter);
         if (!cur || Date.parse(c.created_at) > Date.parse(cur.created_at)) {
           latestInYear.set(c.quarter, c);
@@ -232,14 +274,11 @@ function BusinessContent({ businessId }: { businessId: string }) {
         if (!existingCalc) continue;
         const payload = buildRecalculationCreatePayload(existingCalc);
         const created = await api.createCalculation(businessId, payload);
-        if (existingCalc.payment_confirmed_at !== null) {
+        if (created.payment_confirmed_at === null && existingCalc.payment_confirmed_at !== null) {
           await api.confirmActualPayment(businessId, created.id, {
             actual_usd_paid: existingCalc.actual_usd_paid ?? 0,
             actual_zig_paid: existingCalc.actual_zig_paid ?? 0,
           });
-        }
-        if (existingCalc.id !== created.id) {
-          await api.deleteCalculation(businessId, existingCalc.id);
         }
         latestInYear.set(quarterNum, created);
       }
@@ -249,7 +288,10 @@ function BusinessContent({ businessId }: { businessId: string }) {
       setSelected((curr) =>
         curr
           ? (refreshedCalcs.find(
-              (c) => c.tax_year === curr.tax_year && c.quarter === curr.quarter
+              (c) =>
+                c.tax_year === curr.tax_year &&
+                c.quarter === curr.quarter &&
+                (c.status ?? "active") === "active"
             ) ??
             refreshedCalcs[0] ??
             null)
@@ -474,7 +516,14 @@ function BusinessContent({ businessId }: { businessId: string }) {
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <Eyebrow>Results · {selected.quarter_label}</Eyebrow>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Eyebrow>Results · {selected.quarter_label}</Eyebrow>
+                    {(selected.status ?? "active") !== "active" && (
+                      <span className="rounded border border-line bg-surface-2 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-ink-faint">
+                        {selected.status}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                     <Link
                       href={`/dashboard/${businessId}/new?taxYear=${selected.tax_year}&quarter=${selected.quarter}&revise=1`}
@@ -501,36 +550,85 @@ function BusinessContent({ businessId }: { businessId: string }) {
                     >
                       {downloadingExcel ? "Preparing\u2026" : "Annual working papers (Excel)"}
                     </Button>
-                    {confirmingDeleteCalcId === selected.id ? (
-                      <div className="flex items-center gap-2 rounded-md bg-danger-soft px-2.5 py-1.5">
-                        <span className="text-xs text-danger">Delete this calculation?</span>
+                    {(selected.status ?? "active") === "active" &&
+                      (selected.payment_confirmed_at !== null || (selected.payments?.length ?? 0) > 0) ? (
+                      confirmingVoidCalcId === selected.id ? (
+                        <div className="flex items-center gap-2 rounded-md bg-zig-soft px-2.5 py-1.5">
+                          <span className="text-xs text-ink">Void this calculation?</span>
+                          <button
+                            type="button"
+                            onClick={() => onVoidCalculation(selected)}
+                            disabled={voidingCalcId === selected.id}
+                            className="rounded-md bg-ink px-2 py-1 text-xs font-semibold text-paper disabled:opacity-50"
+                          >
+                            {voidingCalcId === selected.id ? "Voiding\u2026" : "Yes, void"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingVoidCalcId(null)}
+                            className="rounded-md border border-line px-2 py-1 text-xs text-ink-soft"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => onDeleteCalculation(selected)}
-                          disabled={deletingCalcId === selected.id}
-                          className="rounded-md bg-danger px-2 py-1 text-xs font-semibold text-paper disabled:opacity-50"
+                          onClick={() => setConfirmingVoidCalcId(selected.id)}
+                          className="rounded-md border border-line px-3 py-1.5 text-sm text-ink-faint transition duration-150 hover:border-zig/50 hover:bg-zig-soft hover:text-ink"
                         >
-                          {deletingCalcId === selected.id ? "Deleting…" : "Yes"}
+                          Void
                         </button>
+                      )
+                    ) : (selected.status ?? "active") === "active" ? (
+                      confirmingDeleteCalcId === selected.id ? (
+                        <div className="flex items-center gap-2 rounded-md bg-danger-soft px-2.5 py-1.5">
+                          <span className="text-xs text-danger">Delete this calculation?</span>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteCalculation(selected)}
+                            disabled={deletingCalcId === selected.id}
+                            className="rounded-md bg-danger px-2 py-1 text-xs font-semibold text-paper disabled:opacity-50"
+                          >
+                            {deletingCalcId === selected.id ? "Deleting…" : "Yes"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingDeleteCalcId(null)}
+                            className="rounded-md border border-line px-2 py-1 text-xs text-ink-soft"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => setConfirmingDeleteCalcId(null)}
-                          className="rounded-md border border-line px-2 py-1 text-xs text-ink-soft"
+                          onClick={() => setConfirmingDeleteCalcId(selected.id)}
+                          className="rounded-md border border-line px-3 py-1.5 text-sm text-ink-faint transition duration-150 hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
                         >
-                          Cancel
+                          Delete
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingDeleteCalcId(selected.id)}
-                        className="rounded-md border border-line px-3 py-1.5 text-sm text-ink-faint transition duration-150 hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
-                      >
-                        Delete
-                      </button>
-                    )}
+                      )
+                    ) : null}
                   </div>
                 </div>
+                {(selected.status ?? "active") === "superseded" && selected.superseded_by_id && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-surface-2 px-3.5 py-2 text-xs text-ink-soft">
+                    <span>
+                      You are viewing a <strong className="text-ink">superseded historical revision</strong>. Later calculations and exports use the active revision.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const replacement = calculations.find((c) => c.id === selected.superseded_by_id);
+                        if (replacement) setSelected(replacement);
+                      }}
+                      className="font-semibold text-seal hover:underline"
+                    >
+                      View active revision &rarr;
+                    </button>
+                  </div>
+                )}
                 <ResultsPanel
                   result={selected.result_json}
                   input={selected.input_json}
@@ -539,7 +637,12 @@ function BusinessContent({ businessId }: { businessId: string }) {
                   actualZigPaid={selected.actual_zig_paid}
                   paymentConfirmedAt={selected.payment_confirmed_at}
                   paymentsSlot={
-                    <PaymentTracker key={selected.id} calculation={selected} onSubmit={onConfirmPayment} />
+                    <PaymentTracker
+                      key={selected.id}
+                      calculation={selected}
+                      onSubmit={onConfirmPayment}
+                      onCalculationUpdated={onCalculationPaymentUpdated}
+                    />
                   }
                 />
               </div>
@@ -570,17 +673,53 @@ function BusinessContent({ businessId }: { businessId: string }) {
 
             {tab === "history" && (
               <Card className="mt-6">
-                <div className="flex items-center justify-between">
-                  <Eyebrow>History</Eyebrow>
-                  {calculations.length > 0 && (
-                    <span className="font-mono text-xs text-ink-faint">
-                      {calculations.length} {calculations.length === 1 ? "entry" : "entries"}
-                    </span>
-                  )}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <Eyebrow>History &amp; Revision Audit Trail</Eyebrow>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Filter history by quarter"
+                      value={historyQuarterFilter}
+                      onChange={(e) =>
+                        setHistoryQuarterFilter(e.target.value === "all" ? "all" : Number(e.target.value))
+                      }
+                      className="rounded border border-line bg-paper px-2 py-1 font-mono text-xs text-ink"
+                    >
+                      <option value="all">All quarters</option>
+                      <option value="1">QPD1</option>
+                      <option value="2">QPD2</option>
+                      <option value="3">QPD3</option>
+                      <option value="4">QPD4</option>
+                    </select>
+                    <select
+                      aria-label="Filter history by revision status"
+                      value={historyStatusFilter}
+                      onChange={(e) =>
+                        setHistoryStatusFilter(
+                          e.target.value as "all" | "active" | "superseded" | "voided"
+                        )
+                      }
+                      className="rounded border border-line bg-paper px-2 py-1 font-mono text-xs text-ink"
+                    >
+                      <option value="all">All statuses</option>
+                      <option value="active">Active</option>
+                      <option value="superseded">Superseded</option>
+                      <option value="voided">Voided</option>
+                    </select>
+                    {filteredHistoryCalculations.length > 0 && (
+                      <span className="font-mono text-xs text-ink-faint">
+                        {filteredHistoryCalculations.length}{" "}
+                        {filteredHistoryCalculations.length === 1 ? "entry" : "entries"}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                {calculations.length === 0 && (
-                  <p className="mt-2 text-sm text-ink-faint">No calculations yet.</p>
+                {filteredHistoryCalculations.length === 0 && (
+                  <p className="mt-2 text-sm text-ink-faint">
+                    {calculations.length === 0
+                      ? "No calculations yet."
+                      : "No calculations match the selected quarter or status filter."}
+                  </p>
                 )}
 
                 <div className="mt-3 space-y-2">
@@ -610,14 +749,19 @@ function BusinessContent({ businessId }: { businessId: string }) {
                             {group.items.map((c) => {
                               const isSelected = selected?.id === c.id;
                               const isLatest = c.id === latestCalculationId;
+                              const calcStatus = c.status ?? "active";
+                              const hasPayments =
+                                c.payment_confirmed_at !== null || (c.payments?.length ?? 0) > 0;
+                              const canDelete = calcStatus === "active" && !hasPayments;
                               const isConfirming = confirmingDeleteCalcId === c.id;
+                              const isConfirmingVoid = confirmingVoidCalcId === c.id;
                               const paidUsd = c.payment_confirmed_at ? (c.actual_usd_paid ?? 0) : 0;
                               const paidZig = c.payment_confirmed_at ? (c.actual_zig_paid ?? 0) : 0;
                               const balanceUsd = Math.max(0, c.result_json.net_payable_usd - paidUsd);
                               const balanceZig = Math.max(0, c.result_json.net_payable_zig - paidZig);
                               const noTaxDue = c.result_json.net_payable_usd <= 0.01 && c.result_json.net_payable_zig <= 0.01;
                               const paymentState = noTaxDue
-                                ? "Nil due"
+                                ? "Nil \u00B7 no tax due"
                                 : !c.payment_confirmed_at
                                   ? "Not recorded"
                                   : balanceUsd <= 0.01 && balanceZig <= 0.01
@@ -658,6 +802,35 @@ function BusinessContent({ businessId }: { businessId: string }) {
                                 );
                               }
 
+                              if (isConfirmingVoid) {
+                                return (
+                                  <li key={c.id}>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-zig-soft px-3 py-2">
+                                      <span className="text-xs text-ink">
+                                        Void this calculation? It stays visible in History with its payment audit trail.
+                                      </span>
+                                      <div className="flex shrink-0 gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => onVoidCalculation(c)}
+                                          disabled={voidingCalcId === c.id}
+                                          className="rounded-md bg-ink px-2.5 py-1 text-xs font-semibold text-paper disabled:opacity-50"
+                                        >
+                                          {voidingCalcId === c.id ? "Voiding\u2026" : "Yes, void"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmingVoidCalcId(null)}
+                                          className="rounded-md border border-line px-2.5 py-1 text-xs text-ink-soft"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </li>
+                                );
+                              }
+
                               return (
                                 <li key={c.id}>
                                   <div
@@ -675,7 +848,19 @@ function BusinessContent({ businessId }: { businessId: string }) {
                                     >
                                       <span className="flex min-w-0 flex-col items-start">
                                         <span className="flex flex-wrap items-center gap-2">
-                                          <span className="truncate">{c.quarter_label}</span><span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${paymentTone}`}>
+                                          <span className="truncate">{c.quarter_label}</span>
+                                          <span
+                                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                                              calcStatus === "active"
+                                                ? "bg-seal-soft text-seal"
+                                                : calcStatus === "superseded"
+                                                  ? "bg-surface-2 text-ink-faint"
+                                                  : "bg-danger-soft text-danger"
+                                            }`}
+                                          >
+                                            {calcStatus}
+                                          </span>
+                                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${paymentTone}`}>
                                             {paymentState}
                                           </span>
                                           {isLatest && <Badge>Latest</Badge>}
@@ -683,6 +868,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
                                         </span>
                                         <span className="mt-0.5 font-mono text-[11px] text-ink-faint">
                                           {formatDateTime(c.created_at)}
+                                          {c.result_json.rule_version ? ` · rules ${c.result_json.rule_version}` : ""}
                                         </span>
                                       </span>
                                       <span className="shrink-0 font-mono tabular-nums">
@@ -691,14 +877,24 @@ function BusinessContent({ businessId }: { businessId: string }) {
                                           : money(c.result_json.total_tax_usd, "USD")}
                                       </span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmingDeleteCalcId(c.id)}
-                                      aria-label="Delete calculation"
-                                      className="mr-1.5 shrink-0 rounded-md p-1.5 text-ink-faint/60 transition duration-150 hover:bg-danger-soft hover:text-danger"
-                                    >
-                                      <TrashIcon />
-                                    </button>
+                                    {canDelete ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmingDeleteCalcId(c.id)}
+                                        aria-label={`Delete ${c.quarter_label} calculation`}
+                                        className="mr-1.5 shrink-0 rounded-md p-1.5 text-ink-faint/60 transition duration-150 hover:bg-danger-soft hover:text-danger"
+                                      >
+                                        <TrashIcon />
+                                      </button>
+                                    ) : calcStatus === "active" ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmingVoidCalcId(c.id)}
+                                        className="mr-1.5 shrink-0 rounded border border-line px-2 py-1 text-[11px] text-ink-faint transition hover:border-zig/40 hover:bg-zig-soft hover:text-ink"
+                                      >
+                                        Void
+                                      </button>
+                                    ) : null}
                                   </div>
                                 </li>
                               );

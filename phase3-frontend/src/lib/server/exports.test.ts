@@ -31,9 +31,15 @@ function extractZipEntries(zipBuf: Buffer): Map<string, string> {
   return entries;
 }
 
+type TestCalcInput = Partial<QpdStoredInput> &
+  Pick<
+    Partial<Parameters<typeof calculateQpd>[0]>,
+    "special_qpd_case" | "registered_with_zimra" | "notice58_trade_type"
+  >;
+
 function makeStoredCalc(
   quarter: number,
-  inputOverrides: Partial<QpdStoredInput> = {},
+  inputOverrides: TestCalcInput = {},
   calcOverrides: Partial<StoredCalculation> = {}
 ): StoredCalculation {
   const input_json: QpdStoredInput = {
@@ -60,16 +66,20 @@ function makeStoredCalc(
     tax_year,
     quarter_label: calcOverrides.quarter_label ?? `Q${quarter}`,
     quarter,
+    status: calcOverrides.status ?? "active",
+    superseded_by_id: calcOverrides.superseded_by_id ?? null,
     input_json,
     result_json:
       calcOverrides.result_json ??
       calculateQpd({
         ...input_json,
+        ...inputOverrides,
         tax_year,
       }),
     actual_usd_paid: calcOverrides.actual_usd_paid ?? null,
     actual_zig_paid: calcOverrides.actual_zig_paid ?? null,
     payment_confirmed_at: calcOverrides.payment_confirmed_at ?? null,
+    payments: calcOverrides.payments ?? [],
     created_at: calcOverrides.created_at ?? `2026-0${quarter * 3}-20T10:00:00Z`,
   };
 }
@@ -213,10 +223,67 @@ test("Excel and PDF exports reflect separated WHT prepayments, other credits, QP
   assert.match(inputsXml, /Other Credits Applied USD/);
   assert.match(inputsXml, /RBZ Interbank 2026-09-10/);
   assert.match(inputsXml, /Requires supporting evidence review/);
+  assert.match(inputsXml, /WHT-Q3/);
+  assert.match(inputsXml, /INV-13C-Q3/);
+  assert.match(inputsXml, /DTR-Q3/);
   assert.match(wpXml, /50:50 Excess USD Transferred/);
   assert.match(wpXml, /0\.3/);
 
   const pdfBytes = buildWorkingPapersPdf("Mashonaland Logistics", 2026, quarterData);
   assert.equal(Buffer.from(pdfBytes.slice(0, 4)).toString("ascii"), "%PDF");
 });
+
+test("OOXML workbook never emits leading '=', includes cached values on formulas, strips control chars, and stamps rule_version + disclaimer", () => {
+  const q1 = makeStoredCalc(1, {
+    withholding_credits_usd: 100,
+    withholding_credit_reference: "WHT\u0007-CTRL-01",
+    sports_expenditure_credit_usd: 250,
+    sports_activity_type: "rural_sports_academy",
+    sports_programme_name: "Academy \u0001 One",
+    sports_rural_location: "Goromonzi RDC",
+    sports_rural_academy_qualification_confirmed: true,
+    sports_expenditure_date: "2026-02-10",
+    sports_prior_year_tax_compliant: true,
+    sports_nssa_compliant: true,
+    sports_evidence_reference: "EVD-01",
+    sports_corporate_taxpayer_confirmed: true,
+  });
+  const quarterData = buildQuarterExportData(new Map([[1, q1]]), 2026);
+  const xlsxBuf = buildWorkingPapersWorkbook("Clean\u0000Corp", 2026, quarterData);
+  const entries = extractZipEntries(xlsxBuf);
+  const readMeXml = entries.get("xl/worksheets/sheet1.xml") ?? "";
+  const inputsXml = entries.get("xl/worksheets/sheet2.xml") ?? "";
+  const wpXml = entries.get("xl/worksheets/sheet3.xml") ?? "";
+
+  // Never emit leading '=' inside OOXML <f> tags
+  assert.equal(/<f>=/.test(wpXml), false, "OOXML <f> must not start with '='");
+  assert.equal(/<f>=/.test(inputsXml), false, "Inputs <f> must not start with '='");
+
+  // Every <f> must have an adjacent cached <v> element
+  const formulaTags = wpXml.match(/<f>[^<]*<\/f>/g) ?? [];
+  const formulaWithCachedTags = wpXml.match(/<f>[^<]*<\/f><v>[^<]*<\/v>/g) ?? [];
+  assert.ok(formulaTags.length > 0, "Expected live formulas in Working Papers");
+  assert.equal(
+    formulaWithCachedTags.length,
+    formulaTags.length,
+    "Every formula cell should carry a cached <v> value"
+  );
+
+  // Control characters stripped
+  assert.equal(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(readMeXml + inputsXml + wpXml), false);
+  assert.match(readMeXml, /CleanCorp/);
+  assert.match(readMeXml, /Rule Version/);
+  assert.match(readMeXml, /2026\.2/);
+  assert.match(readMeXml, /Working paper — not an official ZIMRA ITF12C form/);
+
+  // Non-finite numeric input rejects cleanly instead of coercing to 0
+  const badCalc = makeStoredCalc(1);
+  badCalc.input_json.exchange_rate = Number.NaN;
+  const badData = buildQuarterExportData(new Map([[1, badCalc]]), 2026);
+  assert.throws(
+    () => buildWorkingPapersWorkbook("Bad Num Corp", 2026, badData),
+    /Non-finite/
+  );
+});
+
 

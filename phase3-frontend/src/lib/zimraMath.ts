@@ -14,29 +14,32 @@ export interface QpdRule {
   quarter: number;
   installmentPercentage: number;
   paymentDate: string;
-  returnDate: string;
+  returnDate: string | null;
 }
 
 export interface TaxRuleSet {
   taxYear: number;
+  ruleVersion: string;
   corporateTaxRate: number;
   aidsLevyRate: number;
   foreignCurrencyThreshold: number;
   qpdRules: Record<number, QpdRule>;
   qpdCumulativePercentages: Record<number, number>;
   qpdPaymentDates: Record<number, string>;
-  qpdReturnDates: Record<number, string>;
+  qpdReturnDates: Record<number, string | null>;
 }
 
-function makeRuleSet(taxYear: number): TaxRuleSet {
+function makeRuleSet(taxYear: number, ruleVersion: string): TaxRuleSet {
+  const hasReturnDates = taxYear >= 2026;
   const qpdRules: Record<number, QpdRule> = {
-    1: { quarter: 1, installmentPercentage: 0.1, paymentDate: "25 March", returnDate: "20 March" },
-    2: { quarter: 2, installmentPercentage: 0.25, paymentDate: "25 June", returnDate: "20 June" },
-    3: { quarter: 3, installmentPercentage: 0.3, paymentDate: "25 September", returnDate: "20 September" },
-    4: { quarter: 4, installmentPercentage: 0.35, paymentDate: "20 December", returnDate: "15 December" },
+    1: { quarter: 1, installmentPercentage: 0.1, paymentDate: "25 March", returnDate: hasReturnDates ? "20 March" : null },
+    2: { quarter: 2, installmentPercentage: 0.25, paymentDate: "25 June", returnDate: hasReturnDates ? "20 June" : null },
+    3: { quarter: 3, installmentPercentage: 0.3, paymentDate: "25 September", returnDate: hasReturnDates ? "20 September" : null },
+    4: { quarter: 4, installmentPercentage: 0.35, paymentDate: "20 December", returnDate: hasReturnDates ? "15 December" : null },
   };
   return {
     taxYear,
+    ruleVersion,
     corporateTaxRate: 0.25,
     aidsLevyRate: 0.03,
     foreignCurrencyThreshold: 0.5,
@@ -49,20 +52,23 @@ function makeRuleSet(taxYear: number): TaxRuleSet {
       4: "20 December",
     },
     qpdReturnDates: {
-      1: "20 March",
-      2: "20 June",
-      3: "20 September",
-      4: "15 December",
+      1: hasReturnDates ? "20 March" : null,
+      2: hasReturnDates ? "20 June" : null,
+      3: hasReturnDates ? "20 September" : null,
+      4: hasReturnDates ? "15 December" : null,
     },
   };
 }
 
 const TAX_RULE_REGISTRY: Record<number, TaxRuleSet> = {
-  2025: makeRuleSet(2025),
-  2026: makeRuleSet(2026),
+  2025: makeRuleSet(2025, "2025.1"),
+  2026: makeRuleSet(2026, "2026.2"),
 };
 
 export function getTaxRules(taxYear: number): TaxRuleSet {
+  if (!Number.isInteger(taxYear)) {
+    throw new Error(`Twelve C does not yet support tax year ${taxYear}. Available tax years: ${Object.keys(TAX_RULE_REGISTRY).sort().join(", ")}.`);
+  }
   const rules = TAX_RULE_REGISTRY[taxYear];
   if (rules) return rules;
   throw new Error(`Twelve C does not yet support tax year ${taxYear}. Available tax years: ${Object.keys(TAX_RULE_REGISTRY).sort().join(", ")}.`);
@@ -439,10 +445,10 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   if (fixedQpdAmount !== null) {
     if ([data.sports_expenditure_credit_usd ?? 0, data.sports_expenditure_credit_zig ?? 0, data.sports_credit_brought_forward_usd ?? 0, data.sports_credit_brought_forward_zig ?? 0].some((value) => value > 0)) throw new Error("Section 13C credits cannot be claimed against a Public Notice 58 fixed-QPD amount.");
     if ((data.other_tax_credits_usd ?? 0) > 0 || (data.other_tax_credits_zig ?? 0) > 0) throw new Error("Tax credits cannot be applied against a Public Notice 58 fixed-QPD amount.");
-    if (!Number.isFinite(data.previous_qpds_paid_usd) || data.previous_qpds_paid_usd < 0) throw new Error("previous_qpds_paid_usd must be finite and non-negative");
+    if (!Number.isFinite(data.previous_qpds_paid_usd) || data.previous_qpds_paid_usd < 0 || !Number.isFinite(data.previous_qpds_paid_zig) || data.previous_qpds_paid_zig < 0) throw new Error("previous_qpds_paid_usd/zig must be finite and non-negative");
     const schedule: QpdInstalmentOut[] = [1, 2, 3, 4].map((q) => { const rule = rules.qpdRules[q]; return { label: `Q${q} - ${rule.paymentDate}`, percentage: 0.25, usd: fixedQpdAmount, zig: 0, usd_paid: 0, zig_paid: 0, usd_balance: fixedQpdAmount, zig_balance: 0, income_tax_usd: 0, income_tax_zig: 0, aids_levy_usd: 0, aids_levy_zig: 0, return_date: rule.returnDate }; });
     const cumulativeDue = roundHalfUpCents(fixedQpdAmount * data.quarter);
-    return { usd_ratio: 0, zig_ratio: 0, payment_ratio_usd: 1, payment_ratio_zig: 0, adjusted_income_usd: 0, adjusted_income_zig: 0, adjusted_deductions_usd: 0, adjusted_deductions_zig: 0, taxable_profit_usd: 0, taxable_profit_zig: 0, tax_payable_usd: 0, tax_payable_zig: 0, aids_levy_usd: 0, aids_levy_zig: 0, total_tax_usd: roundHalfUpCents(fixedQpdAmount * 4), total_tax_zig: 0, quarter_percentage: 0.25, original_income_usd: 0, original_income_zig: 0, original_deductions_usd: 0, original_deductions_zig: 0, fifty_fifty_excess_usd_transferred: 0, income_tax_before_credits_usd: 0, income_tax_before_credits_zig: 0, other_credits_applied_usd: 0, other_credits_applied_zig: 0, sports_credit_opening_usd: 0, sports_credit_opening_zig: 0, total_credits_applied_usd: 0, total_credits_applied_zig: 0, withholding_total_usd: 0, withholding_total_zig: 0, sports_credit_eligible_usd: 0, sports_credit_eligible_zig: 0, sports_credit_applied_usd: 0, sports_credit_applied_zig: 0, sports_credit_carried_forward_usd: 0, sports_credit_carried_forward_zig: 0, sports_credit_added_to_assessed_loss_usd: 0, sports_credit_added_to_assessed_loss_zig: 0, schedule, quarter: data.quarter, due_date: rules.qpdPaymentDates[data.quarter], cumulative_percentage: 0, cumulative_due_usd: cumulativeDue, cumulative_due_zig: 0, previous_paid_usd: roundHalfUpCents(data.previous_qpds_paid_usd), previous_paid_zig: roundHalfUpCents(data.previous_qpds_paid_zig), net_payable_usd: roundHalfUpCents(Math.max(0, cumulativeDue - data.previous_qpds_paid_usd)), net_payable_zig: 0, rule_mode: "notice58_fixed_quarterly", return_due_date: rules.qpdReturnDates[data.quarter], own_taxable_profit_usd: 0, own_taxable_profit_zig: 0 };
+    return { usd_ratio: 0, zig_ratio: 0, payment_ratio_usd: 1, payment_ratio_zig: 0, adjusted_income_usd: 0, adjusted_income_zig: 0, adjusted_deductions_usd: 0, adjusted_deductions_zig: 0, taxable_profit_usd: 0, taxable_profit_zig: 0, tax_payable_usd: 0, tax_payable_zig: 0, aids_levy_usd: 0, aids_levy_zig: 0, total_tax_usd: roundHalfUpCents(fixedQpdAmount * 4), total_tax_zig: 0, quarter_percentage: 0.25, original_income_usd: 0, original_income_zig: 0, original_deductions_usd: 0, original_deductions_zig: 0, fifty_fifty_excess_usd_transferred: 0, income_tax_before_credits_usd: 0, income_tax_before_credits_zig: 0, other_credits_applied_usd: 0, other_credits_applied_zig: 0, sports_credit_opening_usd: 0, sports_credit_opening_zig: 0, total_credits_applied_usd: 0, total_credits_applied_zig: 0, withholding_total_usd: 0, withholding_total_zig: 0, sports_credit_eligible_usd: 0, sports_credit_eligible_zig: 0, sports_credit_applied_usd: 0, sports_credit_applied_zig: 0, sports_credit_carried_forward_usd: 0, sports_credit_carried_forward_zig: 0, sports_credit_added_to_assessed_loss_usd: 0, sports_credit_added_to_assessed_loss_zig: 0, schedule, quarter: data.quarter, due_date: rules.qpdPaymentDates[data.quarter], cumulative_percentage: 0, cumulative_due_usd: cumulativeDue, cumulative_due_zig: 0, previous_paid_usd: roundHalfUpCents(data.previous_qpds_paid_usd), previous_paid_zig: roundHalfUpCents(data.previous_qpds_paid_zig), net_payable_usd: roundHalfUpCents(Math.max(0, cumulativeDue - data.previous_qpds_paid_usd)), net_payable_zig: 0, rule_mode: "notice58_fixed_quarterly", return_due_date: rules.qpdReturnDates[data.quarter], own_taxable_profit_usd: 0, own_taxable_profit_zig: 0, rule_version: rules.ruleVersion };
   }
   const resolvedTaxRate = resolveTaxpayerTaxRate(data.tax_year, taxpayerCategory, data.years_in_operation, data.manufacturing_export_percent, specialQpdCase, registeredWithZimra, data.notice58_trade_type);
   if (Math.abs(data.tax_rate - resolvedTaxRate) > 1e-9) throw new Error("Tax rate does not match the selected taxpayer classification and configured tax-year rules.");
@@ -669,6 +675,7 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     return_due_date: rules.qpdReturnDates[data.quarter],
     own_taxable_profit_usd: ownTaxableUsd,
     own_taxable_profit_zig: ownTaxableZig,
+    rule_version: rules.ruleVersion,
   };
 }
 

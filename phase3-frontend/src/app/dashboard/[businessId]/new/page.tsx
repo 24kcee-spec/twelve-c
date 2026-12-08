@@ -29,6 +29,14 @@ import {
   resolveEffectiveExchangeRate,
 } from "@/lib/qpdPreview";
 import {
+  buildQpdDraftStorageKey,
+  buildValidationSummaryItems,
+  isMeaningfulQpdDraft,
+  parseQpdFormDraft,
+  QPD_DRAFT_VERSION,
+  QpdFormDraft,
+} from "@/lib/qpdDraft";
+import {
   emptyAdjustments,
   emptyExpenses,
   CurrencyExpensesIn,
@@ -183,6 +191,15 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [revisingCalc, setRevisingCalc] = useState<QpdCalculationOut | null>(null);
   const [carryConfirmedPayment, setCarryConfirmedPayment] = useState(true);
   const [deletingDuplicate, setDeletingDuplicate] = useState(false);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [restoredDraftInfo, setRestoredDraftInfo] = useState<{
+    key: string;
+    savedAt: string;
+    usd: number;
+    zig: number;
+  } | null>(null);
+  const checkedDraftKeysRef = useRef<Set<string>>(new Set());
+  const validationSummaryRef = useRef<HTMLDivElement>(null);
 
   const setPairValidity = useCallback((key: string, valid: boolean) => {
     setInvalidPairFields((prev) => {
@@ -424,7 +441,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     if (!wantRevise || reviseInitialized || !calculations) return;
     const targetYear = paramTaxYear ?? taxYear;
     const targetQuarter = paramQuarter ?? quarter;
-    const match = calculations.find((c) => c.tax_year === targetYear && c.quarter === targetQuarter);
+    const match = calculations.find(
+      (c) => c.tax_year === targetYear && c.quarter === targetQuarter && (c.status ?? "active") === "active"
+    );
     if (match) {
       enterReviseMode(match);
     }
@@ -434,7 +453,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
 
   useEffect(() => {
     if (calculations && calculations.length > 0 && !inputsInitialized && reviseInitialized) {
-      const latest = calculations[0].input_json;
+      const latestRecord =
+        calculations.find((c) => (c.status ?? "active") === "active") ?? calculations[0];
+      const latest = latestRecord.input_json;
       setUsdExpenses({ ...emptyExpenses(), ...latest.usd_expenses });
       setZigExpenses({ ...emptyExpenses(), ...latest.zig_expenses });
       const latestUsdAdj = latest.usd_adjustments
@@ -480,7 +501,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   useEffect(() => {
     if (calculations && !quarterInitialized) {
       const usedQuarters = new Set(
-        calculations.filter((c) => c.tax_year === taxYear).map((c) => c.quarter)
+        calculations
+          .filter((c) => c.tax_year === taxYear && (c.status ?? "active") === "active")
+          .map((c) => c.quarter)
       );
       const nextQuarter = [1, 2, 3, 4].find((q) => !usedQuarters.has(q));
       if (nextQuarter) setQuarter(nextQuarter);
@@ -491,7 +514,11 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
 
   const duplicateCalc = useMemo(() => {
     if (!calculations) return null;
-    return calculations.find((c) => c.tax_year === taxYear && c.quarter === quarter) ?? null;
+    return (
+      calculations.find(
+        (c) => c.tax_year === taxYear && c.quarter === quarter && (c.status ?? "active") === "active"
+      ) ?? null
+    );
   }, [calculations, taxYear, quarter]);
 
   const blockingDuplicate =
@@ -502,11 +529,19 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     setDeletingDuplicate(true);
     setError("");
     try {
-      await api.deleteCalculation(businessId, blockingDuplicate.id);
-      setCalculations((prev) => prev?.filter((c) => c.id !== blockingDuplicate.id) ?? null);
+      const hasPayments =
+        blockingDuplicate.payment_confirmed_at !== null ||
+        (blockingDuplicate.payments?.length ?? 0) > 0;
+      if (hasPayments) {
+        const voided = await api.voidCalculation(businessId, blockingDuplicate.id);
+        setCalculations((prev) => prev?.map((c) => (c.id === voided.id ? voided : c)) ?? null);
+      } else {
+        await api.deleteCalculation(businessId, blockingDuplicate.id);
+        setCalculations((prev) => prev?.filter((c) => c.id !== blockingDuplicate.id) ?? null);
+      }
     } catch (err) {
       setError(
-        extractApiErrorMessage(err, "Couldn't delete that calculation. Try again in a moment.")
+        extractApiErrorMessage(err, "Couldn't clear that calculation. Try again in a moment.")
       );
     } finally {
       setDeletingDuplicate(false);
@@ -744,19 +779,380 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
 
   const canSubmit = !blockingReason;
 
+  const validationItems = useMemo(
+    () =>
+      buildValidationSummaryItems({
+        loadError: loadError || null,
+        yearError,
+        hasBlockingDuplicate: Boolean(blockingDuplicate),
+        quarter,
+        taxYear,
+        effectiveIncomeBlocked,
+        hasInvalidPairInput,
+        salesError,
+        rateError,
+        adjustmentError,
+        otherTaxCreditsTotal: otherTaxCreditsUsd + otherTaxCreditsZig,
+        otherTaxCreditReference,
+        withholdingCreditsTotal: withholdingCreditsUsd + withholdingCreditsZig,
+        withholdingCreditReference,
+        sportsCreditZig,
+        sportsExchangeRateSource,
+        livePreviewOk: livePreview.ok,
+        livePreviewReason: livePreview.ok ? null : livePreview.reason,
+      }),
+    [
+      loadError,
+      yearError,
+      blockingDuplicate,
+      quarter,
+      taxYear,
+      effectiveIncomeBlocked,
+      hasInvalidPairInput,
+      salesError,
+      rateError,
+      adjustmentError,
+      otherTaxCreditsUsd,
+      otherTaxCreditsZig,
+      otherTaxCreditReference,
+      withholdingCreditsUsd,
+      withholdingCreditsZig,
+      withholdingCreditReference,
+      sportsCreditZig,
+      sportsExchangeRateSource,
+      livePreview,
+    ]
+  );
+
+  const showValidationAlert =
+    validationItems.length > 0 &&
+    (submitAttempted ||
+      rateDraftInvalid ||
+      Boolean(usdSalesError) ||
+      Boolean(zigSalesError) ||
+      hasInvalidPairInput ||
+      Boolean(adjustmentError));
+
+  const draftStorageKey = buildQpdDraftStorageKey(businessId, taxYear, quarter);
+
+  function buildCurrentDraft(): QpdFormDraft {
+    return {
+      version: QPD_DRAFT_VERSION,
+      savedAt: new Date().toISOString(),
+      quarterLabel,
+      usdSales,
+      zigSales,
+      usdSalesDraft,
+      zigSalesDraft,
+      usdExpenses,
+      zigExpenses,
+      usdAdjustments,
+      zigAdjustments,
+      exchangeRateInput,
+      assessedLossUsd,
+      assessedLossZig,
+      otherTaxCreditsUsd,
+      otherTaxCreditsZig,
+      otherTaxCreditReference,
+      withholdingSection80Usd,
+      withholdingSection80Zig,
+      withholdingDirectorsFeesUsd,
+      withholdingDirectorsFeesZig,
+      withholdingOtherUsd,
+      withholdingOtherZig,
+      withholdingCreditReference,
+      sportsCreditUsd,
+      sportsCreditZig,
+      sportsActivityType,
+      sportsProgrammeName,
+      sportsProgrammeRegistrationReference,
+      sportsRuralLocation,
+      sportsRuralAcademyQualificationConfirmed,
+      sportsExpenditureDate,
+      sportsPriorYearTaxCompliant,
+      sportsNssaCompliant,
+      sportsEvidenceReference,
+      sportsCorporateTaxpayerConfirmed,
+      sportsExchangeRateSource,
+      sportsCreditBroughtForwardUsd,
+      sportsCreditBroughtForwardZig,
+      sportsCreditBroughtForwardTaxYear,
+      sportsCreditBroughtForwardReference,
+    };
+  }
+
+  function applyDraftToForm(draft: QpdFormDraft) {
+    setQuarterLabel(draft.quarterLabel);
+    setUsdSales(draft.usdSales);
+    setZigSales(draft.zigSales);
+    setUsdSalesDraft(draft.usdSalesDraft || (draft.usdSales > 0 ? String(draft.usdSales) : ""));
+    setZigSalesDraft(draft.zigSalesDraft || (draft.zigSales > 0 ? String(draft.zigSales) : ""));
+    setUsdSalesError(null);
+    setZigSalesError(null);
+    setUsdExpenses({ ...emptyExpenses(), ...draft.usdExpenses });
+    setZigExpenses({ ...emptyExpenses(), ...draft.zigExpenses });
+    setUsdAdjustments({ ...emptyAdjustments(), ...draft.usdAdjustments });
+    setZigAdjustments({ ...emptyAdjustments(), ...draft.zigAdjustments });
+    if (draft.exchangeRateInput.trim() !== "") {
+      const parsedRate = Number(draft.exchangeRateInput);
+      setExchangeRateInput(draft.exchangeRateInput);
+      setExchangeRate(Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : null);
+    }
+    setAssessedLossUsd(draft.assessedLossUsd);
+    setAssessedLossZig(draft.assessedLossZig);
+    setOtherTaxCreditsUsd(draft.otherTaxCreditsUsd);
+    setOtherTaxCreditsZig(draft.otherTaxCreditsZig);
+    setOtherTaxCreditReference(draft.otherTaxCreditReference);
+    setWithholdingSection80Usd(draft.withholdingSection80Usd);
+    setWithholdingSection80Zig(draft.withholdingSection80Zig);
+    setWithholdingDirectorsFeesUsd(draft.withholdingDirectorsFeesUsd);
+    setWithholdingDirectorsFeesZig(draft.withholdingDirectorsFeesZig);
+    setWithholdingOtherUsd(draft.withholdingOtherUsd);
+    setWithholdingOtherZig(draft.withholdingOtherZig);
+    setWithholdingCreditReference(draft.withholdingCreditReference);
+    setSportsCreditUsd(draft.sportsCreditUsd);
+    setSportsCreditZig(draft.sportsCreditZig);
+    setSportsActivityType(draft.sportsActivityType);
+    setSportsProgrammeName(draft.sportsProgrammeName);
+    setSportsProgrammeRegistrationReference(draft.sportsProgrammeRegistrationReference);
+    setSportsRuralLocation(draft.sportsRuralLocation);
+    setSportsRuralAcademyQualificationConfirmed(draft.sportsRuralAcademyQualificationConfirmed);
+    setSportsExpenditureDate(draft.sportsExpenditureDate);
+    setSportsPriorYearTaxCompliant(draft.sportsPriorYearTaxCompliant);
+    setSportsNssaCompliant(draft.sportsNssaCompliant);
+    setSportsEvidenceReference(draft.sportsEvidenceReference);
+    setSportsCorporateTaxpayerConfirmed(draft.sportsCorporateTaxpayerConfirmed);
+    setSportsExchangeRateSource(draft.sportsExchangeRateSource);
+    setSportsCreditBroughtForwardUsd(draft.sportsCreditBroughtForwardUsd);
+    setSportsCreditBroughtForwardZig(draft.sportsCreditBroughtForwardZig);
+    setSportsCreditBroughtForwardTaxYear(draft.sportsCreditBroughtForwardTaxYear);
+    setSportsCreditBroughtForwardReference(draft.sportsCreditBroughtForwardReference);
+
+    const hasAdj =
+      draft.assessedLossUsd > 0 ||
+      draft.assessedLossZig > 0 ||
+      Object.values(draft.usdAdjustments).some((v) => v > 0) ||
+      Object.values(draft.zigAdjustments).some((v) => v > 0);
+    if (hasAdj) setShowAdjustments(true);
+    if (
+      Object.values(draft.usdAdjustments).some((v) => v > 0) ||
+      Object.values(draft.zigAdjustments).some((v) => v > 0)
+    ) {
+      setShowTaxComputeAdj(true);
+    }
+    if (
+      draft.otherTaxCreditsUsd > 0 ||
+      draft.otherTaxCreditsZig > 0 ||
+      draft.sportsCreditUsd > 0 ||
+      draft.sportsCreditZig > 0 ||
+      draft.sportsCreditBroughtForwardUsd > 0 ||
+      draft.sportsCreditBroughtForwardZig > 0
+    ) {
+      setShowCreditsSection(true);
+    }
+    if (
+      draft.withholdingSection80Usd > 0 ||
+      draft.withholdingSection80Zig > 0 ||
+      draft.withholdingDirectorsFeesUsd > 0 ||
+      draft.withholdingDirectorsFeesZig > 0 ||
+      draft.withholdingOtherUsd > 0 ||
+      draft.withholdingOtherZig > 0
+    ) {
+      setShowWhtSection(true);
+    }
+  }
+
+  function discardSavedDraft() {
+    try {
+      window.localStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignore storage failures
+    }
+    setRestoredDraftInfo(null);
+    setQuarterLabel("");
+    setUsdSales(0);
+    setZigSales(0);
+    setUsdSalesDraft("");
+    setZigSalesDraft("");
+    setUsdSalesError(null);
+    setZigSalesError(null);
+    setUsdExpenses(emptyExpenses());
+    setZigExpenses(emptyExpenses());
+    setUsdAdjustments(emptyAdjustments());
+    setZigAdjustments(emptyAdjustments());
+    const defaultRate = resolveDefaultExchangeRatePrefill(business);
+    setExchangeRate(defaultRate);
+    setExchangeRateInput(defaultRate !== null ? String(defaultRate) : "");
+    setAssessedLossUsd(0);
+    setAssessedLossZig(0);
+    setOtherTaxCreditsUsd(0);
+    setOtherTaxCreditsZig(0);
+    setOtherTaxCreditReference("");
+    setWithholdingSection80Usd(0);
+    setWithholdingSection80Zig(0);
+    setWithholdingDirectorsFeesUsd(0);
+    setWithholdingDirectorsFeesZig(0);
+    setWithholdingOtherUsd(0);
+    setWithholdingOtherZig(0);
+    setWithholdingCreditReference("");
+    clearSection13cFields();
+    setSubmitAttempted(false);
+    setError("");
+  }
+
+  function focusValidationSection(sectionId: string) {
+    if (sectionId === "credits") setShowCreditsSection(true);
+    if (sectionId === "withholding") setShowWhtSection(true);
+    if (sectionId === "adjustments") setShowAdjustments(true);
+    window.requestAnimationFrame(() => {
+      const container = document.getElementById(sectionId);
+      if (!container) return;
+      container.scrollIntoView({ behavior: "smooth", block: "start" });
+      const firstInput = container.querySelector<HTMLElement>(
+        "input:not([disabled]), select:not([disabled]), textarea:not([disabled])"
+      );
+      firstInput?.focus({ preventScroll: true });
+    });
+  }
+
+  useEffect(() => {
+    if (wantRevise || revisingCalc || blockingDuplicate || !business || !rateInitialized || !quarterInitialized) {
+      return;
+    }
+    if (calculations === null) return;
+    if (calculations.length > 0 && !inputsInitialized) return;
+    if (checkedDraftKeysRef.current.has(draftStorageKey)) return;
+    checkedDraftKeysRef.current.add(draftStorageKey);
+
+    try {
+      const parsed = parseQpdFormDraft(window.localStorage.getItem(draftStorageKey));
+      const defaultRate = resolveDefaultExchangeRatePrefill(business);
+      const defaultRateStr = defaultRate !== null ? String(defaultRate) : "";
+      if (parsed && isMeaningfulQpdDraft(parsed, defaultRateStr)) {
+        applyDraftToForm(parsed);
+        setRestoredDraftInfo({
+          key: draftStorageKey,
+          savedAt: parsed.savedAt,
+          usd: parsed.usdSales,
+          zig: parsed.zigSales,
+        });
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    draftStorageKey,
+    wantRevise,
+    revisingCalc,
+    blockingDuplicate,
+    business,
+    calculations,
+    inputsInitialized,
+    rateInitialized,
+    quarterInitialized,
+  ]);
+
+  useEffect(() => {
+    if (
+      wantRevise ||
+      revisingCalc ||
+      blockingDuplicate ||
+      calculating ||
+      !business ||
+      !rateInitialized ||
+      !quarterInitialized ||
+      !checkedDraftKeysRef.current.has(draftStorageKey)
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        const snapshot = buildCurrentDraft();
+        const defaultRate = resolveDefaultExchangeRatePrefill(business);
+        const defaultRateStr = defaultRate !== null ? String(defaultRate) : "";
+        if (isMeaningfulQpdDraft(snapshot, defaultRateStr)) {
+          window.localStorage.setItem(draftStorageKey, JSON.stringify(snapshot));
+        } else {
+          window.localStorage.removeItem(draftStorageKey);
+        }
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    draftStorageKey,
+    wantRevise,
+    revisingCalc,
+    blockingDuplicate,
+    calculating,
+    business,
+    rateInitialized,
+    quarterInitialized,
+    quarterLabel,
+    usdSales,
+    zigSales,
+    usdSalesDraft,
+    zigSalesDraft,
+    usdExpenses,
+    zigExpenses,
+    usdAdjustments,
+    zigAdjustments,
+    exchangeRateInput,
+    assessedLossUsd,
+    assessedLossZig,
+    otherTaxCreditsUsd,
+    otherTaxCreditsZig,
+    otherTaxCreditReference,
+    withholdingSection80Usd,
+    withholdingSection80Zig,
+    withholdingDirectorsFeesUsd,
+    withholdingDirectorsFeesZig,
+    withholdingOtherUsd,
+    withholdingOtherZig,
+    withholdingCreditReference,
+    sportsCreditUsd,
+    sportsCreditZig,
+    sportsActivityType,
+    sportsProgrammeName,
+    sportsProgrammeRegistrationReference,
+    sportsRuralLocation,
+    sportsRuralAcademyQualificationConfirmed,
+    sportsExpenditureDate,
+    sportsPriorYearTaxCompliant,
+    sportsNssaCompliant,
+    sportsEvidenceReference,
+    sportsCorporateTaxpayerConfirmed,
+    sportsExchangeRateSource,
+    sportsCreditBroughtForwardUsd,
+    sportsCreditBroughtForwardZig,
+    sportsCreditBroughtForwardTaxYear,
+    sportsCreditBroughtForwardReference,
+  ]);
+
   async function runCalculation(e: React.FormEvent) {
     e.preventDefault();
+    setSubmitAttempted(true);
     if (blockingDuplicate) {
       setError("Load the existing calculation to revise, or delete it before recalculating.");
+      validationSummaryRef.current?.focus();
       return;
     }
     if (!canSubmit) {
       setError(blockingReason || "Check your inputs before submitting.");
+      if (validationItems[0]) {
+        focusValidationSection(validationItems[0].sectionId);
+      } else {
+        validationSummaryRef.current?.focus();
+      }
       return;
     }
     const submitExchangeRate = effectiveExchangeRate;
     if (submitExchangeRate === null || !Number.isFinite(submitExchangeRate) || submitExchangeRate <= 0) {
       setError("Enter the quarterly average auction exchange rate before calculating.");
+      focusValidationSection("exchange-rate");
       return;
     }
     const resolvedBroughtForwardTaxYear = resolveBroughtForwardTaxYear(
@@ -815,22 +1211,24 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
 
       const created = await api.createCalculation(businessId, payload);
 
-      if (revisingCalc) {
-        if (revisingCalc.payment_confirmed_at !== null && carryConfirmedPayment) {
-          await api.confirmActualPayment(businessId, created.id, {
-            actual_usd_paid: revisingCalc.actual_usd_paid ?? 0,
-            actual_zig_paid: revisingCalc.actual_zig_paid ?? 0,
-          });
-        }
-        if (revisingCalc.id !== created.id) {
-          try {
-            await api.deleteCalculation(businessId, revisingCalc.id);
-          } catch {
-            // The revised calculation is already persisted cleanly.
-          }
-        }
+      if (
+        revisingCalc &&
+        revisingCalc.payment_confirmed_at !== null &&
+        carryConfirmedPayment &&
+        created.payment_confirmed_at === null
+      ) {
+        await api.confirmActualPayment(businessId, created.id, {
+          actual_usd_paid: revisingCalc.actual_usd_paid ?? 0,
+          actual_zig_paid: revisingCalc.actual_zig_paid ?? 0,
+        });
       }
 
+      try {
+        window.localStorage.removeItem(draftStorageKey);
+      } catch {
+        // Ignore storage failures
+      }
+      setRestoredDraftInfo(null);
       router.push(`/dashboard/${businessId}`);
     } catch (err) {
       setError(
@@ -841,13 +1239,22 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   }
 
   const preferManualWhenMismatch = useMemo(() => {
-    if (!revisingCalc) return null;
-    return {
-      key: revisingCalc.id,
-      usd: revisingCalc.input_json.usd_sales,
-      zig: revisingCalc.input_json.zig_sales,
-    };
-  }, [revisingCalc]);
+    if (revisingCalc) {
+      return {
+        key: revisingCalc.id,
+        usd: revisingCalc.input_json.usd_sales,
+        zig: revisingCalc.input_json.zig_sales,
+      };
+    }
+    if (restoredDraftInfo && (restoredDraftInfo.usd > 0 || restoredDraftInfo.zig > 0)) {
+      return {
+        key: `draft:${restoredDraftInfo.key}`,
+        usd: restoredDraftInfo.usd,
+        zig: restoredDraftInfo.zig,
+      };
+    }
+    return null;
+  }, [revisingCalc, restoredDraftInfo]);
 
   const pageTitle = revisingCalc ? `Revise ${revisingCalc.quarter_label}` : "New QPD calculation";
 
@@ -1031,13 +1438,62 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
             ]}
           />
         )}
-        {blockingReason && !error && (
+        {restoredDraftInfo && restoredDraftInfo.key === draftStorageKey && !revisingCalc && (
+          <div
+            role="status"
+            className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-seal/40 bg-seal-soft px-3.5 py-2.5 text-xs text-ink"
+          >
+            <div>
+              <span className="font-semibold">Unsaved draft restored — review before saving.</span>
+              {restoredDraftInfo.savedAt && (
+                <span className="ml-2 font-mono text-[11px] text-ink-soft">
+                  Saved locally {formatDateTime(restoredDraftInfo.savedAt)}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={discardSavedDraft}
+              className="shrink-0 rounded border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-ink transition hover:border-danger hover:text-danger"
+            >
+              Discard draft
+            </button>
+          </div>
+        )}
+
+        {showValidationAlert && (
+          <div
+            ref={validationSummaryRef}
+            tabIndex={-1}
+            role="alert"
+            className="mt-3 rounded-md border border-danger/40 bg-danger-soft px-3.5 py-3 text-xs text-danger outline-none"
+          >
+            <p className="font-semibold">
+              Review {validationItems.length} {validationItems.length === 1 ? "item" : "items"} before calculating:
+            </p>
+            <ul className="mt-1.5 space-y-1">
+              {validationItems.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => focusValidationSection(item.sectionId)}
+                    className="text-left underline decoration-danger/50 underline-offset-2 hover:text-ink"
+                  >
+                    <span className="font-semibold">{item.label}:</span> {item.message}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {!showValidationAlert && blockingReason && !error && (
           <div role="status" className="mt-3 rounded-md border border-zig/30 bg-zig-soft px-3 py-2.5 text-xs text-ink-soft">
             <span className="font-semibold text-ink">Before you calculate: </span>{blockingReason}
           </div>
         )}
         <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-          <form id="qpd-calculation-form" onSubmit={runCalculation} className="space-y-5">
+          <form id="qpd-calculation-form" noValidate onSubmit={runCalculation} className="space-y-5">
             <SectionCard
               id="period"
               eyebrow="Period"
@@ -1058,6 +1514,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                     min={2000}
                     max={2100}
                     required
+                    aria-invalid={Boolean(yearError) || undefined}
                     value={taxYearInput}
                     onChange={(e) => {
                       const raw = e.target.value;
@@ -1144,7 +1601,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       disabled={deletingDuplicate}
                       className="rounded-md bg-danger px-3 py-1.5 text-xs font-semibold text-paper transition disabled:opacity-50"
                     >
-                      {deletingDuplicate ? "Deleting\u2026" : "Delete existing calculation"}
+                      {deletingDuplicate
+                        ? "Updating\u2026"
+                        : blockingDuplicate.payment_confirmed_at !== null ||
+                            (blockingDuplicate.payments?.length ?? 0) > 0
+                          ? "Void existing calculation"
+                          : "Delete existing calculation"}
                     </button>
                   </div>
                 </div>
@@ -1179,6 +1641,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       type="text"
                       inputMode="decimal"
                       required
+                      aria-invalid={Boolean(rateError) || undefined}
                       hint="Converts ZiG sales & deductions when testing the 50:50 threshold and computing USD/ZiG equivalence."
                       value={exchangeRateInput}
                       placeholder="e.g. 26.80"
@@ -1271,6 +1734,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                         label="USD sales (annualized)"
                         type="text"
                         inputMode="decimal"
+                        aria-invalid={Boolean(usdSalesError) || undefined}
                         placeholder="0.00"
                         value={usdSalesDraft}
                         onChange={(e) => {
@@ -1292,6 +1756,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                         label="ZiG sales (annualized)"
                         type="text"
                         inputMode="decimal"
+                        aria-invalid={Boolean(zigSalesError) || undefined}
                         placeholder="0.00"
                         value={zigSalesDraft}
                         onChange={(e) => {
@@ -1954,7 +2419,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
             )}
 
             <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-end gap-3 border-t border-line bg-paper/95 px-4 py-3 backdrop-blur lg:static lg:z-auto lg:border-0 lg:bg-transparent lg:px-0 lg:py-0 lg:backdrop-blur-0">
-              <Button type="submit" variant="primary" disabled={calculating || !canSubmit} className="w-full sm:w-auto">
+              <Button type="submit" variant="primary" disabled={calculating} className="w-full sm:w-auto">
                 {calculating
                   ? "Saving\u2026"
                   : revisingCalc

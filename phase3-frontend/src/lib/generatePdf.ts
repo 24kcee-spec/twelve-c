@@ -2,7 +2,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { Business, QpdCalculationOut } from "@/lib/types";
 import { money, percent } from "@/lib/format";
-import { resolveWithholdingBreakdown } from "@/lib/zimraMath";
+import { getTaxRules, resolveWithholdingBreakdown } from "@/lib/zimraMath";
 
 const RETURN_DATES = ["20 March", "20 June", "20 September", "15 December"];
 const DUE_DATES = ["25 March", "25 June", "25 September", "20 December"];
@@ -50,22 +50,20 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   doc.setTextColor(255, 255, 255);
   doc.text("Twelve C", marginX, 34);
 
+  const ruleVersion = r.rule_version ?? getTaxRules(calculation.tax_year).ruleVersion;
+  const generatedIso = new Date().toISOString();
+
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
   doc.setTextColor(...BAND_SUBTEXT);
-  doc.text("QPD Provisional Tax Summary (ITF 12C Sequence)", marginX, 50);
+  doc.text(`QPD Provisional Tax Summary (ITF 12C Sequence) · Rule v${ruleVersion}`, marginX, 50);
 
-  const generatedOn = new Date().toLocaleDateString("en-ZW", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
   doc.setFontSize(8.5);
   doc.setTextColor(255, 255, 255);
   doc.text(business.name, pageWidth - marginX, 34, { align: "right" });
   doc.setTextColor(...BAND_SUBTEXT);
-  doc.text(`Generated ${generatedOn}`, pageWidth - marginX, 46, { align: "right" });
-  doc.text("Not a ZIMRA / TaRMS filing document — internal/accountant use", pageWidth - marginX, 58, {
+  doc.text(`Generated ${generatedIso.slice(0, 19).replace("T", " ")} UTC`, pageWidth - marginX, 46, { align: "right" });
+  doc.text("Working paper — not an official ZIMRA ITF12C form", pageWidth - marginX, 58, {
     align: "right",
   });
 
@@ -115,11 +113,13 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
     body: isNotice58
       ? [
           ["Assessment basis", ruleModeLabel],
+          ["Rule version", `v${ruleVersion}`],
           ["Fixed quarterly charge", money(notice58PerQuarterUsd, IS_USD)],
           ["Exchange rate (reference)", `1 USD = ${exchangeRate} ZiG`],
         ]
       : [
           ["Assessment basis", ruleModeLabel],
+          ["Rule version", `v${ruleVersion}`],
           ["Active exchange rate", `1 USD = ${exchangeRate} ZiG`],
           ["QPD instalment & cumulative target", `QPD${r.quarter}: ${percent(quarterPct)} instalment · ${percent(r.cumulative_percentage)} cumulative`],
           ["Income tax rate", percent(taxRate, 2)],
@@ -256,6 +256,9 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
     } else {
       ledgerRows.push(["Verification status", "Requires supporting evidence review", "NSSA & tax clearance req."]);
     }
+    if (input.sports_evidence_reference) {
+      ledgerRows.push(["Supporting evidence reference", input.sports_evidence_reference, "\u2014"]);
+    }
     autoTable(doc, {
       startY: y,
       margin: { left: marginX, right: marginX },
@@ -341,11 +344,22 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   doc.line(marginX, y - 12, pageWidth - marginX, y - 12);
   doc.setFontSize(8);
   doc.setTextColor(...INK_SOFT);
+  const refsSummary: string[] = [];
+  if (input.withholding_credit_reference) {
+    refsSummary.push(`WHT Ref: ${input.withholding_credit_reference}`);
+  }
+  if (input.other_tax_credit_reference) {
+    refsSummary.push(`Other Credit Ref: ${input.other_tax_credit_reference}`);
+  }
+  if (input.sports_evidence_reference) {
+    refsSummary.push(`13C Evidence Ref: ${input.sports_evidence_reference}`);
+  }
+  const refsLine = refsSummary.length > 0 ? ` Supporting references: ${refsSummary.join(" · ")}.` : "";
   const disclaimer =
+    "Working paper — not an official ZIMRA ITF12C form. " +
     "Twelve C is an independent calculator and is not affiliated with the Zimbabwe Revenue Authority (ZIMRA) or TaRMS. " +
-    "This summary is generated from figures entered by the business owner and is provided for planning " +
-    "and record-keeping purposes. Verify all figures against ZIMRA's TaRMS portal, or with a registered " +
-    "tax practitioner, before filing or making payment.";
+    `Rule v${ruleVersion} · Generated ${generatedIso}.${refsLine} ` +
+    "Verify all figures against ZIMRA's TaRMS portal, or with a registered tax practitioner, before filing or making payment.";
   const wrapped = doc.splitTextToSize(disclaimer, pageWidth - marginX * 2);
   doc.text(wrapped, marginX, y);
 

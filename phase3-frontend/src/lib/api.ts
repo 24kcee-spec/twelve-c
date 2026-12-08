@@ -16,6 +16,8 @@ import {
   PluginOut,
   QpdCalculationCreate,
   QpdCalculationOut,
+  QpdPaymentCreate,
+  QpdPaymentOut,
   TinyFishRunRequest,
   TokenPair,
   TaxpayerCategory,
@@ -657,10 +659,54 @@ export const api = {
       body: JSON.stringify(payload),
     });
     const prev = readCache<QpdCalculationOut[]>(cacheKeys.calculations(businessId));
-    const next = patchCalculationInList(prev, created);
-    if (next) writeCache(cacheKeys.calculations(businessId), next);
+    if (prev) {
+      const updatedPrev = prev.map((c) =>
+        c.tax_year === created.tax_year &&
+        c.quarter === created.quarter &&
+        (c.status ?? "active") === "active" &&
+        c.id !== created.id
+          ? { ...c, status: "superseded" as const, superseded_by_id: created.id }
+          : c
+      );
+      const next = patchCalculationInList(updatedPrev, created);
+      if (next) writeCache(cacheKeys.calculations(businessId), next);
+    }
     invalidateCache(cacheKeys.compliance(businessId, created.tax_year));
     return created;
+  },
+  listPayments: (businessId: string, calculationId: string) =>
+    request<QpdPaymentOut[]>(`/businesses/${businessId}/qpd-calculations/${calculationId}/payments`),
+  addPayment: async (
+    businessId: string,
+    calculationId: string,
+    payload: QpdPaymentCreate
+  ) => {
+    const payment = await request<QpdPaymentOut>(
+      `/businesses/${businessId}/qpd-calculations/${calculationId}/payments`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+    const updated = await request<QpdCalculationOut>(
+      `/businesses/${businessId}/qpd-calculations/${calculationId}`
+    );
+    const prevCalcs = readCache<QpdCalculationOut[]>(cacheKeys.calculations(businessId));
+    const nextCalcs = patchCalculationInList(prevCalcs, updated);
+    if (nextCalcs) writeCache(cacheKeys.calculations(businessId), nextCalcs);
+    invalidateCache(cacheKeys.compliance(businessId, updated.tax_year));
+    return { payment, calculation: updated };
+  },
+  voidCalculation: async (businessId: string, calculationId: string) => {
+    const updated = await request<QpdCalculationOut>(
+      `/businesses/${businessId}/qpd-calculations/${calculationId}/void`,
+      { method: "POST" }
+    );
+    const prevCalcs = readCache<QpdCalculationOut[]>(cacheKeys.calculations(businessId));
+    const nextCalcs = patchCalculationInList(prevCalcs, updated);
+    if (nextCalcs) writeCache(cacheKeys.calculations(businessId), nextCalcs);
+    invalidateCache(cacheKeys.compliance(businessId, updated.tax_year));
+    return updated;
   },
   // Records what was genuinely paid to ZIMRA for a quarter - the next
   // quarter's calculation auto-sums this (not the seeded estimate) to

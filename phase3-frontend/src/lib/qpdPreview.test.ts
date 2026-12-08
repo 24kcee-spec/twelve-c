@@ -49,6 +49,9 @@ function makeCalc(overrides: Partial<QpdCalculationOut> = {}): QpdCalculationOut
     actual_usd_paid: overrides.actual_usd_paid ?? null,
     actual_zig_paid: overrides.actual_zig_paid ?? null,
     payment_confirmed_at: overrides.payment_confirmed_at ?? null,
+    status: overrides.status,
+    superseded_by_id: overrides.superseded_by_id,
+    payments: overrides.payments,
     created_at: overrides.created_at ?? "2026-03-20T10:00:00Z",
   };
 }
@@ -650,4 +653,50 @@ test("findStaleCarryForwardQuartersFromCalculations detects Q2 needing sync afte
     []
   );
 });
+
+test("computePriorConfirmedPaid and stale carry-forward ignore voided and superseded calculations", () => {
+  const voidedQ1 = makeCalc({
+    id: "q1-void",
+    quarter: 1,
+    status: "voided",
+    actual_usd_paid: 500,
+    actual_zig_paid: 12000,
+    payment_confirmed_at: "2026-03-25T10:00:00Z",
+    created_at: "2026-03-26T10:00:00Z",
+  });
+  const supersededQ1 = makeCalc({
+    id: "q1-sup",
+    quarter: 1,
+    status: "superseded",
+    superseded_by_id: "q1-act",
+    actual_usd_paid: 900,
+    actual_zig_paid: 20000,
+    payment_confirmed_at: "2026-03-24T10:00:00Z",
+    created_at: "2026-03-21T10:00:00Z",
+  });
+  const activeQ1 = makeCalc({
+    id: "q1-act",
+    quarter: 1,
+    status: "active",
+    actual_usd_paid: 100,
+    actual_zig_paid: 2680,
+    payment_confirmed_at: "2026-03-25T10:00:00Z",
+    created_at: "2026-03-25T10:00:00Z",
+  });
+
+  const paid = computePriorConfirmedPaid([voidedQ1, supersededQ1, activeQ1], 2026, 2);
+  assert.equal(paid.previousPaidUsd, 100);
+  assert.equal(paid.previousPaidZig, 2680);
+
+  const voidedOnly = computePriorConfirmedPaid([voidedQ1], 2026, 2);
+  assert.equal(voidedOnly.previousPaidUsd, 0);
+  assert.equal(voidedOnly.previousPaidZig, 0);
+  assert.deepEqual(voidedOnly.unconfirmedPriorQuarters, []);
+
+  assert.deepEqual(
+    findStaleCarryForwardQuartersFromCalculations([voidedQ1, activeQ1], 2026),
+    []
+  );
+});
+
 

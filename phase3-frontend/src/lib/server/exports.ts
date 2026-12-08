@@ -26,7 +26,7 @@ export function buildQuarterExportData(
       return {
         quarter: q,
         quarterLabel: `Q${q}`,
-        returnDate: rules.qpdReturnDates[q],
+        returnDate: rules.qpdReturnDates[q] ?? "—",
         dueDate: rules.qpdPaymentDates[q],
         hasCalculation: false,
       };
@@ -34,7 +34,7 @@ export function buildQuarterExportData(
     return {
       quarter: q,
       quarterLabel: calc.quarter_label || `Q${q}`,
-      returnDate: calc.result_json.return_due_date || rules.qpdReturnDates[q],
+      returnDate: calc.result_json.return_due_date ?? rules.qpdReturnDates[q] ?? "—",
       dueDate: calc.result_json.due_date || rules.qpdPaymentDates[q],
       hasCalculation: true,
       calc,
@@ -64,9 +64,14 @@ export function buildWorkingPapersPdf(
   const inkSoft: [number, number, number] = [107, 98, 90];
   const paper: [number, number, number] = [251, 247, 240];
   const line: [number, number, number] = [216, 207, 192];
+  const defaultRuleVersion = getTaxRules(taxYear).ruleVersion;
+  const activeRuleVersion =
+    quarters.find((q) => q.calc?.result_json?.rule_version)?.calc?.result_json?.rule_version ??
+    defaultRuleVersion;
+  const generatedIso = new Date().toISOString();
 
   doc.setFillColor(...headerBand);
-  doc.rect(0, 0, pageWidth, 78, "F");
+  doc.rect(0, 0, pageWidth, 82, "F");
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(20);
@@ -76,19 +81,16 @@ export function buildWorkingPapersPdf(
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
   doc.setTextColor(216, 207, 192);
-  doc.text(`QPD Working Papers (ITF 12C Sequence) — ${taxYear}`, marginX, 50);
+  doc.text(`QPD Working Papers (ITF 12C Sequence) — ${taxYear} · Rule v${activeRuleVersion}`, marginX, 50);
+  doc.setFontSize(8);
+  doc.text("Working paper — not an official ZIMRA ITF12C form", marginX, 64);
 
-  const generatedOn = new Date().toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
   doc.setFontSize(8.5);
   doc.setTextColor(255, 255, 255);
   doc.text(businessName, pageWidth - marginX, 34, { align: "right" });
   doc.setTextColor(216, 207, 192);
-  doc.text(`Generated ${generatedOn}`, pageWidth - marginX, 46, { align: "right" });
-  doc.text("Not a ZIMRA / TaRMS filing document — internal/accountant use", pageWidth - marginX, 58, {
+  doc.text(`Generated ${generatedIso.slice(0, 19).replace("T", " ")} UTC`, pageWidth - marginX, 48, { align: "right" });
+  doc.text("Not affiliated with ZIMRA or TaRMS — verify before filing", pageWidth - marginX, 62, {
     align: "right",
   });
 
@@ -210,16 +212,24 @@ export function buildWorkingPapersPdf(
           `Eligible ${fmtMoney(r.sports_credit_eligible_usd ?? 0, "USD")}/${fmtMoney(r.sports_credit_eligible_zig ?? 0, "ZIG")} | ` +
           `Applied ${fmtMoney(r.sports_credit_applied_usd ?? 0, "USD")}/${fmtMoney(r.sports_credit_applied_zig ?? 0, "ZIG")} | ` +
           `Closing c/f ${fmtMoney(r.sports_credit_carried_forward_usd ?? 0, "USD")}/${fmtMoney(r.sports_credit_carried_forward_zig ?? 0, "ZIG")} ` +
+          `${inp.sports_evidence_reference ? `[Ref: ${inp.sports_evidence_reference}] ` : ""}` +
           `${inp.sports_exchange_rate_source ? `(Rate source: ${inp.sports_exchange_rate_source}) ` : ""}` +
           `— Requires supporting evidence review.`
       );
     }
     const wht = resolveWithholdingBreakdown(inp);
-    if (wht.section80Usd > 0 || wht.section80Zig > 0 || wht.directorsUsd > 0 || wht.directorsZig > 0) {
+    if (wht.totalUsd > 0 || wht.totalZig > 0) {
       extraNotes.push(
         `${q.quarterLabel} WHT prepayments: Sec. 80 ${fmtMoney(wht.section80Usd, "USD")}/${fmtMoney(wht.section80Zig, "ZIG")}, ` +
           `Directors' fees ${fmtMoney(wht.directorsUsd, "USD")}/${fmtMoney(wht.directorsZig, "ZIG")}, ` +
-          `Other ${fmtMoney(wht.otherUsd, "USD")}/${fmtMoney(wht.otherZig, "ZIG")}.`
+          `Other ${fmtMoney(wht.otherUsd, "USD")}/${fmtMoney(wht.otherZig, "ZIG")}` +
+          `${inp.withholding_credit_reference ? ` (Cert ref: ${inp.withholding_credit_reference})` : ""}.`
+      );
+    }
+    if ((r.other_credits_applied_usd ?? 0) > 0 || (r.other_credits_applied_zig ?? 0) > 0) {
+      extraNotes.push(
+        `${q.quarterLabel} Other pre-levy credits/DTR: ${fmtMoney(r.other_credits_applied_usd ?? 0, "USD")}/${fmtMoney(r.other_credits_applied_zig ?? 0, "ZIG")}` +
+          `${inp.other_tax_credit_reference ? ` (Ref: ${inp.other_tax_credit_reference})` : ""}.`
       );
     }
   }
@@ -246,8 +256,8 @@ export function buildWorkingPapersPdf(
   doc.setFontSize(8);
   doc.setTextColor(...inkSoft);
   const note =
-    "Twelve C is an independent calculation aid and is not affiliated with ZIMRA or TaRMS. " +
-    "Verify all figures against ZIMRA's TaRMS portal before filing or making payment.";
+    "Working paper — not an official ZIMRA ITF12C form. Twelve C is an independent calculation aid and is not affiliated with ZIMRA or TaRMS. " +
+    `Rule version: ${activeRuleVersion}. Generated: ${generatedIso}. Verify all figures against ZIMRA's TaRMS portal before filing or making payment.`;
   doc.text(doc.splitTextToSize(note, pageWidth - marginX * 2), marginX, y + 2);
 
   return new Uint8Array(doc.output("arraybuffer"));
@@ -328,15 +338,21 @@ function createZip(entries: { name: string; data: Buffer }[]): Buffer {
   return Buffer.concat([...localParts, centralDir, eocd]);
 }
 
+function stripXmlControlChars(s: string): string {
+  // XML 1.0 prohibits C0 control chars except HT (\x09), LF (\x0A), CR (\x0D), plus \uFFFE/\uFFFF.
+  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "");
+}
+
 function xmlEscape(s: string): string {
-  return s
+  return stripXmlControlChars(s)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
 }
 
-type CellValue = string | number | { formula: string };
+type CellValue = string | number | { formula: string; cached?: number | string };
 
 function colLetter(colIdx: number): string {
   let s = "";
@@ -356,10 +372,23 @@ function buildSheetXml(rows: CellValue[][]): string {
         .map((val, cIdx) => {
           const ref = `${colLetter(cIdx)}${rIdx + 1}`;
           if (typeof val === "number") {
-            return `<c r="${ref}"><v>${Number.isFinite(val) ? val : 0}</v></c>`;
+            if (!Number.isFinite(val)) {
+              throw new Error(`Non-finite numeric value in worksheet cell ${ref}`);
+            }
+            return `<c r="${ref}"><v>${val}</v></c>`;
           }
           if (typeof val === "object" && "formula" in val) {
-            return `<c r="${ref}"><f>${xmlEscape(val.formula)}</f></c>`;
+            const cleanFormula = val.formula.replace(/^=+/, "");
+            if (typeof val.cached === "number") {
+              if (!Number.isFinite(val.cached)) {
+                throw new Error(`Non-finite cached formula value in worksheet cell ${ref}`);
+              }
+              return `<c r="${ref}"><f>${xmlEscape(cleanFormula)}</f><v>${val.cached}</v></c>`;
+            }
+            if (typeof val.cached === "string") {
+              return `<c r="${ref}" t="str"><f>${xmlEscape(cleanFormula)}</f><v>${xmlEscape(val.cached)}</v></c>`;
+            }
+            return `<c r="${ref}"><f>${xmlEscape(cleanFormula)}</f></c>`;
           }
           return `<c r="${ref}" t="inlineStr"><is><t>${xmlEscape(val)}</t></is></c>`;
         })
@@ -375,20 +404,30 @@ export function buildWorkingPapersWorkbook(
   taxYear: number,
   quarters: QuarterExportData[]
 ): Buffer {
+  const defaultRuleVersion = getTaxRules(taxYear).ruleVersion;
+  const activeRuleVersion =
+    quarters.find((q) => q.calc?.result_json?.rule_version)?.calc?.result_json?.rule_version ??
+    defaultRuleVersion;
+  const generatedIso = new Date().toISOString();
+
   const readMeRows: CellValue[][] = [
     ["Twelve C - ZIMRA QPD Working Papers"],
     ["Business", businessName],
     ["Tax Year", taxYear],
-    ["Generated", new Date().toISOString().slice(0, 10)],
-    ["Disclaimer", "Independent calculation aid — not affiliated with ZIMRA or TaRMS. Verify all figures on TaRMS before filing."],
+    ["Rule Version", activeRuleVersion],
+    ["Generated (UTC)", generatedIso],
+    [
+      "Disclaimer",
+      "Working paper — not an official ZIMRA ITF12C form. Independent calculation aid — not affiliated with ZIMRA or TaRMS. Verify all figures on TaRMS before filing.",
+    ],
     [],
     ["Sheet", "Purpose"],
-    ["Read Me", "Overview, ITF 12C sequencing guide, and filing disclaimer"],
-    ["Inputs", "Saved sales, expenses, pre-levy credits, separated WHT prepayments, rates, and confirmed payments per quarter"],
-    ["Working Papers", "Live Excel formulas deriving ITF 12C tax due and Section 13C / 50:50 audit breakdown from Inputs"],
+    ["Read Me", "Overview, ITF 12C sequencing guide, rule version, and filing disclaimer"],
+    ["Inputs", "Saved sales, expenses, pre-levy credits, separated WHT prepayments, references, rates, and confirmed payments per quarter"],
+    ["Working Papers", "Live Excel formulas (with cached values) deriving ITF 12C tax due and Section 13C / 50:50 audit breakdown from Inputs"],
   ];
 
-  // Keep columns A..W in exact index order so Inputs!T{r} and Inputs!Q{r}/R{r} remain stable.
+  // Keep columns A..AK in exact index order so Inputs formulas remain stable.
   const inputsRows: CellValue[][] = [
     [
       "Quarter", // A
@@ -428,6 +467,10 @@ export function buildWorkingPapersWorkbook(
       "13C Eligible ZiG", // AI
       "13C Rate Source", // AJ
       "13C Review Status", // AK
+      "WHT Certificate Ref", // AL
+      "13C Evidence Ref", // AM
+      "Other Credits Ref", // AN
+      "Rule Version", // AO
     ],
   ];
 
@@ -536,32 +579,44 @@ export function buildWorkingPapersWorkbook(
     );
     const reviewStatus = has13cActivity ? "Requires supporting evidence review" : "";
 
+    const exr = inp?.exchange_rate ?? 26.8;
+    const taxRate = inp?.tax_rate ?? 0.25;
+    const aidsRate = inp?.aids_levy_rate ?? 0.03;
+    const lossUsd = inp?.assessed_loss_usd ?? 0;
+    const lossZig = inp?.assessed_loss_zig ?? 0;
+    const prevPaidUsd = inp?.previous_qpds_paid_usd ?? 0;
+    const prevPaidZig = inp?.previous_qpds_paid_zig ?? 0;
+    const otherCrAppliedUsd = res?.other_credits_applied_usd ?? 0;
+    const otherCrAppliedZig = res?.other_credits_applied_zig ?? 0;
+    const s13cAppliedUsd = res?.sports_credit_applied_usd ?? 0;
+    const s13cAppliedZig = res?.sports_credit_applied_zig ?? 0;
+
     inputsRows.push([
       q.quarterLabel,
       q.returnDate,
       q.dueDate,
-      inp?.exchange_rate ?? 26.8,
-      inp?.tax_rate ?? 0.25,
-      inp?.aids_levy_rate ?? 0.03,
+      exr,
+      taxRate,
+      aidsRate,
       adjIncomeUsd,
       adjIncomeZig,
       adjDedUsd,
       adjDedZig,
-      inp?.assessed_loss_usd ?? 0,
-      inp?.assessed_loss_zig ?? 0,
+      lossUsd,
+      lossZig,
       wht.totalUsd,
       wht.totalZig,
-      inp?.previous_qpds_paid_usd ?? 0,
-      inp?.previous_qpds_paid_zig ?? 0,
-      res?.sports_credit_applied_usd ?? 0,
-      res?.sports_credit_applied_zig ?? 0,
+      prevPaidUsd,
+      prevPaidZig,
+      s13cAppliedUsd,
+      s13cAppliedZig,
       res?.rule_mode ?? "",
       fixedQpdUsd,
       confirmedUsd,
       confirmedZig,
       confirmedDate,
-      res?.other_credits_applied_usd ?? 0,
-      res?.other_credits_applied_zig ?? 0,
+      otherCrAppliedUsd,
+      otherCrAppliedZig,
       wht.section80Usd,
       wht.section80Zig,
       wht.directorsUsd,
@@ -574,13 +629,43 @@ export function buildWorkingPapersWorkbook(
       res?.sports_credit_eligible_zig ?? 0,
       inp?.sports_exchange_rate_source ?? "",
       reviewStatus,
+      inp?.withholding_credit_reference ?? "",
+      inp?.sports_evidence_reference ?? "",
+      inp?.other_tax_credit_reference ?? "",
+      res?.rule_version ?? activeRuleVersion,
     ]);
 
     const cumPct = isNotice58 ? 0 : (res?.cumulative_percentage ?? [0.1, 0.35, 0.65, 1.0][idx]);
     const instPct = isNotice58 ? 0.25 : (res?.quarter_percentage ?? INSTALMENT_PCTS[idx] ?? 0.25);
-    const totalUsdEq = `Inputs!G${rNum}+Inputs!H${rNum}/Inputs!D${rNum}`;
-    const preSplitLossUsdEq = `Inputs!K${rNum}+Inputs!L${rNum}/Inputs!D${rNum}`;
-    const preSplitProfitUsdEq = `MAX(0,(Inputs!G${rNum}-Inputs!I${rNum})+(Inputs!H${rNum}-Inputs!J${rNum})/Inputs!D${rNum}-(${preSplitLossUsdEq}))`;
+    const totalUsdEqExpr = `Inputs!G${rNum}+Inputs!H${rNum}/Inputs!D${rNum}`;
+    const preSplitLossUsdEqExpr = `Inputs!K${rNum}+Inputs!L${rNum}/Inputs!D${rNum}`;
+    const preSplitProfitUsdEqExpr = `MAX(0,(Inputs!G${rNum}-Inputs!I${rNum})+(Inputs!H${rNum}-Inputs!J${rNum})/Inputs!D${rNum}-(${preSplitLossUsdEqExpr}))`;
+
+    // Compute deterministic cached values matching the exact spreadsheet formulas
+    const cachedTotalIncomeUsdEq = adjIncomeUsd + (exr > 0 ? adjIncomeZig / exr : 0);
+    const cachedUsdShare = isNotice58 ? 1 : cachedTotalIncomeUsdEq === 0 ? 0 : adjIncomeUsd / cachedTotalIncomeUsdEq;
+    const cachedRuleBasis = isNotice58
+      ? "Notice 58 fixed"
+      : cachedTotalIncomeUsdEq === 0
+        ? "zero_income"
+        : cachedUsdShare > 0.5
+          ? "Par. 1A 50:50 basis"
+          : "Par. 1B Currency of trade";
+    const cachedTaxableProfitUsd = res?.taxable_profit_usd ?? 0;
+    const cachedTaxableProfitZig = res?.taxable_profit_zig ?? 0;
+    const cachedItUsd = res?.tax_payable_usd ?? 0;
+    const cachedAlUsd = res?.aids_levy_usd ?? 0;
+    const cachedTotalTaxUsd = res?.total_tax_usd ?? 0;
+    const cachedItZig = res?.tax_payable_zig ?? 0;
+    const cachedAlZig = res?.aids_levy_zig ?? 0;
+    const cachedTotalTaxZig = res?.total_tax_zig ?? 0;
+    const cachedCumDueUsd = res?.cumulative_due_usd ?? 0;
+    const cachedCumDueZig = res?.cumulative_due_zig ?? 0;
+    const cachedNetDueUsd = res?.net_payable_usd ?? 0;
+    const cachedNetDueZig = res?.net_payable_zig ?? 0;
+    const cachedExcessUsd = res?.fifty_fifty_excess_usd_transferred ?? 0;
+    const cachedGrossItUsd = res?.income_tax_before_credits_usd ?? (isNotice58 ? 0 : cachedTaxableProfitUsd * taxRate);
+    const cachedGrossItZig = res?.income_tax_before_credits_zig ?? (isNotice58 ? 0 : cachedTaxableProfitZig * taxRate);
 
     wpRows.push([
       q.quarterLabel,
@@ -588,67 +673,84 @@ export function buildWorkingPapersWorkbook(
       q.dueDate,
       cumPct,
       {
-        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",1,IF((${totalUsdEq})=0,0,Inputs!G${rNum}/(${totalUsdEq})))`,
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",1,IF((${totalUsdEqExpr})=0,0,Inputs!G${rNum}/(${totalUsdEqExpr})))`,
+        cached: cachedUsdShare,
       },
       {
-        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly","Notice 58 fixed",IF((${totalUsdEq})=0,"zero_income",IF(E${rNum}>0.5,"Par. 1A 50:50 basis","Par. 1B Currency of trade")))`,
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly","Notice 58 fixed",IF((${totalUsdEqExpr})=0,"zero_income",IF(E${rNum}>0.5,"Par. 1A 50:50 basis","Par. 1B Currency of trade")))`,
+        cached: cachedRuleBasis,
       },
       {
-        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,IF((${totalUsdEq})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEq}),MAX(0,Inputs!G${rNum}-Inputs!I${rNum}-Inputs!K${rNum}))))`,
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,IF((${totalUsdEqExpr})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEqExpr}),MAX(0,Inputs!G${rNum}-Inputs!I${rNum}-Inputs!K${rNum}))))`,
+        cached: cachedTaxableProfitUsd,
       },
       {
-        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,IF((${totalUsdEq})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEq})*Inputs!D${rNum},MAX(0,Inputs!H${rNum}-Inputs!J${rNum}-Inputs!L${rNum}))))`,
+        formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,IF((${totalUsdEqExpr})=0,0,IF(E${rNum}>0.5,0.5*(${preSplitProfitUsdEqExpr})*Inputs!D${rNum},MAX(0,Inputs!H${rNum}-Inputs!J${rNum}-Inputs!L${rNum}))))`,
+        cached: cachedTaxableProfitZig,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,G${rNum}*Inputs!E${rNum}-Inputs!X${rNum}-Inputs!Q${rNum}))`,
+        cached: cachedItUsd,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,I${rNum}*Inputs!F${rNum})`,
+        cached: cachedAlUsd,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",4*Inputs!T${rNum},I${rNum}+J${rNum})`,
+        cached: cachedTotalTaxUsd,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,H${rNum}*Inputs!E${rNum}-Inputs!Y${rNum}-Inputs!R${rNum}))`,
+        cached: cachedItZig,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,L${rNum}*Inputs!F${rNum})`,
+        cached: cachedAlZig,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,L${rNum}+M${rNum})`,
+        cached: cachedTotalTaxZig,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",${q.quarter}*Inputs!T${rNum},K${rNum}*D${rNum})`,
+        cached: cachedCumDueUsd,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,N${rNum}*D${rNum})`,
+        cached: cachedCumDueZig,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",MAX(0,O${rNum}-Inputs!O${rNum}),MAX(0,O${rNum}-Inputs!O${rNum}-Inputs!M${rNum}))`,
+        cached: cachedNetDueUsd,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,MAX(0,P${rNum}-Inputs!P${rNum}-Inputs!N${rNum}))`,
+        cached: cachedNetDueZig,
       },
       instPct,
-      { formula: `=Inputs!D${rNum}` },
-      { formula: `=Inputs!G${rNum}` },
-      { formula: `=Inputs!H${rNum}` },
+      { formula: `Inputs!D${rNum}`, cached: exr },
+      { formula: `Inputs!G${rNum}`, cached: adjIncomeUsd },
+      { formula: `Inputs!H${rNum}`, cached: adjIncomeZig },
       {
-        formula: `IF(Inputs!S${rNum}="50_50_basis",MAX(0,Inputs!G${rNum}-0.5*(${totalUsdEq})),0)`,
+        formula: `IF(Inputs!S${rNum}="50_50_basis",MAX(0,Inputs!G${rNum}-0.5*(${totalUsdEqExpr})),0)`,
+        cached: cachedExcessUsd,
       },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,G${rNum}*Inputs!E${rNum})`,
+        cached: cachedGrossItUsd,
       },
-      { formula: `=Inputs!X${rNum}` },
-      { formula: `=Inputs!Q${rNum}` },
+      { formula: `Inputs!X${rNum}`, cached: otherCrAppliedUsd },
+      { formula: `Inputs!Q${rNum}`, cached: s13cAppliedUsd },
       {
         formula: `IF(Inputs!S${rNum}="notice58_fixed_quarterly",0,H${rNum}*Inputs!E${rNum})`,
+        cached: cachedGrossItZig,
       },
-      { formula: `=Inputs!Y${rNum}` },
-      { formula: `=Inputs!R${rNum}` },
-      { formula: `=Inputs!Z${rNum}` },
-      { formula: `=Inputs!AB${rNum}` },
-      { formula: `=Inputs!AD${rNum}` },
+      { formula: `Inputs!Y${rNum}`, cached: otherCrAppliedZig },
+      { formula: `Inputs!R${rNum}`, cached: s13cAppliedZig },
+      { formula: `Inputs!Z${rNum}`, cached: wht.section80Usd },
+      { formula: `Inputs!AB${rNum}`, cached: wht.directorsUsd },
+      { formula: `Inputs!AD${rNum}`, cached: wht.otherUsd },
       res?.sports_credit_carried_forward_usd ?? 0,
       res?.sports_credit_added_to_assessed_loss_usd ?? 0,
       reviewStatus,

@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Mapping
 
 
@@ -43,6 +44,7 @@ class TaxRuleSet:
     source_urls: tuple[str, ...]
     verified_at: date
     verification_basis: str
+    rule_version: str = "2026.2"
     notes: str = ""
 
     @property
@@ -77,12 +79,12 @@ TAX_RULES_2026 = TaxRuleSet(
     effective_to=date(2026, 12, 31),
     corporate_tax_rate=Decimal("0.25"),
     aids_levy_rate=Decimal("0.03"),
-    qpd_rules={
+    qpd_rules=MappingProxyType({
         1: QpdRule(1, Decimal("0.10"), "25 March", "20 March"),
         2: QpdRule(2, Decimal("0.25"), "25 June", "20 June"),
         3: QpdRule(3, Decimal("0.30"), "25 September", "20 September"),
         4: QpdRule(4, Decimal("0.35"), "20 December", "15 December"),
-    },
+    }),
     foreign_currency_threshold=Decimal("0.50"),
     foreign_currency_rule=(
         "If estimated total income is more than 50% foreign currency, apply the "
@@ -105,6 +107,7 @@ TAX_RULES_2026 = TaxRuleSet(
         "Official ZIMRA Public Notices 17, 36 & 58 of 2026 and corporate tax-rate "
         "publications reviewed by Twelve C engineering."
     ),
+    rule_version="2026.2",
     notes=(
         "This is a software rule registry, not a ZIMRA certification. "
         "Re-verify before enabling a new tax year."
@@ -117,12 +120,12 @@ TAX_RULES_2025 = TaxRuleSet(
     effective_to=date(2025, 12, 31),
     corporate_tax_rate=Decimal("0.25"),
     aids_levy_rate=Decimal("0.03"),
-    qpd_rules={
+    qpd_rules=MappingProxyType({
         1: QpdRule(1, Decimal("0.10"), "25 March"),
         2: QpdRule(2, Decimal("0.25"), "25 June"),
         3: QpdRule(3, Decimal("0.30"), "25 September"),
         4: QpdRule(4, Decimal("0.35"), "20 December"),
-    },
+    }),
     foreign_currency_threshold=Decimal("0.50"),
     foreign_currency_rule=(
         "For the standard registry rule: more than 50% foreign-currency estimate "
@@ -139,6 +142,7 @@ TAX_RULES_2025 = TaxRuleSet(
     ),
     verified_at=date(2026, 9, 23),
     verification_basis="Official ZIMRA standard QPD schedule and corporate tax-rate page.",
+    rule_version="2025.1",
     notes=(
         "Historical compatibility rule. Do not treat this as proof that no "
         "2025 year-specific notice changed a date."
@@ -146,10 +150,10 @@ TAX_RULES_2025 = TaxRuleSet(
 )
 
 
-TAX_RULE_REGISTRY: Mapping[int, TaxRuleSet] = {
+TAX_RULE_REGISTRY: Mapping[int, TaxRuleSet] = MappingProxyType({
     2025: TAX_RULES_2025,
     2026: TAX_RULES_2026,
-}
+})
 
 
 class TaxRuleNotFoundError(ValueError):
@@ -157,9 +161,16 @@ class TaxRuleNotFoundError(ValueError):
 
 
 def get_tax_rules(tax_year: int) -> TaxRuleSet:
+    if isinstance(tax_year, bool) or not isinstance(tax_year, int):
+        supported = ", ".join(str(y) for y in sorted(TAX_RULE_REGISTRY))
+        raise TaxRuleNotFoundError(
+            f"No tax rule set is configured for tax year {tax_year}. "
+            f"Configured tax years: {supported}. Add and verify the year's "
+            f"official ZIMRA rules before calculating."
+        )
     try:
-        return TAX_RULE_REGISTRY[int(tax_year)]
-    except (KeyError, TypeError, ValueError) as exc:
+        return TAX_RULE_REGISTRY[tax_year]
+    except KeyError as exc:
         supported = ", ".join(str(y) for y in sorted(TAX_RULE_REGISTRY))
         raise TaxRuleNotFoundError(
             f"No tax rule set is configured for tax year {tax_year}. "
@@ -173,19 +184,19 @@ QUARTER_CUMULATIVE_PERCENTAGE = DEFAULT_TAX_RULES.qpd_cumulative_percentages
 QUARTER_DUE_DATES = DEFAULT_TAX_RULES.qpd_payment_dates
 
 # Taxpayer tax-rate categories and the separate special-QPD regime selector.
-TAXPAYER_CATEGORIES = {
+TAXPAYER_CATEGORIES = frozenset({
     "company_or_trust", "individual_trade", "pension_fund",
     "licensed_investor", "special_mining_lease", "mining_company_or_trust",
     "boot_bot_operator", "industrial_park_developer", "tourist_development_zone_operator",
-    "manufacturing_exporter", "special_economic_zone_operator", 
-}
+    "manufacturing_exporter", "special_economic_zone_operator",
+})
 
-SPECIAL_QPD_CASES = {
+SPECIAL_QPD_CASES = frozenset({
     "standard", "migrated_transport_operator", "migrated_professional",
     "notice58_unregistered_trade",
-}
+})
 
-NOTICE58_UNREGISTERED_TRADE_TYPES: Mapping[str, Decimal] = {
+NOTICE58_UNREGISTERED_TRADE_TYPES: Mapping[str, Decimal] = MappingProxyType({
     "spare_parts_dealer": Decimal("9000"),
     "car_dealer": Decimal("15000"),
     "groceries_kitchenware_merchandiser": Decimal("9000"),
@@ -193,19 +204,19 @@ NOTICE58_UNREGISTERED_TRADE_TYPES: Mapping[str, Decimal] = {
     "clothing_merchandiser_or_boutique": Decimal("12000"),
     "hardware_operator": Decimal("15000"),
     "tourism_lodge": Decimal("5000"),
-}
+})
 
-CORPORATE_TAXPAYER_CATEGORIES = {
+CORPORATE_TAXPAYER_CATEGORIES = frozenset({
     "company_or_trust", "pension_fund", "licensed_investor",
     "special_mining_lease", "mining_company_or_trust", "boot_bot_operator",
     "industrial_park_developer", "tourist_development_zone_operator",
-    "manufacturing_exporter", "special_economic_zone_operator", 
-}
+    "manufacturing_exporter", "special_economic_zone_operator",
+})
 
-_PROFILE_REQUIRES_OPERATION_YEARS = {
+_PROFILE_REQUIRES_OPERATION_YEARS = frozenset({
     "licensed_investor", "boot_bot_operator", "industrial_park_developer",
     "tourist_development_zone_operator", "special_economic_zone_operator",
-}
+})
 
 def validate_taxpayer_profile(
     tax_year: int,
@@ -251,10 +262,14 @@ def validate_taxpayer_profile(
     }:
         raise ValueError(f"The {taxpayer_category} rate is not configured for tax year {tax_year}.")
     if taxpayer_category in _PROFILE_REQUIRES_OPERATION_YEARS:
-        if years_in_operation is None or not 1 <= int(years_in_operation) <= 100:
+        if isinstance(years_in_operation, bool) or not isinstance(years_in_operation, int) or not 1 <= years_in_operation <= 100:
             raise ValueError("Enter the number of years in operation for this taxpayer category.")
     if taxpayer_category == "manufacturing_exporter":
-        if manufacturing_export_percent is None or not 0 <= float(manufacturing_export_percent) <= 100:
+        if (
+            manufacturing_export_percent is None
+            or isinstance(manufacturing_export_percent, bool)
+            or not 0 <= float(manufacturing_export_percent) <= 100
+        ):
             raise ValueError("Enter the percentage of the manufacturer's output exported.")
     elif manufacturing_export_percent is not None:
         raise ValueError("Export percentage is only used for a manufacturing exporter.")

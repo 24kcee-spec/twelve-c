@@ -29,10 +29,30 @@ def generate_qr_code_data_uri(provisioning_uri: str) -> str:
     return f"data:image/png;base64,{encoded}"
 
 
-def verify_totp_code(secret: str, code: str) -> bool:
+def verify_totp_code_with_step(
+    secret: str, code: str, last_used_step: int | None = None
+) -> int | None:
+    """Verify a 6-digit TOTP code against valid_window=1 and reject reused steps."""
+    import hmac
+    import time
+
+    cleaned = code.strip()
+    if len(cleaned) != 6 or not cleaned.isdigit():
+        return None
     totp = pyotp.TOTP(secret)
-    # valid_window=1 tolerates minor client/server clock drift (+-30s).
-    return totp.verify(code, valid_window=1)
+    current_step = int(time.time() // totp.interval)
+    for offset in (-1, 0, 1):
+        step = current_step + offset
+        expected = totp.at(step * totp.interval)
+        if hmac.compare_digest(expected, cleaned):
+            if last_used_step is not None and step <= last_used_step:
+                return None
+            return step
+    return None
+
+
+def verify_totp_code(secret: str, code: str) -> bool:
+    return verify_totp_code_with_step(secret, code) is not None
 
 
 # ---------------------------------------------------------------------------

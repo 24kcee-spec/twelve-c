@@ -2,28 +2,30 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   createJwt,
+  decryptMfaSecret,
+  encryptMfaSecret,
   generateOtp6,
-  generateQrFallbackDataUri,
+  generateQrCodeDataUri,
   generateTotpSecret,
   getJwtSecret,
   getProvisioningUri,
   hashPassword,
+  hmacOtpHex,
   sendCodeEmail,
   sha256Hex,
   verifyJwt,
+  verifyJwtClaims,
+  verifyOtpHmac,
   verifyPassword,
-  verifyTotpCode,
+  verifyTotpCodeWithStep,
 } from "@/lib/server/auth";
 import { getBackendTargetPath, rewriteUpstreamSetCookie } from "@/lib/server/proxyCookies";
 import { isStatelessPluginRequest } from "@/lib/server/persistencePolicy";
 import {
-  buildQuarterExportData,
-  buildWorkingPapersPdf,
-  buildWorkingPapersWorkbook,
-} from "@/lib/server/exports";
-import {
   ensurePgSchema,
   pgConfirmCalculationPayment,
+  pgConsumeMfaChallenge,
+  pgConsumeRefreshToken,
   pgDeleteAsset,
   pgDeleteBusiness,
   pgDeleteCalculation,
@@ -37,14 +39,18 @@ import {
   pgGetUserById,
   pgInsertAsset,
   pgInsertCalculation,
+  pgInsertPayment,
   pgListAssets,
   pgListBusinesses,
   pgListCalculations,
+  pgRecordMfaTotpStep,
   pgRevokeAllTokensForUser,
   pgSaveMonthlyIncome,
   pgSaveRefreshToken,
+  pgSupersedeQuarterCalculations,
   pgUpsertBusiness,
   pgUpsertUser,
+  pgVoidCalculation,
   PgUnavailableError,
 } from "@/lib/server/pgAdapter";
 import { evaluateRefreshToken } from "@/lib/server/refreshPolicy";
@@ -56,6 +62,7 @@ import {
   StoredAsset,
   StoredBusiness,
   StoredCalculation,
+  StoredPayment,
   StoredRefreshToken,
   StoredUser,
   toUserOut,
@@ -73,6 +80,7 @@ import {
   validateTaxpayerProfile,
 } from "@/lib/server/zimraEngine";
 import {
+  isRenderDeployAuthorized,
   isValidPluginId,
   listPluginsForUser,
   runTinyFishForUser,
@@ -135,14 +143,24 @@ function clearAuthCookie(
 
 function checkSameOriginCookiePost(req: NextRequest): boolean {
   const origin = req.headers.get("origin");
-  if (!origin) return true;
+  const referer = req.headers.get("referer");
+  const candidate = origin || referer;
+  if (!candidate) {
+    return process.env.NODE_ENV !== "production";
+  }
   const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
-  if (!rawHost) return true;
+  if (!rawHost) return false;
   const host = rawHost.split(",")[0].trim().toLowerCase();
-  if (!host) return true;
+  if (!host) return false;
   try {
-    const parsedOrigin = new URL(origin);
-    return parsedOrigin.host.toLowerCase() === host;
+    const parsedOrigin = new URL(candidate);
+    if (parsedOrigin.host.toLowerCase() === host) return true;
+    const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "").trim();
+    if (siteUrl) {
+      const parsedSite = new URL(siteUrl);
+      if (parsedOrigin.origin.toLowerCase() === parsedSite.origin.toLowerCase()) return true;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -228,17 +246,33 @@ async function dbGetRefreshRecordByRaw(
     : (getStore().refreshTokens.get(hash) ?? null);
 }
 
-async function dbMarkRefreshTokenRotated(
-  rec: StoredRefreshToken,
-  nowMs: number = Date.now()
-): Promise<void> {
-  rec.revoked = true;
-  rec.rotatedAt = nowMs;
+async function dbConsumeRefreshTokenRecord(
+  rawToken: string | undefined
+): Promise<{ rec: StoredRefreshToken | null; disposition: ReturnType<typeof evaluateRefreshToken> }> {
+  if (!rawToken) return { rec: null, disposition: "reject" };
+  const hash = sha256Hex(rawToken);
+  const now = Date.now();
   if (await ensurePgSchema()) {
-    await pgSaveRefreshToken(rec);
-  } else {
-    getStore().refreshTokens.set(rec.tokenHash, rec);
+    const consumed = await pgConsumeRefreshToken(hash, now);
+    if (consumed) return { rec: consumed, disposition: "issue_fresh_and_rotate" };
+    const existing = await pgGetRefreshToken(hash);
+    const disp = evaluateRefreshToken(existing, now);
+    return {
+      rec: disp === "grace_reissue" ? existing : null,
+      disposition: disp === "grace_reissue" ? "grace_reissue" : "reject",
+    };
   }
+  const existing = getStore().refreshTokens.get(hash) ?? null;
+  const disp = evaluateRefreshToken(existing, now);
+  if (existing && disp === "issue_fresh_and_rotate") {
+    existing.revoked = true;
+    existing.rotatedAt = now;
+    getStore().refreshTokens.set(existing.tokenHash, existing);
+  }
+  return {
+    rec: disp !== "reject" ? existing : null,
+    disposition: disp,
+  };
 }
 
 async function dbHardRevokeRefreshToken(rec: StoredRefreshToken): Promise<void> {
@@ -296,6 +330,9 @@ async function dbDeleteBusinessCascade(userId: string, businessId: string): Prom
   for (const [cId, c] of store.calculations.entries()) {
     if (c.business_id === businessId) store.calculations.delete(cId);
   }
+  for (const [pId, p] of store.payments.entries()) {
+    if (p.business_id === businessId) store.payments.delete(pId);
+  }
   for (const [aId, a] of store.assets.entries()) {
     if (a.business_id === businessId) store.assets.delete(aId);
   }
@@ -304,10 +341,30 @@ async function dbDeleteBusinessCascade(userId: string, businessId: string): Prom
   }
 }
 
+function netLedgerTotals(payments: StoredPayment[]): { usd: number; zig: number } {
+  let usd = 0;
+  let zig = 0;
+  for (const p of payments) {
+    const signed = p.is_reversal ? -p.amount : p.amount;
+    if (p.currency === "USD") usd += signed;
+    else if (p.currency === "ZIG") zig += signed;
+  }
+  return {
+    usd: Math.round(usd * 100) / 100,
+    zig: Math.round(zig * 100) / 100,
+  };
+}
+
 async function dbListCalculations(businessId: string): Promise<StoredCalculation[]> {
   if (await ensurePgSchema()) return pgListCalculations(businessId);
   return Array.from(getStore().calculations.values())
     .filter((c) => c.business_id === businessId)
+    .map((c) => ({
+      ...c,
+      status: c.status ?? "active",
+      superseded_by_id: c.superseded_by_id ?? null,
+      payments: c.payments ?? [],
+    }))
     .sort((a, b) => {
       if (b.tax_year !== a.tax_year) return b.tax_year - a.tax_year;
       return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
@@ -318,15 +375,85 @@ async function dbGetCalculation(businessId: string, calcId: string): Promise<Sto
   if (await ensurePgSchema()) return pgGetCalculation(businessId, calcId);
   const c = getStore().calculations.get(calcId);
   if (!c || c.business_id !== businessId) return null;
-  return c;
+  return {
+    ...c,
+    status: c.status ?? "active",
+    superseded_by_id: c.superseded_by_id ?? null,
+    payments: c.payments ?? [],
+  };
 }
 
 async function dbInsertCalculation(record: StoredCalculation): Promise<void> {
   if (await ensurePgSchema()) {
     await pgInsertCalculation(record);
+    for (const p of record.payments ?? []) {
+      await pgInsertPayment(p);
+    }
   } else {
     getStore().calculations.set(record.id, record);
+    for (const p of record.payments ?? []) {
+      getStore().payments.set(p.id, p);
+    }
   }
+}
+
+async function dbSupersedeQuarterCalculations(
+  businessId: string,
+  taxYear: number,
+  quarter: number,
+  supersededById: string
+): Promise<void> {
+  if (await ensurePgSchema()) {
+    await pgSupersedeQuarterCalculations(businessId, taxYear, quarter, supersededById);
+    return;
+  }
+  for (const c of getStore().calculations.values()) {
+    if (
+      c.business_id === businessId &&
+      c.tax_year === taxYear &&
+      c.quarter === quarter &&
+      (c.status ?? "active") === "active" &&
+      c.id !== supersededById
+    ) {
+      c.status = "superseded";
+      c.superseded_by_id = supersededById;
+    }
+  }
+}
+
+async function dbVoidCalculation(businessId: string, calcId: string): Promise<StoredCalculation | null> {
+  if (await ensurePgSchema()) {
+    return pgVoidCalculation(businessId, calcId);
+  }
+  const c = getStore().calculations.get(calcId);
+  if (!c || c.business_id !== businessId) return null;
+  c.status = "voided";
+  return { ...c, payments: c.payments ?? [] };
+}
+
+async function dbRecordPayment(
+  calc: StoredCalculation,
+  payment: StoredPayment
+): Promise<StoredCalculation | null> {
+  const nextPayments = [...(calc.payments ?? []), payment];
+  const net = netLedgerTotals(nextPayments);
+  const hasNet = net.usd > 0 || net.zig > 0;
+  const usdVal = hasNet ? Math.max(0, net.usd) : null;
+  const zigVal = hasNet ? Math.max(0, net.zig) : null;
+  const confirmedAt = hasNet ? new Date().toISOString() : null;
+
+  if (await ensurePgSchema()) {
+    await pgInsertPayment(payment);
+    return pgConfirmCalculationPayment(calc.business_id, calc.id, usdVal, zigVal, confirmedAt);
+  }
+  const stored = getStore().calculations.get(calc.id);
+  if (!stored || stored.business_id !== calc.business_id) return null;
+  stored.payments = [...(stored.payments ?? []), payment];
+  getStore().payments.set(payment.id, payment);
+  stored.actual_usd_paid = usdVal;
+  stored.actual_zig_paid = zigVal;
+  stored.payment_confirmed_at = confirmedAt;
+  return { ...stored };
 }
 
 async function dbConfirmCalculationPayment(
@@ -334,17 +461,63 @@ async function dbConfirmCalculationPayment(
   calcId: string,
   usd: number,
   zig: number,
-  confirmedAt: string
+  confirmedAt: string,
+  meta?: { paymentDate?: string; reference?: string | null; evidenceReference?: string | null; userId?: string }
 ): Promise<StoredCalculation | null> {
+  const existing = await dbGetCalculation(businessId, calcId);
+  if (!existing) return null;
+  const currentNet = netLedgerTotals(existing.payments ?? []);
+  const deltaUsd = Math.round((usd - currentNet.usd) * 100) / 100;
+  const deltaZig = Math.round((zig - currentNet.zig) * 100) / 100;
+  const payDate = meta?.paymentDate || new Date().toISOString().slice(0, 10);
+  const ref = meta?.reference?.trim() || "Confirmed payment adjustment";
+  const evidenceRef = meta?.evidenceReference?.trim() || null;
+  const nowIso = new Date().toISOString();
+
+  const synthetic: StoredPayment[] = [];
+  if (Math.abs(deltaUsd) >= 0.01) {
+    synthetic.push({
+      id: newId(),
+      calculation_id: calcId,
+      business_id: businessId,
+      payment_date: payDate,
+      currency: "USD",
+      amount: Math.abs(deltaUsd),
+      reference: ref,
+      evidence_reference: evidenceRef,
+      is_reversal: deltaUsd < 0,
+      created_by: meta?.userId ?? null,
+      created_at: nowIso,
+    });
+  }
+  if (Math.abs(deltaZig) >= 0.01) {
+    synthetic.push({
+      id: newId(),
+      calculation_id: calcId,
+      business_id: businessId,
+      payment_date: payDate,
+      currency: "ZIG",
+      amount: Math.abs(deltaZig),
+      reference: ref,
+      evidence_reference: evidenceRef,
+      is_reversal: deltaZig < 0,
+      created_by: meta?.userId ?? null,
+      created_at: nowIso,
+    });
+  }
+
   if (await ensurePgSchema()) {
+    for (const p of synthetic) await pgInsertPayment(p);
     return pgConfirmCalculationPayment(businessId, calcId, usd, zig, confirmedAt);
   }
   const calc = getStore().calculations.get(calcId);
   if (!calc || calc.business_id !== businessId) return null;
+  calc.payments = [...(calc.payments ?? []), ...synthetic];
+  for (const p of synthetic) getStore().payments.set(p.id, p);
   calc.actual_usd_paid = usd;
   calc.actual_zig_paid = zig;
   calc.payment_confirmed_at = confirmedAt;
-  return calc;
+  return { ...calc };
 }
 
 async function dbDeleteCalculation(businessId: string, calcId: string): Promise<void> {
@@ -352,6 +525,9 @@ async function dbDeleteCalculation(businessId: string, calcId: string): Promise<
     await pgDeleteCalculation(businessId, calcId);
   } else {
     getStore().calculations.delete(calcId);
+    for (const [pId, p] of getStore().payments.entries()) {
+      if (p.calculation_id === calcId) getStore().payments.delete(pId);
+    }
   }
 }
 
@@ -545,7 +721,7 @@ async function getLatestByQuarter(
 ): Promise<Map<number, StoredCalculation>> {
   const all = await dbListCalculations(businessId);
   const matching = all
-    .filter((c) => c.tax_year === taxYear)
+    .filter((c) => c.tax_year === taxYear && (c.status ?? "active") === "active")
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
   const map = new Map<number, StoredCalculation>();
@@ -595,8 +771,24 @@ async function tryProxyToBackend(
   if (cookieHeader) headers.set("cookie", cookieHeader);
   const forwardedFor = req.headers.get("x-forwarded-for");
   if (forwardedFor) headers.set("x-forwarded-for", forwardedFor);
+  const originHeader = req.headers.get("origin");
+  if (originHeader) headers.set("origin", originHeader);
+  const refererHeader = req.headers.get("referer");
+  if (refererHeader) headers.set("referer", refererHeader);
+  const forwardedHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  if (forwardedHost) headers.set("x-forwarded-host", forwardedHost);
 
   const method = req.method.toUpperCase();
+  if (
+    method === "POST" &&
+    (targetPath === "/auth/refresh" ||
+      targetPath === "/auth/logout" ||
+      targetPath === "/auth/study-refresh" ||
+      targetPath === "/auth/study-logout") &&
+    !checkSameOriginCookiePost(req)
+  ) {
+    return jsonError(403, "Origin check failed");
+  }
   const body =
     method === "GET" || method === "HEAD" ? undefined : await req.arrayBuffer();
 
@@ -695,14 +887,10 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   // --- Auth routes ---
   if (route === "/auth/study-session" && method === "POST") {
     const existingRaw = req.cookies.get(STUDY_REFRESH_COOKIE)?.value;
-    const existingRec = await dbGetRefreshRecordByRaw(existingRaw);
-    const existingDisposition = evaluateRefreshToken(existingRec);
-    if (existingRec && existingDisposition !== "reject") {
+    const { rec: existingRec } = await dbConsumeRefreshTokenRecord(existingRaw);
+    if (existingRec) {
       const existingUser = await dbGetUserById(existingRec.userId);
       if (existingUser && existingUser.isActive && existingUser.isStudyGuest) {
-        if (existingDisposition === "issue_fresh_and_rotate") {
-          await dbMarkRefreshTokenRotated(existingRec);
-        }
         return issueSessionResponse(req, existingUser, true);
       }
     }
@@ -719,6 +907,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       mfaEnabled: false,
       mfaSecret: null,
       mfaSecretPending: null,
+      mfaLastTotpStep: null,
       verificationCodeHash: null,
       verificationCodeExpiresAt: null,
       verificationAttempts: 0,
@@ -734,9 +923,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   if (route === "/auth/study-refresh" && method === "POST") {
     if (!checkSameOriginCookiePost(req)) return jsonError(403, "Origin check failed");
     const raw = req.cookies.get(STUDY_REFRESH_COOKIE)?.value;
-    const rec = await dbGetRefreshRecordByRaw(raw);
-    const disposition = evaluateRefreshToken(rec);
-    if (!rec || disposition === "reject") {
+    const { rec } = await dbConsumeRefreshTokenRecord(raw);
+    if (!rec) {
       const res = jsonError(401, "Research session expired");
       clearAuthCookie(req, res, STUDY_REFRESH_COOKIE);
       clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
@@ -748,9 +936,6 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       clearAuthCookie(req, res, STUDY_REFRESH_COOKIE);
       clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
       return res;
-    }
-    if (disposition === "issue_fresh_and_rotate") {
-      await dbMarkRefreshTokenRotated(rec);
     }
     return issueSessionResponse(req, user, true);
   }
@@ -778,6 +963,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     if (await dbFindUserByEmail(email)) return jsonError(400, "Email already registered");
 
     const code = generateOtp6();
+    const jwtSecret = await getJwtSecret();
     const hasEmailProvider = Boolean(process.env.BREVO_API_KEY);
     const user: StoredUser = {
       id: newId(),
@@ -790,7 +976,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       mfaEnabled: false,
       mfaSecret: null,
       mfaSecretPending: null,
-      verificationCodeHash: sha256Hex(code),
+      mfaLastTotpStep: null,
+      verificationCodeHash: hmacOtpHex(code, jwtSecret),
       verificationCodeExpiresAt: Date.now() + CODE_EXPIRE_MS,
       verificationAttempts: 0,
       resetCodeHash: null,
@@ -803,8 +990,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       user.email,
       `${code} is your Twelve C verification code`,
       `<p>Your verification code is <strong>${code}</strong>.</p>`,
-      "verification",
-      code
+      "verification"
     );
     return NextResponse.json(toUserOut(user), { status: 201 });
   }
@@ -826,7 +1012,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     if (user.verificationAttempts >= 5) {
       return jsonError(429, "Too many incorrect attempts. Request a new code and try again.");
     }
-    if (sha256Hex(code) !== user.verificationCodeHash) {
+    const jwtSecret = await getJwtSecret();
+    if (!verifyOtpHmac(code, user.verificationCodeHash, jwtSecret)) {
       user.verificationAttempts += 1;
       await dbSaveUser(user);
       return jsonError(400, genericError);
@@ -844,7 +1031,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     const user = await dbFindUserByEmail(body?.email || "");
     if (user && !user.isVerified) {
       const code = generateOtp6();
-      user.verificationCodeHash = sha256Hex(code);
+      const jwtSecret = await getJwtSecret();
+      user.verificationCodeHash = hmacOtpHex(code, jwtSecret);
       user.verificationCodeExpiresAt = Date.now() + CODE_EXPIRE_MS;
       user.verificationAttempts = 0;
       await dbSaveUser(user);
@@ -852,8 +1040,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         user.email,
         `${code} is your Twelve C verification code`,
         `<p>Your verification code is <strong>${code}</strong>.</p>`,
-        "verification",
-        code
+        "verification"
       );
     }
     return NextResponse.json({
@@ -866,7 +1053,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     const user = await dbFindUserByEmail(body?.email || "");
     if (user && user.hashedPassword !== null) {
       const code = generateOtp6();
-      user.resetCodeHash = sha256Hex(code);
+      const jwtSecret = await getJwtSecret();
+      user.resetCodeHash = hmacOtpHex(code, jwtSecret);
       user.resetCodeExpiresAt = Date.now() + CODE_EXPIRE_MS;
       user.resetAttempts = 0;
       await dbSaveUser(user);
@@ -874,8 +1062,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         user.email,
         `${code} is your Twelve C password reset code`,
         `<p>Your password reset code is <strong>${code}</strong>.</p>`,
-        "password reset",
-        code
+        "password reset"
       );
     }
     return NextResponse.json({ message: "If that account exists, a password reset code is on its way." });
@@ -897,7 +1084,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     if (user.resetAttempts >= 5) {
       return jsonError(429, "Too many incorrect attempts. Request a new code and try again.");
     }
-    if (sha256Hex(code) !== user.resetCodeHash) {
+    const jwtSecret = await getJwtSecret();
+    if (!verifyOtpHmac(code, user.resetCodeHash, jwtSecret)) {
       user.resetAttempts += 1;
       await dbSaveUser(user);
       return jsonError(400, genericError);
@@ -929,24 +1117,61 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
   if (route === "/auth/mfa/login" && method === "POST") {
     const body = await parseJson<{ mfa_pending_token?: string; totp_code?: string }>(req);
-    const userId = verifyJwt(body?.mfa_pending_token || "", "mfa_pending", await getJwtSecret());
-    if (!userId) return jsonError(401, "That code has expired, please log in again");
-    const user = await dbGetUserById(userId);
+    const jwtSecret = await getJwtSecret();
+    const claims = verifyJwtClaims(body?.mfa_pending_token || "", "mfa_pending", jwtSecret);
+    if (!claims) return jsonError(401, "That code has expired, please log in again");
+    const user = await dbGetUserById(claims.sub);
     if (!user || !user.mfaEnabled || !user.mfaSecret) {
       return jsonError(401, "That code has expired, please log in again");
     }
-    if (!verifyTotpCode(user.mfaSecret, body?.totp_code || "")) {
+
+    const pgReady = await ensurePgSchema();
+    if (claims.jti) {
+      if (pgReady) {
+        const claimed = await pgConsumeMfaChallenge(
+          claims.jti,
+          user.id,
+          (claims.exp ?? Math.floor(Date.now() / 1000) + 300) * 1000
+        );
+        if (!claimed) return jsonError(401, "That code has expired, please log in again");
+      } else {
+        const memChallenges = getStore().consumedMfaChallenges;
+        if (memChallenges.has(claims.jti)) {
+          return jsonError(401, "That code has expired, please log in again");
+        }
+        memChallenges.add(claims.jti);
+      }
+    }
+
+    const rawSecret = decryptMfaSecret(user.mfaSecret, jwtSecret);
+    const matchedStep = verifyTotpCodeWithStep(
+      rawSecret,
+      body?.totp_code || "",
+      user.mfaLastTotpStep ?? null
+    );
+    if (matchedStep === null) {
       return jsonError(401, "Invalid authentication code");
     }
+
+    if (pgReady) {
+      const recorded = await pgRecordMfaTotpStep(user.id, matchedStep);
+      if (!recorded) return jsonError(401, "Invalid authentication code");
+    } else {
+      if (user.mfaLastTotpStep !== null && user.mfaLastTotpStep !== undefined && matchedStep <= user.mfaLastTotpStep) {
+        return jsonError(401, "Invalid authentication code");
+      }
+      user.mfaLastTotpStep = matchedStep;
+      await dbSaveUser(user);
+    }
+
     return issueSessionResponse(req, user, false);
   }
 
   if (route === "/auth/refresh" && method === "POST") {
     if (!checkSameOriginCookiePost(req)) return jsonError(403, "Origin check failed");
     const raw = req.cookies.get(REFRESH_COOKIE)?.value;
-    const rec = await dbGetRefreshRecordByRaw(raw);
-    const disposition = evaluateRefreshToken(rec);
-    if (!rec || disposition === "reject") {
+    const { rec } = await dbConsumeRefreshTokenRecord(raw);
+    if (!rec) {
       const res = jsonError(401, "Session expired, please log in again");
       clearAuthCookie(req, res, REFRESH_COOKIE);
       clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
@@ -958,9 +1183,6 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       clearAuthCookie(req, res, REFRESH_COOKIE);
       clearAuthCookie(req, res, PRESENCE_COOKIE, "/", false);
       return res;
-    }
-    if (disposition === "issue_fresh_and_rotate") {
-      await dbMarkRefreshTokenRotated(rec);
     }
     return issueSessionResponse(req, user, false);
   }
@@ -987,7 +1209,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
     try {
       const verifyRes = await fetch(
-        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+        { signal: AbortSignal.timeout(8000) }
       );
       if (!verifyRes.ok) return jsonError(401, "Invalid or expired Google credential");
       const claims = (await verifyRes.json()) as {
@@ -1015,6 +1238,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           mfaEnabled: false,
           mfaSecret: null,
           mfaSecretPending: null,
+          mfaLastTotpStep: null,
           verificationCodeHash: null,
           verificationCodeExpiresAt: null,
           verificationAttempts: 0,
@@ -1039,6 +1263,105 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     }
   }
 
+  // --- Platform Connector Plugins (supports both local and federated FastAPI users) ---
+  if (segments[0] === "plugins") {
+    let pluginUserId: string | null = null;
+    let pluginEmail: string | null = null;
+    let pluginIsStudyGuest = false;
+
+    const localUser = await authenticate(req);
+    if (localUser) {
+      pluginUserId = localUser.id;
+      pluginEmail = localUser.email;
+      pluginIsStudyGuest = localUser.isStudyGuest;
+    } else {
+      const explicitBackend = (process.env.BACKEND_URL || process.env.API_INTERNAL_URL || "").trim();
+      const rawBase = (explicitBackend || process.env.NEXT_PUBLIC_API_URL || "").trim();
+      const authHeader = req.headers.get("authorization") || "";
+      if (rawBase && authHeader.toLowerCase().startsWith("bearer ")) {
+        try {
+          const meUrl = new URL("/auth/me", rawBase);
+          const meRes = await fetch(meUrl.toString(), {
+            headers: { Authorization: authHeader, Accept: "application/json" },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (meRes.ok) {
+            const meData = (await meRes.json()) as {
+              id?: string;
+              email?: string;
+              is_active?: boolean;
+              is_study_guest?: boolean;
+            };
+            if (meData.id && meData.is_active !== false) {
+              pluginUserId = String(meData.id);
+              pluginEmail = meData.email ? String(meData.email) : null;
+              pluginIsStudyGuest = Boolean(meData.is_study_guest);
+            }
+          }
+        } catch {
+          // Fall through to 401 below.
+        }
+      }
+    }
+
+    if (!pluginUserId) return jsonError(401, "Not authenticated");
+
+    if (route === "/plugins" && method === "GET") {
+      return NextResponse.json(await listPluginsForUser(pluginUserId));
+    }
+
+    const provider = segments[1];
+    if (!provider || !isValidPluginId(provider)) {
+      return jsonError(404, "Unknown plugin provider");
+    }
+
+    if (pluginIsStudyGuest && provider !== "tinyfish") {
+      return jsonError(403, "Infrastructure connectors require a registered account.");
+    }
+
+    if (segments.length === 2 && method === "PATCH") {
+      const body = await parseJson<PluginLinkUpdate>(req);
+      if (!body) return jsonError(400, "Invalid JSON body");
+      try {
+        const updated = await updatePluginForUser(pluginUserId, provider, body);
+        return NextResponse.json(updated);
+      } catch (err) {
+        return jsonError(422, err instanceof Error ? err.message : "Invalid plugin configuration");
+      }
+    }
+
+    if (segments.length === 3 && segments[2] === "sync" && method === "POST") {
+      const updated = await syncPluginForUser(pluginUserId, provider);
+      return NextResponse.json(updated);
+    }
+
+    if (segments.length === 3 && provider === "render" && segments[2] === "deploy" && method === "POST") {
+      if (!isRenderDeployAuthorized(pluginEmail)) {
+        return jsonError(403, "Only authorized administrators may trigger production Render deployments.");
+      }
+      try {
+        const updated = await triggerRenderDeployForUser(pluginUserId);
+        return NextResponse.json(updated);
+      } catch (err) {
+        return jsonError(400, err instanceof Error ? err.message : "Failed to trigger deploy");
+      }
+    }
+
+    if (segments.length === 3 && provider === "tinyfish" && segments[2] === "run" && method === "POST") {
+      const body = await parseJson<{ url?: string; goal?: string }>(req);
+      if (!body) return jsonError(400, "Invalid JSON body");
+      try {
+        const updated = await runTinyFishForUser(pluginUserId, body.url || "", body.goal || "");
+        return NextResponse.json(updated);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "TinyFish automation failed";
+        return jsonError(msg.includes("quota exceeded") ? 429 : 400, msg);
+      }
+    }
+
+    return jsonError(404, "Not found");
+  }
+
   // --- Authenticated endpoints below ---
   const user = await authenticate(req);
   if (!user) return jsonError(401, "Not authenticated");
@@ -1058,7 +1381,14 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       }
     }
     if (user.mfaEnabled && user.mfaSecret) {
-      if (!body?.totp_code || !verifyTotpCode(user.mfaSecret, body.totp_code)) {
+      const jwtSecret = await getJwtSecret();
+      const rawSecret = decryptMfaSecret(user.mfaSecret, jwtSecret);
+      const matchedStep = verifyTotpCodeWithStep(
+        rawSecret,
+        body?.totp_code || "",
+        user.mfaLastTotpStep ?? null
+      );
+      if (matchedStep === null) {
         return jsonError(401, "Invalid authentication code");
       }
     }
@@ -1073,13 +1403,14 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     if (user.isStudyGuest) {
       return jsonError(403, "Account security settings are not available in a research session");
     }
+    const jwtSecret = await getJwtSecret();
     const secret = generateTotpSecret();
-    user.mfaSecretPending = secret;
+    user.mfaSecretPending = encryptMfaSecret(secret, jwtSecret);
     await dbSaveUser(user);
     const uri = getProvisioningUri(secret, user.email);
     return NextResponse.json({
       provisioning_uri: uri,
-      qr_code_data_uri: generateQrFallbackDataUri(uri),
+      qr_code_data_uri: generateQrCodeDataUri(uri),
       secret,
     });
   }
@@ -1090,12 +1421,16 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     }
     if (!user.mfaSecretPending) return jsonError(400, "Start MFA setup first");
     const body = await parseJson<{ totp_code?: string }>(req);
-    if (!verifyTotpCode(user.mfaSecretPending, body?.totp_code || "")) {
+    const jwtSecret = await getJwtSecret();
+    const rawPending = decryptMfaSecret(user.mfaSecretPending, jwtSecret);
+    const matchedStep = verifyTotpCodeWithStep(rawPending, body?.totp_code || "");
+    if (matchedStep === null) {
       return jsonError(401, "Invalid authentication code");
     }
-    user.mfaSecret = user.mfaSecretPending;
+    user.mfaSecret = encryptMfaSecret(rawPending, jwtSecret);
     user.mfaSecretPending = null;
     user.mfaEnabled = true;
+    user.mfaLastTotpStep = null;
     await dbSaveUser(user);
     return NextResponse.json({ mfa_enabled: true });
   }
@@ -1106,11 +1441,19 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     }
     if (!user.mfaEnabled || !user.mfaSecret) return jsonError(400, "MFA is not enabled");
     const body = await parseJson<{ totp_code?: string }>(req);
-    if (!verifyTotpCode(user.mfaSecret, body?.totp_code || "")) {
+    const jwtSecret = await getJwtSecret();
+    const rawSecret = decryptMfaSecret(user.mfaSecret, jwtSecret);
+    const matchedStep = verifyTotpCodeWithStep(
+      rawSecret,
+      body?.totp_code || "",
+      user.mfaLastTotpStep ?? null
+    );
+    if (matchedStep === null) {
       return jsonError(401, "Invalid authentication code");
     }
     user.mfaEnabled = false;
     user.mfaSecret = null;
+    user.mfaLastTotpStep = matchedStep;
     await dbSaveUser(user);
     return NextResponse.json({ mfa_enabled: false });
   }
@@ -1367,7 +1710,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         const existingCalcs = await dbListCalculations(businessId);
         const latestPriorByQuarter = new Map<number, StoredCalculation>();
         for (const c of existingCalcs) {
-          if (c.tax_year !== taxYear || c.quarter >= quarter) continue;
+          if (c.tax_year !== taxYear || c.quarter >= quarter || (c.status ?? "active") !== "active") continue;
           const current = latestPriorByQuarter.get(c.quarter);
           if (!current || Date.parse(c.created_at) > Date.parse(current.created_at)) {
             latestPriorByQuarter.set(c.quarter, c);
@@ -1571,22 +1914,112 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           manufacturing_export_percent: business.manufacturing_export_percent,
         };
 
+        if (sportsBfUsd.value > 0 || sportsBfZig.value > 0) {
+          const priorYearMap = await getLatestByQuarter(businessId, taxYear - 1);
+          if (priorYearMap.size > 0) {
+            const latestPriorQ = Math.max(...Array.from(priorYearMap.keys()));
+            const latestPrior = priorYearMap.get(latestPriorQ)!;
+            const priorClosingUsd = Number(latestPrior.result_json.sports_credit_carried_forward_usd ?? 0);
+            const priorClosingZig = Number(latestPrior.result_json.sports_credit_carried_forward_zig ?? 0);
+            if (sportsBfUsd.value > priorClosingUsd + 0.01 || sportsBfZig.value > priorClosingZig + 0.01) {
+              return jsonError(
+                422,
+                `Claimed Section 13C brought-forward balance exceeds the substantiated closing balance carried forward from ${taxYear - 1} (USD ${priorClosingUsd.toFixed(2)} / ZiG ${priorClosingZig.toFixed(2)}).`
+              );
+            }
+          }
+        }
+
         try {
           const result = calculateQpd(engineInput);
+          const calcId = newId();
+          const nowIso = new Date().toISOString();
+          const priorSameQuarter = existingCalcs
+            .filter(
+              (c) =>
+                c.tax_year === taxYear &&
+                c.quarter === quarter &&
+                (c.status ?? "active") === "active"
+            )
+            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+
+          const carriedPayments: StoredPayment[] = [];
+          let carriedUsdPaid: number | null = null;
+          let carriedZigPaid: number | null = null;
+          let carriedConfirmedAt: string | null = null;
+
+          if (priorSameQuarter) {
+            if ((priorSameQuarter.payments ?? []).length > 0) {
+              for (const oldP of priorSameQuarter.payments) {
+                carriedPayments.push({
+                  ...oldP,
+                  id: newId(),
+                  calculation_id: calcId,
+                  created_at: nowIso,
+                });
+              }
+              const net = netLedgerTotals(carriedPayments);
+              if (net.usd > 0 || net.zig > 0) {
+                carriedUsdPaid = Math.max(0, net.usd);
+                carriedZigPaid = Math.max(0, net.zig);
+                carriedConfirmedAt = priorSameQuarter.payment_confirmed_at ?? nowIso;
+              }
+            } else if (priorSameQuarter.payment_confirmed_at !== null) {
+              carriedUsdPaid = priorSameQuarter.actual_usd_paid ?? 0;
+              carriedZigPaid = priorSameQuarter.actual_zig_paid ?? 0;
+              carriedConfirmedAt = priorSameQuarter.payment_confirmed_at;
+              const payDate = priorSameQuarter.payment_confirmed_at.slice(0, 10);
+              if (carriedUsdPaid > 0) {
+                carriedPayments.push({
+                  id: newId(),
+                  calculation_id: calcId,
+                  business_id: businessId,
+                  payment_date: payDate,
+                  currency: "USD",
+                  amount: carriedUsdPaid,
+                  reference: "Carried forward from superseded calculation",
+                  evidence_reference: null,
+                  is_reversal: false,
+                  created_by: user.id,
+                  created_at: nowIso,
+                });
+              }
+              if (carriedZigPaid > 0) {
+                carriedPayments.push({
+                  id: newId(),
+                  calculation_id: calcId,
+                  business_id: businessId,
+                  payment_date: payDate,
+                  currency: "ZIG",
+                  amount: carriedZigPaid,
+                  reference: "Carried forward from superseded calculation",
+                  evidence_reference: null,
+                  is_reversal: false,
+                  created_by: user.id,
+                  created_at: nowIso,
+                });
+              }
+            }
+          }
+
           const record: StoredCalculation = {
-            id: newId(),
+            id: calcId,
             business_id: businessId,
             tax_year: taxYear,
             quarter_label: quarterLabel,
             quarter,
             input_json: engineInput,
             result_json: result,
-            actual_usd_paid: null,
-            actual_zig_paid: null,
-            payment_confirmed_at: null,
-            created_at: new Date().toISOString(),
+            actual_usd_paid: carriedUsdPaid,
+            actual_zig_paid: carriedZigPaid,
+            payment_confirmed_at: carriedConfirmedAt,
+            status: "active",
+            superseded_by_id: null,
+            payments: carriedPayments,
+            created_at: nowIso,
           };
           await dbInsertCalculation(record);
+          await dbSupersedeQuarterCalculations(businessId, taxYear, quarter, calcId);
           return NextResponse.json(record, { status: 201 });
         } catch (err) {
           return jsonError(422, err instanceof Error ? err.message : "Invalid calculation input");
@@ -1600,11 +2033,91 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
         if (segments.length === 4 && method === "GET") return NextResponse.json(calc);
         if (segments.length === 4 && method === "DELETE") {
+          if ((calc.status ?? "active") !== "active") {
+            return jsonError(
+              409,
+              "Superseded or voided calculations are retained in the audit trail and cannot be deleted."
+            );
+          }
+          if (calc.payment_confirmed_at !== null || (calc.payments?.length ?? 0) > 0) {
+            return jsonError(
+              409,
+              "Calculations with recorded payments cannot be deleted — revise or void the calculation instead."
+            );
+          }
           await dbDeleteCalculation(businessId, calcId);
           return new NextResponse(null, { status: 204 });
         }
+        if (segments.length === 5 && segments[4] === "void" && method === "POST") {
+          const voided = await dbVoidCalculation(businessId, calcId);
+          if (!voided) return jsonError(404, "Calculation not found");
+          return NextResponse.json(voided);
+        }
+        if (segments.length === 5 && segments[4] === "payments") {
+          if (method === "GET") {
+            return NextResponse.json(calc.payments ?? []);
+          }
+          if (method === "POST") {
+            if ((calc.status ?? "active") !== "active") {
+              return jsonError(422, "Cannot record payments against a superseded or voided calculation.");
+            }
+            const body = await parseJson<{
+              payment_date?: string;
+              currency?: string;
+              amount?: number;
+              reference?: string | null;
+              evidence_reference?: string | null;
+              is_reversal?: boolean;
+            }>(req);
+            const currency = body?.currency === "ZIG" ? "ZIG" : body?.currency === "USD" ? "USD" : null;
+            if (!currency) return jsonError(422, "Payment currency must be USD or ZIG");
+            const amount = Number(body?.amount);
+            if (!Number.isFinite(amount) || !(amount > 0)) {
+              return jsonError(422, "Payment amount must be greater than zero");
+            }
+            const paymentDate = (body?.payment_date || "").trim() || new Date().toISOString().slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(paymentDate)) {
+              return jsonError(422, "Payment date must use YYYY-MM-DD format");
+            }
+            const isReversal = Boolean(body?.is_reversal);
+            const currentNet = netLedgerTotals(calc.payments ?? []);
+            if (isReversal) {
+              const available = currency === "USD" ? currentNet.usd : currentNet.zig;
+              if (amount > available + 0.005) {
+                return jsonError(
+                  422,
+                  `Reversal amount (${amount.toFixed(2)} ${currency}) exceeds recorded payments (${available.toFixed(2)} ${currency}).`
+                );
+              }
+            }
+            const payment: StoredPayment = {
+              id: newId(),
+              calculation_id: calcId,
+              business_id: businessId,
+              payment_date: paymentDate,
+              currency,
+              amount: Math.round(amount * 100) / 100,
+              reference: body?.reference?.trim() || null,
+              evidence_reference: body?.evidence_reference?.trim() || null,
+              is_reversal: isReversal,
+              created_by: user.id,
+              created_at: new Date().toISOString(),
+            };
+            await dbRecordPayment(calc, payment);
+            return NextResponse.json(payment, { status: 201 });
+          }
+        }
         if (segments.length === 5 && segments[4] === "confirm-payment" && method === "POST") {
-          const body = await parseJson<{ actual_usd_paid?: number; actual_zig_paid?: number }>(req);
+          if ((calc.status ?? "active") !== "active") {
+            return jsonError(422, "Cannot update payments on a superseded or voided calculation.");
+          }
+          const body = await parseJson<{
+            actual_usd_paid?: number;
+            actual_zig_paid?: number;
+            payment_date?: string;
+            reference?: string | null;
+            evidence_reference?: string | null;
+          }>(req);
           const usd = Number(body?.actual_usd_paid ?? 0);
           const zig = Number(body?.actual_zig_paid ?? 0);
           if (!Number.isFinite(usd) || !Number.isFinite(zig) || usd < 0 || zig < 0) {
@@ -1613,9 +2126,15 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           const updated = await dbConfirmCalculationPayment(
             businessId,
             calcId,
-            usd,
-            zig,
-            new Date().toISOString()
+            Math.round(usd * 100) / 100,
+            Math.round(zig * 100) / 100,
+            new Date().toISOString(),
+            {
+              paymentDate: body?.payment_date,
+              reference: body?.reference,
+              evidenceReference: body?.evidence_reference,
+              userId: user.id,
+            }
           );
           if (!updated) return jsonError(404, "Calculation not found");
           return NextResponse.json(updated);
@@ -1853,6 +2372,11 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) {
         return jsonError(422, "Tax year must be between 2000 and 2100");
       }
+      const {
+        buildQuarterExportData,
+        buildWorkingPapersPdf,
+        buildWorkingPapersWorkbook,
+      } = await import("@/lib/server/exports");
       const latestByQuarter = await getLatestByQuarter(businessId, taxYear);
       const exportData = buildQuarterExportData(latestByQuarter, taxYear);
 
@@ -1878,54 +2402,6 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
             "Content-Disposition": `attachment; filename="${filename}"`,
           },
         });
-      }
-    }
-  }
-
-  // --- Platform Connector Plugins (Vercel, Render, Neon, TinyFish) ---
-  if (route === "/plugins" && method === "GET") {
-    return NextResponse.json(await listPluginsForUser(user.id));
-  }
-
-  if (segments[0] === "plugins" && segments[1]) {
-    const provider = segments[1];
-    if (!isValidPluginId(provider)) {
-      return jsonError(404, "Unknown plugin provider");
-    }
-
-    if (segments.length === 2 && method === "PATCH") {
-      const body = await parseJson<PluginLinkUpdate>(req);
-      if (!body) return jsonError(400, "Invalid JSON body");
-      try {
-        const updated = await updatePluginForUser(user.id, provider, body);
-        return NextResponse.json(updated);
-      } catch (err) {
-        return jsonError(422, err instanceof Error ? err.message : "Invalid plugin configuration");
-      }
-    }
-
-    if (segments.length === 3 && segments[2] === "sync" && method === "POST") {
-      const updated = await syncPluginForUser(user.id, provider);
-      return NextResponse.json(updated);
-    }
-
-    if (segments.length === 3 && provider === "render" && segments[2] === "deploy" && method === "POST") {
-      try {
-        const updated = await triggerRenderDeployForUser(user.id);
-        return NextResponse.json(updated);
-      } catch (err) {
-        return jsonError(400, err instanceof Error ? err.message : "Failed to trigger deploy");
-      }
-    }
-
-    if (segments.length === 3 && provider === "tinyfish" && segments[2] === "run" && method === "POST") {
-      const body = await parseJson<{ url?: string; goal?: string }>(req);
-      if (!body) return jsonError(400, "Invalid JSON body");
-      try {
-        const updated = await runTinyFishForUser(user.id, body.url || "", body.goal || "");
-        return NextResponse.json(updated);
-      } catch (err) {
-        return jsonError(400, err instanceof Error ? err.message : "TinyFish automation failed");
       }
     }
   }

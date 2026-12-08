@@ -244,3 +244,30 @@ test("getQuarterReconciliationStatus treats an overpayment as settled with no ne
   assert.equal(overpaid.remainingUsd, 0);
   assert.equal(overpaid.remainingZig, 0);
 });
+
+test("evaluatedQuarterObligations ignores superseded and voided revisions", () => {
+  const superseded = makeCalc({
+    id: "q1-sup",
+    quarter: 1,
+    status: "superseded",
+    superseded_by_id: "q1-active",
+    created_at: "2026-03-01T10:00:00Z",
+  });
+  const voided = makeCalc({
+    id: "q2-void",
+    quarter: 2,
+    status: "voided",
+    created_at: "2026-06-01T10:00:00Z",
+  });
+  const active = makeCalc({
+    id: "q1-active",
+    quarter: 1,
+    status: "active",
+    created_at: "2026-03-02T10:00:00Z",
+  });
+
+  const obligations = evaluatedQuarterObligations([superseded, voided, active], 2026);
+  assert.equal(obligations.length, 1);
+  assert.equal(obligations[0].calculationId, "q1-active");
+});
+

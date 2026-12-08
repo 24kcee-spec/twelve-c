@@ -492,3 +492,54 @@ async def test_normal_login_clears_only_the_study_refresh_cookie(client):
 
     assert "refresh_token" in client.cookies
     assert not client.cookies.get("study_refresh_token")
+
+
+async def test_mfa_login_rejects_replayed_pending_token_and_reused_totp_step(client):
+    tokens = await _register_and_login(client, email="mfa-replay@example.com")
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    setup = await client.post("/auth/mfa/setup", headers=headers)
+    provisioning_uri = setup.json()["provisioning_uri"]
+    secret = dict(part.split("=") for part in provisioning_uri.split("?", 1)[1].split("&"))["secret"]
+    totp = pyotp.TOTP(secret)
+
+    verify = await client.post("/auth/mfa/verify", headers=headers, json={"totp_code": totp.now()})
+    assert verify.status_code == 200
+
+    login1 = await client.post("/auth/login", json={"email": "mfa-replay@example.com", "password": VALID_PASSWORD})
+    pending_token = login1.json()["mfa_pending_token"]
+    code = totp.now()
+
+    first_use = await client.post("/auth/mfa/login", json={"mfa_pending_token": pending_token, "totp_code": code})
+    assert first_use.status_code == 200
+
+    # Reusing the same mfa_pending_token must be rejected.
+    replayed_pending = await client.post("/auth/mfa/login", json={"mfa_pending_token": pending_token, "totp_code": code})
+    assert replayed_pending.status_code == 401
+
+    # A second login within the same 30s TOTP window with the already-used code must also fail.
+    login2 = await client.post("/auth/login", json={"email": "mfa-replay@example.com", "password": VALID_PASSWORD})
+    replayed_totp = await client.post(
+        "/auth/mfa/login",
+        json={"mfa_pending_token": login2.json()["mfa_pending_token"], "totp_code": code},
+    )
+    assert replayed_totp.status_code == 401
+
+
+async def test_refresh_and_study_refresh_reject_mismatched_origin(client):
+    await _register_and_login(client, email="csrf@example.com")
+    bad_refresh = await client.post("/auth/refresh", headers={"Origin": "https://evil.example.com"})
+    assert bad_refresh.status_code == 403
+
+    await client.post("/auth/study-session")
+    bad_study_refresh = await client.post("/auth/study-refresh", headers={"Origin": "https://evil.example.com"})
+    assert bad_study_refresh.status_code == 403
+
+
+async def test_email_dispatch_never_logs_plaintext_otp(caplog):
+    from app.core.email import send_verification_email
+
+    with caplog.at_level("INFO"):
+        ok = await send_verification_email("redact@example.com", "654321")
+    assert ok is True
+    assert "654321" not in caplog.text
+

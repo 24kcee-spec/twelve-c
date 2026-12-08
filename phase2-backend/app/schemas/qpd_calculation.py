@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class CurrencyExpensesIn(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     cost_of_sales: float = Field(default=0.0, ge=0)
     salaries: float = Field(default=0.0, ge=0)
     other_expenses: float = Field(default=0.0, ge=0)
@@ -14,6 +17,8 @@ class CurrencyExpensesIn(BaseModel):
 
 
 class CurrencyTaxAdjustmentsIn(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     depreciation: float = Field(default=0.0, ge=0)
     unapproved_donations: float = Field(default=0.0, ge=0)
     entertainment: float = Field(default=0.0, ge=0)
@@ -25,6 +30,7 @@ class CurrencyTaxAdjustmentsIn(BaseModel):
 
 
 class QpdCalculationCreate(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     tax_year: int
     quarter_label: str = Field(min_length=1, max_length=64)
 
@@ -166,6 +172,34 @@ class QpdResultJson(BaseModel):
     previous_paid_zig: float
     net_payable_usd: float
     net_payable_zig: float
+    rule_version: str | None = None
+
+
+class QpdPaymentCreate(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    payment_date: date
+    currency: Literal["USD", "ZIG"]
+    amount: float = Field(gt=0)
+    reference: str | None = Field(default=None, max_length=128)
+    evidence_reference: str | None = Field(default=None, max_length=255)
+    is_reversal: bool = False
+
+
+class QpdPaymentOut(BaseModel):
+    id: uuid.UUID
+    calculation_id: uuid.UUID
+    business_id: uuid.UUID
+    payment_date: date
+    currency: str
+    amount: float
+    reference: str | None = None
+    evidence_reference: str | None = None
+    is_reversal: bool
+    created_by: uuid.UUID | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
 
 
 class QpdCalculationOut(BaseModel):
@@ -179,11 +213,19 @@ class QpdCalculationOut(BaseModel):
     actual_usd_paid: float | None
     actual_zig_paid: float | None
     payment_confirmed_at: datetime | None
+    status: str = "active"
+    superseded_by_id: uuid.UUID | None = None
+    payments: list[QpdPaymentOut] = Field(default_factory=list)
     created_at: datetime
 
     model_config = {"from_attributes": True}
 
 
 class ConfirmActualPaymentRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     actual_usd_paid: float = Field(ge=0)
     actual_zig_paid: float = Field(ge=0)
+    payment_date: date | None = None
+    reference: str | None = Field(default=None, max_length=128)
+    evidence_reference: str | None = Field(default=None, max_length=255)

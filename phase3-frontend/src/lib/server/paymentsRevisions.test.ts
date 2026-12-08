@@ -1,0 +1,278 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { NextRequest } from "next/server";
+import { DELETE, GET, POST } from "@/app/api/[...path]/route";
+import { getStore } from "@/lib/server/store";
+
+function makeReq(
+  path: string,
+  method: "GET" | "POST" | "DELETE",
+  token: string,
+  body?: unknown
+): NextRequest {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  return new NextRequest(`http://localhost:3000${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+
+async function callRoute(
+  handler: typeof GET,
+  req: NextRequest,
+  segments: string[]
+) {
+  return handler(req, { params: { path: segments } });
+}
+
+test("payments ledger, atomic revision supersession, delete 409 guard, void, and reversal validation", async () => {
+  process.env.JWT_SECRET_KEY = "unit-test-jwt-secret-key-for-payments";
+  delete process.env.DATABASE_URL;
+  delete process.env.POSTGRES_URL;
+
+  const store = getStore();
+  store.users.clear();
+  store.refreshTokens.clear();
+  store.consumedMfaChallenges.clear();
+  store.businesses.clear();
+  store.calculations.clear();
+  store.payments.clear();
+  store.assets.clear();
+  store.monthlyIncome.clear();
+  store.pluginLinks.clear();
+
+  // 1. Register + login to get Bearer access token
+  const regRes = await callRoute(
+    POST,
+    new NextRequest("http://localhost:3000/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "ledger-test@example.com",
+        password: "Str0ngPassw0rd!",
+      }),
+    }),
+    ["auth", "register"]
+  );
+  assert.equal(regRes.status, 201);
+
+  const loginRes = await callRoute(
+    POST,
+    new NextRequest("http://localhost:3000/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "ledger-test@example.com",
+        password: "Str0ngPassw0rd!",
+      }),
+    }),
+    ["auth", "login"]
+  );
+  assert.equal(loginRes.status, 200);
+  const { access_token: token } = (await loginRes.json()) as { access_token: string };
+  assert.ok(token);
+
+  // 2. Create business
+  const bizRes = await callRoute(
+    POST,
+    makeReq("/api/businesses", "POST", token, {
+      name: "Ledger Test Pvt Ltd",
+      default_exchange_rate: 26.8,
+    }),
+    ["businesses"]
+  );
+  assert.equal(bizRes.status, 201);
+  const biz = (await bizRes.json()) as { id: string };
+
+  // 3. Create Q1 calculation #1 (unpaid) and verify unpaid deletion succeeds
+  const calcTempRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations`, "POST", token, {
+      tax_year: 2026,
+      quarter_label: "Q1",
+      quarter: 1,
+      exchange_rate: 26.8,
+      usd_sales: 50000,
+      zig_sales: 0,
+      usd_expenses: { cost_of_sales: 10000, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+      zig_expenses: { cost_of_sales: 0, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+    }),
+    ["businesses", biz.id, "qpd-calculations"]
+  );
+  assert.equal(calcTempRes.status, 201);
+  const calcTemp = (await calcTempRes.json()) as { id: string; status: string };
+  assert.equal(calcTemp.status, "active");
+
+  const delUnpaid = await callRoute(
+    DELETE,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calcTemp.id}`, "DELETE", token),
+    ["businesses", biz.id, "qpd-calculations", calcTemp.id]
+  );
+  assert.equal(delUnpaid.status, 204);
+
+  // 4. Recreate Q1 calculation and record dated USD & ZiG payments
+  const calc1Res = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations`, "POST", token, {
+      tax_year: 2026,
+      quarter_label: "Q1",
+      quarter: 1,
+      exchange_rate: 26.8,
+      usd_sales: 100000,
+      zig_sales: 0,
+      usd_expenses: { cost_of_sales: 20000, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+      zig_expenses: { cost_of_sales: 0, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+    }),
+    ["businesses", biz.id, "qpd-calculations"]
+  );
+  assert.equal(calc1Res.status, 201);
+  const calc1 = (await calc1Res.json()) as { id: string };
+
+  const payUsdRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}/payments`, "POST", token, {
+      payment_date: "2026-03-24",
+      currency: "USD",
+      amount: 600,
+      reference: "PRN-2026-001",
+      evidence_reference: "RCPT-001",
+    }),
+    ["businesses", biz.id, "qpd-calculations", calc1.id, "payments"]
+  );
+  assert.equal(payUsdRes.status, 201);
+
+  const payZigRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}/payments`, "POST", token, {
+      payment_date: "2026-03-24",
+      currency: "ZIG",
+      amount: 5000,
+      reference: "PRN-2026-002",
+    }),
+    ["businesses", biz.id, "qpd-calculations", calc1.id, "payments"]
+  );
+  assert.equal(payZigRes.status, 201);
+
+  // Reject over-reversal > net paid
+  const badReversalRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}/payments`, "POST", token, {
+      payment_date: "2026-03-25",
+      currency: "USD",
+      amount: 700,
+      is_reversal: true,
+      reference: "REV-TOO-BIG",
+    }),
+    ["businesses", biz.id, "qpd-calculations", calc1.id, "payments"]
+  );
+  assert.equal(badReversalRes.status, 422);
+
+  // Partial reversal succeeds and updates net summary
+  const okReversalRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}/payments`, "POST", token, {
+      payment_date: "2026-03-25",
+      currency: "USD",
+      amount: 150,
+      is_reversal: true,
+      reference: "REV-001",
+    }),
+    ["businesses", biz.id, "qpd-calculations", calc1.id, "payments"]
+  );
+  assert.equal(okReversalRes.status, 201);
+
+  const getCalc1Res = await callRoute(
+    GET,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}`, "GET", token),
+    ["businesses", biz.id, "qpd-calculations", calc1.id]
+  );
+  const calc1Updated = (await getCalc1Res.json()) as {
+    actual_usd_paid: number;
+    actual_zig_paid: number;
+    payments: unknown[];
+  };
+  assert.equal(calc1Updated.actual_usd_paid, 450);
+  assert.equal(calc1Updated.actual_zig_paid, 5000);
+  assert.equal(calc1Updated.payments.length, 3);
+
+  // 5. Deleting a paid calculation returns 409 Conflict
+  const delPaid = await callRoute(
+    DELETE,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}`, "DELETE", token),
+    ["businesses", biz.id, "qpd-calculations", calc1.id]
+  );
+  assert.equal(delPaid.status, 409);
+
+  // 6. Creating a new Q1 revision supersedes calc1 and carries forward payments
+  const calc2Res = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations`, "POST", token, {
+      tax_year: 2026,
+      quarter_label: "Q1 Revised",
+      quarter: 1,
+      exchange_rate: 26.8,
+      usd_sales: 110000,
+      zig_sales: 0,
+      usd_expenses: { cost_of_sales: 20000, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+      zig_expenses: { cost_of_sales: 0, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+    }),
+    ["businesses", biz.id, "qpd-calculations"]
+  );
+  assert.equal(calc2Res.status, 201);
+  const calc2 = (await calc2Res.json()) as {
+    id: string;
+    status: string;
+    actual_usd_paid: number;
+    actual_zig_paid: number;
+    payments: unknown[];
+  };
+  assert.equal(calc2.status, "active");
+  assert.equal(calc2.actual_usd_paid, 450);
+  assert.equal(calc2.actual_zig_paid, 5000);
+  assert.equal(calc2.payments.length, 3);
+
+  const oldCalc1Res = await callRoute(
+    GET,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}`, "GET", token),
+    ["businesses", biz.id, "qpd-calculations", calc1.id]
+  );
+  const oldCalc1 = (await oldCalc1Res.json()) as {
+    status: string;
+    superseded_by_id: string | null;
+  };
+  assert.equal(oldCalc1.status, "superseded");
+  assert.equal(oldCalc1.superseded_by_id, calc2.id);
+
+  // Deleting superseded calculation returns 409
+  const delSuperseded = await callRoute(
+    DELETE,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}`, "DELETE", token),
+    ["businesses", biz.id, "qpd-calculations", calc1.id]
+  );
+  assert.equal(delSuperseded.status, 409);
+
+  // 7. Voiding active calc2 marks it voided and excludes it from compliance
+  const voidRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc2.id}/void`, "POST", token),
+    ["businesses", biz.id, "qpd-calculations", calc2.id, "void"]
+  );
+  assert.equal(voidRes.status, 200);
+  const voidedCalc2 = (await voidRes.json()) as { status: string };
+  assert.equal(voidedCalc2.status, "voided");
+
+  const compRes = await callRoute(
+    GET,
+    makeReq(`/api/businesses/${biz.id}/compliance?tax_year=2026`, "GET", token),
+    ["businesses", biz.id, "compliance"]
+  );
+  assert.equal(compRes.status, 200);
+  const comp = (await compRes.json()) as { has_data: boolean };
+  assert.equal(comp.has_data, false);
+});

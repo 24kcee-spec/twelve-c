@@ -250,14 +250,11 @@ export function ReconciliationPanel({
         }
         const payload = buildRecalculationCreatePayload(existingCalc);
         const created = await api.createCalculation(businessId, payload);
-        if (existingCalc.payment_confirmed_at !== null) {
+        if (created.payment_confirmed_at === null && existingCalc.payment_confirmed_at !== null) {
           await api.confirmActualPayment(businessId, created.id, {
             actual_usd_paid: existingCalc.actual_usd_paid ?? 0,
             actual_zig_paid: existingCalc.actual_zig_paid ?? 0,
           });
-        }
-        if (existingCalc.id !== created.id) {
-          await api.deleteCalculation(businessId, existingCalc.id);
         }
       }
 
@@ -366,7 +363,7 @@ export function ReconciliationPanel({
     const zigOnlyQuarter = !isNotice58 && netDueUsd <= 0.01 && netDueZig > 0.01;
     const statusBadge =
       recon.status === "nil_settled"
-        ? { label: "Nil \u00B7 settled", className: "bg-seal-soft text-seal" }
+        ? { label: "Nil \u00B7 no tax due", className: "bg-seal-soft text-seal" }
         : recon.status === "unpaid"
           ? { label: "Unpaid", className: "bg-danger-soft text-danger" }
           : recon.status === "paid"
@@ -590,7 +587,7 @@ export function ReconciliationPanel({
                   <div className="text-right">
                     <div className="text-[10px] text-ink-faint">BALANCE</div>
                     {v.recon.status === "nil_settled" ? (
-                      <div className="mt-0.5 font-semibold text-seal">Nil {"\u00B7"} settled</div>
+                      <div className="mt-0.5 font-semibold text-seal">Nil {"\u00B7"} no tax due</div>
                     ) : v.remUsd <= 0.01 && v.remZig <= 0.01 && v.recon.confirmed ? (
                       <div className="mt-0.5 font-semibold text-seal">Paid in full</div>
                     ) : (
@@ -831,7 +828,7 @@ export function ReconciliationPanel({
                     </td>
                     <td className="py-3 pl-3 text-right tabular-nums">
                       {v.recon.status === "nil_settled" ? (
-                        <span className="font-semibold text-seal">Nil {"\u00B7"} settled</span>
+                        <span className="font-semibold text-seal">Nil {"\u00B7"} no tax due</span>
                       ) : v.remUsd <= 0.01 && v.remZig <= 0.01 && v.recon.confirmed ? (
                         <span className="font-semibold text-seal">Paid in full</span>
                       ) : (

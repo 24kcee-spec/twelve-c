@@ -1,11 +1,13 @@
 import logging
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +21,7 @@ from app.core.mfa import (
     generate_qr_code_data_uri,
     generate_totp_secret,
     get_provisioning_uri,
-    verify_totp_code,
+    verify_totp_code_with_step,
 )
 from app.core.security import (
     JWTError,
@@ -31,14 +33,17 @@ from app.core.security import (
     hash_password,
     hash_verification_code,
     verify_password,
+    verify_verification_code,
 )
 from app.crud.refresh_token import (
+    consume_refresh_token,
     get_valid_refresh_token,
     issue_refresh_token,
     revoke_refresh_token,
 )
 from app.crud.user import get_user_by_email
 from app.database import get_db
+from app.models.mfa_challenge import ConsumedMfaChallenge
 from app.models.user import User
 from app.schemas.auth import (
     AccessTokenResponse,
@@ -158,6 +163,44 @@ async def _issue_study_tokens(db: AsyncSession, user: User, response: Response) 
     _set_study_refresh_cookie(response, refresh_token)
     return AccessTokenResponse(access_token=access_token)
 
+_VERCEL_ORIGIN_RE = re.compile(r"^https://twelve-?c(-[a-z0-9-]+)?\.vercel\.app$")
+
+
+def _is_trusted_origin_value(origin_value: str, request: Request) -> bool:
+    try:
+        parsed = urlparse(origin_value)
+    except Exception:
+        return False
+    if not parsed.scheme or not parsed.netloc:
+        return False
+    origin_base = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    allowed = {o.rstrip("/").lower() for o in settings.cors_origin_list}
+    if origin_base in allowed or _VERCEL_ORIGIN_RE.match(origin_base):
+        return True
+    req_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip().lower()
+    if req_host and parsed.netloc.lower() == req_host:
+        return True
+    return False
+
+
+def _enforce_cookie_csrf(request: Request) -> None:
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    candidate = origin or referer
+    if candidate:
+        if not _is_trusted_origin_value(candidate, request):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-site cookie request rejected",
+            )
+        return
+    if _IS_PROD:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing origin header for cookie-authenticated request",
+        )
+
+
 def _require_registered_account(user: User) -> None:
     if user.is_study_guest:
         raise HTTPException(
@@ -166,7 +209,7 @@ def _require_registered_account(user: User) -> None:
         )
 
 
-def _decode_or_401(token: str, expected_type: TokenType, detail: str) -> uuid.UUID:
+def _decode_token_claims(token: str, expected_type: TokenType, detail: str) -> tuple[uuid.UUID, str | None, datetime | None]:
     try:
         data = decode_token(token)
     except JWTError:
@@ -174,9 +217,22 @@ def _decode_or_401(token: str, expected_type: TokenType, detail: str) -> uuid.UU
     if data.get("type") != expected_type.value:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
     try:
-        return uuid.UUID(data["sub"])
+        user_id = uuid.UUID(data["sub"])
     except (KeyError, ValueError):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+    jti = data.get("jti") if isinstance(data.get("jti"), str) else None
+    exp_raw = data.get("exp")
+    exp_dt = (
+        datetime.fromtimestamp(float(exp_raw), tz=timezone.utc)
+        if isinstance(exp_raw, (int, float))
+        else datetime.now(timezone.utc) + timedelta(minutes=5)
+    )
+    return user_id, jti, exp_dt
+
+
+def _decode_or_401(token: str, expected_type: TokenType, detail: str) -> uuid.UUID:
+    user_id, _, _ = _decode_token_claims(token, expected_type, detail)
+    return user_id
 
 
 # ---------------------------------------------------------------------------
@@ -201,11 +257,10 @@ async def create_study_session(
     """
     raw_token = request.cookies.get(STUDY_REFRESH_COOKIE_NAME)
     if raw_token:
-        record = await get_valid_refresh_token(db, raw_token)
+        record = await consume_refresh_token(db, raw_token)
         if record is not None:
             user = await db.get(User, record.user_id)
             if user is not None and user.is_active and user.is_study_guest:
-                await revoke_refresh_token(db, record)
                 return await _issue_study_tokens(db, user, response)
 
         _clear_study_refresh_cookie(response)
@@ -224,17 +279,19 @@ async def create_study_session(
 
 
 @router.post("/study-refresh", response_model=AccessTokenResponse)
+@limiter.limit("30/minute")
 async def refresh_study_session(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
+    _enforce_cookie_csrf(request)
     raw_token = request.cookies.get(STUDY_REFRESH_COOKIE_NAME)
     if not raw_token:
         _clear_study_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Research session expired")
 
-    record = await get_valid_refresh_token(db, raw_token)
+    record = await consume_refresh_token(db, raw_token)
     if record is None:
         _clear_study_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Research session expired")
@@ -244,7 +301,6 @@ async def refresh_study_session(
         _clear_study_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Research session expired")
 
-    await revoke_refresh_token(db, record)
     return await _issue_study_tokens(db, user, response)
 
 
@@ -254,6 +310,7 @@ async def logout_study_session(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
+    _enforce_cookie_csrf(request)
     raw_token = request.cookies.get(STUDY_REFRESH_COOKIE_NAME)
     if raw_token:
         record = await get_valid_refresh_token(db, raw_token)
@@ -320,7 +377,7 @@ async def verify_email(request: Request, payload: VerifyEmailRequest, db: AsyncS
             detail="Too many incorrect attempts. Request a new code and try again.",
         )
 
-    if hash_verification_code(payload.code) != user.verification_code_hash:
+    if not verify_verification_code(payload.code, user.verification_code_hash):
         user.verification_attempts += 1
         await db.commit()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=generic_error)
@@ -391,7 +448,7 @@ async def reset_password(request: Request, payload: ResetPasswordRequest, db: As
             detail="Too many incorrect attempts. Request a new code and try again.",
         )
 
-    if hash_verification_code(payload.code) != user.reset_code_hash:
+    if not verify_verification_code(payload.code, user.reset_code_hash):
         user.reset_attempts += 1
         await db.commit()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=generic_error)
@@ -439,7 +496,7 @@ async def login(request: Request, response: Response, payload: LoginRequest, db:
 @router.post("/mfa/login", response_model=AccessTokenResponse)
 @limiter.limit("10/minute")
 async def mfa_login(request: Request, response: Response, payload: MfaLoginRequest, db: AsyncSession = Depends(get_db)):
-    user_id = _decode_or_401(
+    user_id, jti, exp_dt = _decode_token_claims(
         payload.mfa_pending_token, TokenType.MFA_PENDING, "That code has expired, please log in again"
     )
 
@@ -447,19 +504,51 @@ async def mfa_login(request: Request, response: Response, payload: MfaLoginReque
     if user is None or not user.mfa_enabled or not user.mfa_secret:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="That code has expired, please log in again")
 
-    if not verify_totp_code(decrypt_mfa_secret(user.mfa_secret), payload.totp_code):
+    if jti:
+        existing_jti = await db.get(ConsumedMfaChallenge, jti)
+        if existing_jti is not None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="That code has expired, please log in again")
+
+    matched_step = verify_totp_code_with_step(
+        decrypt_mfa_secret(user.mfa_secret),
+        payload.totp_code,
+        last_used_step=user.mfa_last_totp_step,
+    )
+    if matched_step is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication code")
+
+    step_res = await db.execute(
+        update(User)
+        .where(
+            User.id == user.id,
+            or_(User.mfa_last_totp_step.is_(None), User.mfa_last_totp_step < matched_step),
+        )
+        .values(mfa_last_totp_step=matched_step)
+    )
+    if step_res.rowcount != 1:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication code")
+
+    if jti:
+        db.add(ConsumedMfaChallenge(jti=jti, user_id=user.id, expires_at=exp_dt))
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="That code has expired, please log in again")
 
     return await _issue_tokens(db, user, response)
 
 
 @router.post("/refresh", response_model=AccessTokenResponse)
+@limiter.limit("30/minute")
 async def refresh(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    _enforce_cookie_csrf(request)
     raw_token = request.cookies.get(REFRESH_COOKIE_NAME)
     if not raw_token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired, please log in again")
 
-    record = await get_valid_refresh_token(db, raw_token)
+    record = await consume_refresh_token(db, raw_token)
     if record is None:
         _clear_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired, please log in again")
@@ -469,13 +558,12 @@ async def refresh(request: Request, response: Response, db: AsyncSession = Depen
         _clear_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired, please log in again")
 
-    # Rotation: the old refresh token dies the moment a new one is issued.
-    await revoke_refresh_token(db, record)
     return await _issue_tokens(db, user, response)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    _enforce_cookie_csrf(request)
     raw_token = request.cookies.get(REFRESH_COOKIE_NAME)
     if raw_token:
         record = await get_valid_refresh_token(db, raw_token)
@@ -553,7 +641,12 @@ async def google_login(request: Request, response: Response, payload: GoogleAuth
 
 
 @router.post("/mfa/setup", response_model=MfaSetupResponse)
-async def mfa_setup(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+@limiter.limit("10/minute")
+async def mfa_setup(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     _require_registered_account(user)
     secret = generate_totp_secret()
     user.mfa_secret_pending = encrypt_mfa_secret(secret)
@@ -569,7 +662,9 @@ async def mfa_setup(user: User = Depends(get_current_user), db: AsyncSession = D
 
 
 @router.post("/mfa/verify")
+@limiter.limit("10/minute")
 async def mfa_verify(
+    request: Request,
     payload: MfaVerifyRequest,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -578,18 +673,24 @@ async def mfa_verify(
     if not user.mfa_secret_pending:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Start MFA setup first")
 
-    if not verify_totp_code(decrypt_mfa_secret(user.mfa_secret_pending), payload.totp_code):
+    matched_step = verify_totp_code_with_step(
+        decrypt_mfa_secret(user.mfa_secret_pending), payload.totp_code
+    )
+    if matched_step is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication code")
 
     user.mfa_secret = user.mfa_secret_pending
     user.mfa_secret_pending = None
     user.mfa_enabled = True
+    user.mfa_last_totp_step = None
     await db.commit()
     return {"mfa_enabled": True}
 
 
 @router.post("/mfa/disable")
+@limiter.limit("10/minute")
 async def mfa_disable(
+    request: Request,
     payload: MfaVerifyRequest,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -598,13 +699,20 @@ async def mfa_disable(
     if not user.mfa_enabled or not user.mfa_secret:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA is not enabled")
 
-    if not verify_totp_code(decrypt_mfa_secret(user.mfa_secret), payload.totp_code):
+    matched_step = verify_totp_code_with_step(
+        decrypt_mfa_secret(user.mfa_secret),
+        payload.totp_code,
+        last_used_step=user.mfa_last_totp_step,
+    )
+    if matched_step is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication code")
 
     user.mfa_enabled = False
     user.mfa_secret = None
+    user.mfa_last_totp_step = matched_step
     await db.commit()
     return {"mfa_enabled": False}
+
 
 # ---------------------------------------------------------------------------
 # Account deletion
@@ -621,19 +729,23 @@ async def delete_account(
     db: AsyncSession = Depends(get_db),
 ):
     _require_registered_account(user)
-    # Password accounts must re-confirm their password before deletion -
-    # a valid access token alone isn't enough for something irreversible.
     if user.hashed_password is not None:
         if not payload.password or not verify_password(payload.password, user.hashed_password):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password")
 
-    # MFA-enabled accounts must also re-confirm a fresh TOTP code.
     if user.mfa_enabled:
-        if not payload.totp_code or not verify_totp_code(decrypt_mfa_secret(user.mfa_secret), payload.totp_code):
+        if (
+            not payload.totp_code
+            or not user.mfa_secret
+            or verify_totp_code_with_step(
+                decrypt_mfa_secret(user.mfa_secret),
+                payload.totp_code,
+                last_used_step=user.mfa_last_totp_step,
+            )
+            is None
+        ):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication code")
 
-    # Cascade deletes (set on the DB foreign keys) remove this user's
-    # businesses, calculations, and refresh tokens automatically.
     try:
         await db.delete(user)
         await db.commit()

@@ -27,7 +27,7 @@ export interface PriorConfirmedSummary {
 export function computePriorConfirmedPaid(
   calculations: Pick<
     QpdCalculationOut,
-    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at" | "created_at"
+    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at" | "created_at" | "status"
   >[],
   taxYear: number,
   quarter: number
@@ -36,15 +36,14 @@ export function computePriorConfirmedPaid(
   let previousPaidZig = 0;
   const unconfirmedSet = new Set<number>();
 
-  // Match the backend: one authoritative (latest-created) calculation per
-  // quarter. A superseded confirmed row must never be added to its revision.
+  // Match the backend: one authoritative active calculation per quarter.
   type PriorCalculation = Pick<
     QpdCalculationOut,
-    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at" | "created_at"
+    "tax_year" | "quarter" | "actual_usd_paid" | "actual_zig_paid" | "payment_confirmed_at" | "created_at" | "status"
   >;
   const latestByQuarter = new Map<number, PriorCalculation>();
   for (const c of calculations) {
-    if (c.tax_year !== taxYear || c.quarter >= quarter) continue;
+    if (c.tax_year !== taxYear || c.quarter >= quarter || (c.status ?? "active") !== "active") continue;
     const current = latestByQuarter.get(c.quarter);
     if (!current || Date.parse(c.created_at) > Date.parse(current.created_at)) {
       latestByQuarter.set(c.quarter, c);
@@ -698,7 +697,7 @@ export function findStaleCarryForwardQuartersFromCalculations(
 ): number[] {
   const latestByQuarter = new Map<number, QpdCalculationOut>();
   for (const calc of calculations) {
-    if (calc.tax_year !== taxYear) continue;
+    if (calc.tax_year !== taxYear || (calc.status ?? "active") !== "active") continue;
     const current = latestByQuarter.get(calc.quarter);
     if (!current || Date.parse(calc.created_at) > Date.parse(current.created_at)) {
       latestByQuarter.set(calc.quarter, calc);

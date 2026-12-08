@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import dns from "dns/promises";
 import net from "net";
 import {
   PluginConfigFields,
@@ -120,16 +121,34 @@ function isPrivateOrBlockedHostname(hostname: string): boolean {
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a >= 224) return true;
     return false;
   }
 
   if (ipType === 6) {
+    if (lower.startsWith("::ffff:")) {
+      const mapped = lower.slice(7);
+      if (net.isIP(mapped) === 4) {
+        return isPrivateOrBlockedHostname(mapped);
+      }
+      const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (hexMatch) {
+        const hi = parseInt(hexMatch[1], 16);
+        const lo = parseInt(hexMatch[2], 16);
+        const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        return isPrivateOrBlockedHostname(ipv4);
+      }
+      return true;
+    }
     if (
       lower === "::" ||
       lower === "::1" ||
       lower.startsWith("fe80:") ||
       lower.startsWith("fc") ||
-      lower.startsWith("fd")
+      lower.startsWith("fd") ||
+      lower.startsWith("ff") ||
+      lower.startsWith("64:ff9b:")
     ) {
       return true;
     }
@@ -165,6 +184,57 @@ export function validatePublicHttpsUrl(rawUrl: string): { ok: true; url: string 
   }
 
   return { ok: true, url: parsed.toString() };
+}
+
+async function assertPublicDnsResolution(rawUrl: string): Promise<void> {
+  const host = new URL(rawUrl).hostname.replace(/^\[|\]$/g, "");
+  if (net.isIP(host)) {
+    if (isPrivateOrBlockedHostname(host)) {
+      throw new Error("Private, loopback, and link-local hosts are blocked");
+    }
+    return;
+  }
+  try {
+    const records = await dns.lookup(host, { all: true });
+    for (const rec of records) {
+      if (isPrivateOrBlockedHostname(rec.address)) {
+        throw new Error("Target URL resolved to a restricted network address");
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("restricted network address")) {
+      throw err;
+    }
+  }
+}
+
+export function isRenderDeployAuthorized(email: string | null | undefined): boolean {
+  const rawList = (process.env.RENDER_DEPLOY_ADMIN_EMAILS || "").trim();
+  if (!rawList || !email) return false;
+  const allowlist = new Set(
+    rawList
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  return allowlist.has(email.trim().toLowerCase());
+}
+
+const TINYFISH_WINDOW_MS = 60 * 60 * 1000;
+const TINYFISH_MAX_RUNS_PER_WINDOW = 10;
+const globalForQuota = globalThis as unknown as {
+  __twelveCTinyFishUsage?: Map<string, number[]>;
+};
+
+function enforceTinyFishQuota(userId: string): void {
+  const map = (globalForQuota.__twelveCTinyFishUsage ??= new Map<string, number[]>());
+  const now = Date.now();
+  const recent = (map.get(userId) ?? []).filter((ts: number) => now - ts < TINYFISH_WINDOW_MS);
+  if (recent.length >= TINYFISH_MAX_RUNS_PER_WINDOW) {
+    throw new Error("TinyFish run quota exceeded (maximum 10 runs per hour per user).");
+  }
+  recent.push(now);
+  map.set(userId, recent);
 }
 
 function linkKey(userId: string, pluginId: PluginId): string {
@@ -679,6 +749,8 @@ export async function runTinyFishForUser(
   if (!urlCheck.ok) {
     throw new Error(urlCheck.error);
   }
+  await assertPublicDnsResolution(urlCheck.url);
+
   const cleanGoal = goal.trim();
   if (!cleanGoal) {
     throw new Error("Automation goal is required");
@@ -690,6 +762,7 @@ export async function runTinyFishForUser(
   if (!apiKey) {
     throw new Error("TINYFISH_API_KEY is not configured on the server");
   }
+  enforceTinyFishQuota(userId);
 
   const res = await fetchJsonSafe(
     "https://agent.tinyfish.ai/v1/automation/run",

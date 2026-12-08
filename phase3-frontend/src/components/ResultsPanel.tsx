@@ -214,7 +214,7 @@ export function ResultsPanel({
 
   const paymentHasAmount = paidUsd > 0.005 || paidZig > 0.005;
   const paymentStatusLabel = noTaxDue
-    ? "Nil due"
+    ? "Nil \u00B7 no tax due"
     : currentPaid
       ? "Paid in full"
       : currentOverdue
@@ -430,7 +430,7 @@ export function ResultsPanel({
           <article className="min-w-0 rounded-md border border-ink/15 bg-surface-2/55 px-3.5 py-3">
             <p className="text-xs font-medium text-ink-faint">Remaining balance</p>
             {noTaxDue ? (
-              <p className="mt-2 text-sm font-semibold text-seal">Nil due</p>
+              <p className="mt-2 text-sm font-semibold text-seal">Nil {"\u00B7"} no tax due</p>
             ) : (
               <CurrencyPair usd={currentBalanceUsd} zig={currentBalanceZig} notice58={isNotice58} prominent />
             )}

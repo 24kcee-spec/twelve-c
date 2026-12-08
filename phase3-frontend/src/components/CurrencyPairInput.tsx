@@ -97,6 +97,7 @@ export function CurrencyPairInput({
               type="text"
               inputMode="decimal"
               aria-label={`${label} USD`}
+              aria-invalid={Boolean(usdError) || undefined}
               value={usdDraft}
               placeholder="0.00"
               onChange={(e) => handleUsdInput(e.target.value)}
@@ -111,6 +112,7 @@ export function CurrencyPairInput({
               type="text"
               inputMode="decimal"
               aria-label={`${label} ZiG`}
+              aria-invalid={Boolean(zigError) || undefined}
               value={zigDraft}
               placeholder="0.00"
               onChange={(e) => handleZigInput(e.target.value)}

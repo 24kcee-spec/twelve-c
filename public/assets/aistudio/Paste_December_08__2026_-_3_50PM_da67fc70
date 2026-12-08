@@ -1,0 +1,454 @@
+Twelve C — deep technical audit
+Audit baseline: main · commit fb9138c56f94c702f5ab9ced083b1aa873ad91d3 · 8 December 2026
+
+Bro, I’ve gone beyond the dashboard and results screens. I traced the calculation engine, the API routes, authentication, PostgreSQL storage, payment reconciliation, exports, tax-rule registry, migrations, plugins and CI setup.
+
+My overall assessment: Twelve C already has a serious foundation. It has proper tax-year rule separation, a substantial calculation engine, multi-business support, stored working papers, payment tracking, MFA, PDF/Excel exports and automated tests. Your confirmation that the real accounts work is important: I am not treating the system as broken.
+
+But working correctly in the tested accounts is not the same as being fully production-hardened. I found several areas that deserve attention before positioning it as a professional-grade platform.
+
+The most important distinction throughout this audit is between:
+- Confirmed code defects or design gaps: directly visible in the repository.
+- Conditional risks: depend on which API/storage mode your live deployment uses.
+- Professional improvements: worthwhile enhancements that do not necessarily mean the current implementation is wrong.
+- Tax-review items: require a Zimbabwe tax practitioner to approve the treatment; an AI must not invent a legal interpretation.
+1. The highest-priority findings
+Fix first
+ A. Security: verification codes are written to application logs
+
+Both authentication implementations have code that logs a user's six-digit email verification or password-reset code when Brevo is not configured:
+- phase2-backend/app/core/email.py
+- phase3-frontend/src/lib/server/auth.ts
+These are authentication secrets. They should never appear in application logs, monitoring tools or error reports. Remove the code from all log messages, check historical log retention, and make email-delivery failure visible without exposing the code.
+
+There is also a delivery-handling inconsistency: the TypeScript email sender does not check the HTTP response status from Brevo. A failed HTTP response can therefore be treated as though the send operation succeeded. The Python sender checks the response, but still deliberately fails softly.
+
+Required improvement: a reliable email-delivery process with safe logs, explicit delivery outcomes, retry handling and production configuration checks.
+
+Conditional security risk
+ B. PostgreSQL TLS and MFA storage differ between the two API modes
+
+In phase3-frontend/src/lib/server/pgAdapter.ts, the direct Next.js database connection can set:
+ssl: { rejectUnauthorized: false }
+That disables certificate verification. A secure PostgreSQL connection should verify the database server's certificate using the database provider's supported TLS configuration.
+
+There is also a difference in MFA secret storage:
+- The FastAPI implementation encrypts TOTP secrets with Fernet.
+- The built-in Next.js PostgreSQL implementation maps and stores mfa_secret and mfa_secret_pending as ordinary database text.
+That difference matters if the built-in Next.js API is your production path. The two authentication modes need to enforce the same security standard.
+
+The direct Next.js implementation also generates a pseudo-QR image in generateQrFallbackDataUri(). The code itself describes it as a visual SVG badge, not a real QR encoder, yet it is returned in the field called qr_code_data_uri. Replace it with a genuine, tested QR code or do not present it as scannable.
+
+Database deployment risk
+ C. The Alembic migration history currently has two heads
+
+I inspected the migration revision graph. These two revisions both descend from ddd1042210c3:
+- 180e8e96641d — payment confirmation timestamp
+- e41a9f27c8bd — taxpayer classification profile
+There is no merge revision in the current migration directory joining them. That creates a multiple-head situation for Alembic. In particular, the documented command alembic upgrade head can become ambiguous when more than one head exists.
+
+The Phase 2 tests create tables directly from SQLAlchemy metadata, rather than running the complete migration chain. That means the ordinary test suite does not necessarily catch a migration graph problem.
+
+Required improvement: add a proper Alembic merge revision, test upgrades from a clean database and from a representative existing database, and make migration validation part of CI.
+
+Architecture decision needed
+ D. There are two API implementations and more than one calculation implementation
+
+This is one of the biggest long-term issues.
+
+The app currently supports two API modes:
+1. Next.js proxies API requests to the FastAPI backend when BACKEND_URL, API_INTERNAL_URL or the backward-compatible API URL is configured.
+2. Without that backend URL, Next.js handles API requests itself using its PostgreSQL adapter and TypeScript tax engine.
+The /plugins routes bypass the FastAPI proxy and use the Next.js implementation regardless.
+
+There are also multiple calculation sources:
+- The Python engine in phase1-engine/src/zimra_qpd/.
+- A copy of that engine under phase2-backend/engine/zimra_qpd/.
+- A separate TypeScript implementation in phase3-frontend/src/lib/zimraMath.ts.
+The TypeScript engine calculates the live preview. Depending on the production API mode, the saved calculation may then be calculated by Python or TypeScript.
+
+That creates an avoidable risk: the number the user sees in the live preview could differ from the number ultimately saved if the two calculation implementations ever drift.
+
+My recommendation is to make one implementation authoritative for final calculations. Keep live preview if it is useful, but automatically test it against the authoritative engine using identical test cases. Also stop maintaining two independent Python copies.
+
+Integration risk
+ E. The plugin API may not share the same user storage as the main API
+
+When the main API proxies to FastAPI, normal users are stored in the FastAPI tables such as users. Plugin requests bypass that proxy and use the Next.js adapter, which stores plugin links against app_users.
+
+The plugin table has a foreign key to app_users. I did not find an explicit user-mirroring mechanism in the inspected flow. Consequently, a user created through the FastAPI path may not have the corresponding row required by the plugin path.
+
+This needs an integration test against the actual production configuration. It is not evidence that your main account or QPD functionality is broken; it is a possible failure in the plugin integration.
+
+There is a second plugin concern: the Render deploy action uses a server-wide Render API key. The route must not allow every ordinary authenticated account to trigger a deployment using an administrator-level server credential. Restrict deployment actions to an explicitly authorised administrator and log who initiated each action.
+2. One important correction about the live deployment
+I checked the Vercel environment-variable metadata without retrieving any secret values. The production project has a NEXT_PUBLIC_API_URL entry, but I found no DATABASE_URL entry.
+
+That strongly suggests your live core application is using this architecture:
+Next.js frontend
+
+User interface · live calculations previewed in TypeScript
+API requests forwarded by the Next.js proxy
+FastAPI backend
+
+Authentication · saved calculations · payment records · exports
+Python calculation engine + PostgreSQL
+
+Authoritative saved calculation path, assuming the configured API URL points to Phase 2
+I cannot confirm the destination of the masked URL without inspecting its value, so treat this as a strong indication rather than absolute proof.
+
+This changes how a few findings should be interpreted:
+- The plaintext MFA-secret storage, mock QR generator and TLS setting I identified in the Next.js PostgreSQL adapter are risks in the alternative built-in Next.js mode. They are not evidence that the live FastAPI accounts are using those mechanisms.
+- The separate plugin-user-table concern is also conditional. Without a Next.js DATABASE_URL, the TinyFish plugin persistence policy deliberately allows temporary, stateless handling.
+- The Vercel environment metadata contains a TINYFISH_API_KEY variable name, although I did not retrieve its value. That means the TinyFish integration deserves real attention around usage limits and permissions.
+- I did not see a RENDER_API_KEY in the Vercel project metadata. The Render deployment action still needs administrator protection before it is enabled.
+My recommendation is to make the FastAPI/Python route the official production architecture and either retire the alternative API implementation or make it a separately tested, explicitly supported mode. Two independent production implementations are an unnecessary burden for a tax application.
+3. Security and account protection
+Beyond the verification-code logging issue already identified, these are the other important security findings.
+Priority	Finding	Relevant code	What should change
+Critical	TOTP replay protection	phase2-backend/app/api/routes/auth.py, core/mfa.py	Make MFA challenges one-time; track accepted TOTP time-step and reject replay
+High	MFA endpoints lack their own rate limits	phase2-backend/app/api/routes/auth.py	Apply per-IP and per-account limits to setup, verify and disable
+High	Cookie-authenticated endpoints lack consistent CSRF protection	phase2-backend/app/api/routes/auth.py	Enforce a trusted-origin or CSRF-token strategy
+High	Refresh rotation is not atomic	phase2-backend/app/crud/refresh_token.py	Consume the existing refresh token and create the replacement in one database transaction
+High	Forwarded client IP is trusted directly	phase2-backend/app/core/limiter.py	Configure trusted proxy handling rather than trusting arbitrary forwarded headers
+Medium	Short OTP hashes are vulnerable to offline guessing if the database leaks	phase2-backend/app/core/security.py	Use a server-side keyed HMAC for OTP storage, with expiry and one-time use
+Medium	Email failure handling is inconsistent	phase2-backend/app/core/email.py	Report real delivery failures, retry safely and show account-delivery state
+MFA needs stronger replay protection
+The Python implementation accepts a time window of one TOTP interval on either side of the current interval. That is useful for minor device-clock differences, but the verification code does not store the last accepted TOTP counter.
+
+The MFA pending token also contains a JWT ID but the application does not appear to consume that ID as a one-time challenge.
+
+The result is that a valid code and an unexpired pending token can potentially be reused during their valid window to obtain more than one session.
+
+The improved implementation should:
+1. Create a unique MFA challenge after successful password verification.
+2. Give that challenge a short expiry.
+3. Allow it to be consumed only once.
+4. Store the last accepted TOTP counter for each account.
+5. Reject previously accepted counters.
+6. Rate-limit attempts per IP and per account.
+7. Record security events without recording authentication secrets.
+Do not remove the small clock-drift allowance without testing authenticator applications on actual devices.
+CSRF and refresh-token handling
+The FastAPI authentication route sets production refresh cookies to SameSite=None; Secure. That is understandable when frontend and backend are on different domains, but cookie-authenticated POST requests need a reliable CSRF strategy.
+
+The built-in Next.js implementation contains an origin check for selected endpoints, but its helper permits the request when the Origin or Host header is missing. The FastAPI route does not implement the same check.
+
+The application should have one documented policy covering refresh, logout, study refresh and study logout. Test both legitimate browser requests and malicious cross-origin requests.
+
+Also, the Python refresh-token flow currently loads a refresh record, checks it, and revokes it in separate operations. Two concurrent requests could race. Use an atomic database update that succeeds only where the token remains unrevoked, then issue the replacement token as part of the same transaction.
+4. Tax engine: what needs improvement
+This is the most sensitive part of Twelve C. I do not recommend an AI making unreviewed changes to these calculations.
+4.1 Monetary precision
+The Python engine uses Decimal internally, which is the right direction. However, QpdInput, result objects, database schemas and APIs use many floating-point values.
+
+For money and tax calculations, I would move toward:
+- Decimal throughout the Python calculation and persistence layers.
+- PostgreSQL NUMERIC columns for individual monetary fields.
+- A defined rounding policy for every stage.
+- Conversion to display-friendly numbers only at the UI boundary.
+- Explicit tests for rounding, currency conversion and cumulative instalments.
+The current getcontext().prec = 50 also changes the process-wide Decimal context. Prefer local decimal contexts around calculation operations so an unrelated module cannot affect precision assumptions.
+
+This is a careful migration, not a find-and-replace job. Historical calculation records must remain reproducible.
+4.2 Python and TypeScript calculation parity
+This is perhaps the biggest correctness-related engineering improvement.
+
+The browser's preview uses:
+
+phase3-frontend/src/lib/zimraMath.ts
+
+The saved FastAPI calculation uses the Python engine:
+
+phase1-engine/src/zimra_qpd/calculator.py
+
+The Phase 2 backend also contains a copy of the Python engine under:
+
+phase2-backend/engine/zimra_qpd/
+
+That means a tax change can potentially be implemented in one place and missed in another.
+
+I would introduce a permanent calculation parity suite.
+
+For every test case, the same inputs should be sent to the authoritative Python engine and the TypeScript preview. The suite should compare every important output:
+- taxable profit in each currency;
+- adjusted income and deductions;
+- USD/ZiG allocation;
+- tax before and after credits;
+- AIDS levy;
+- cumulative QPD due;
+- previous confirmed payments;
+- withholding credits;
+- current amount payable;
+- future instalment schedule;
+- Section 13C credit and carry-forward.
+The Python engine should be authoritative for the final saved result. The browser can retain instant previews, but the preview must be tested against the authoritative implementation.
+4.3 Tax validation improvements
+I identified several areas that deserve closer attention:
+
+Other tax credit reference: in calculator.py, the direct-engine validation checks whether the reference is empty only when it is not None. A missing None value can pass that particular check. The FastAPI CRUD layer separately checks for a missing reference, so this does not establish that current saved calculations accept unsupported missing references. Nevertheless, the engine itself should enforce its own invariant.
+
+Non-finite input values: reject NaN, positive or negative infinity, and invalid decimal values explicitly. Do this for every money, percentage, exchange-rate and monthly-income field.
+
+Section 13C exchange-rate source: the Python function permits the exchange-rate source to be omitted when the default sentinel is used. A ZiG expenditure claim can therefore pass without a recorded source in that path. The product should decide, with a practitioner, what supporting exchange-rate evidence must be retained, then enforce it consistently.
+
+Section 13C carried-forward balances: the current calculation accepts opening balances with a previous tax year and reference. It does not independently prove that the balance equals the prior-year closing balance. This should become an auditable carry-forward ledger, not a free-form figure that can be entered again and again.
+
+Capital allowances: capital_allowances.py calculates Special Initial Allowance at 25% for qualifying elected assets over four years. The computation does not use the asset category to determine eligibility. The qualifying asset categories, valid election timing, year of acquisition and any applicable restrictions should be independently approved and reflected in the validation rules. Do not let the application infer eligibility from a checkbox alone.
+
+Tax-adjustment helper: tax_adjustments.py should validate all inputs, including finiteness and appropriate sign constraints. Its add-back approach is documented well; preserve its protection against double-counting.
+
+Mutable tax-rule registry: TaxRuleSet is frozen, but its internal mappings can still be mutable. The registry should be immutable at runtime.
+
+Strict tax-year handling: reject invalid or fractional tax-year values rather than relying on integer coercion.
+4.4 Tax-year updates
+The 2026 rule registry is a positive aspect of the system. It holds the quarterly percentages, due dates, tax rates, currency treatment and source information in one place.
+
+The current 2026 QPD4 dates in the code—return by 15 December 2026 and payment by 20 December 2026—are consistent with ZIMRA's 2026 Public Notice 58. The published fixed quarterly amounts for the relevant unregistered trader categories also correspond with the code's Notice 58 values. zimra.co.zw+1
+
+
+However, the current rule registry supports only 2025 and 2026. Keep that fail-closed behaviour.
+
+Finance Bill 2026 (H.B.14) was published in December and proposes changes for 2027. A Finance Bill must not automatically be treated as enacted law. Do not enable 2027 calculations until the relevant legislation and official ZIMRA rules have been confirmed and reviewed. law.co.zw+1
+
+
+I would make tax-rule updates a formal process involving:
+- the source legislation or ZIMRA notice;
+- its publication date;
+- effective date;
+- tax year;
+- official source URL and archived copy;
+- a structured list of changed values;
+- the person who reviewed the changes;
+- the date of approval;
+- regression tests using approved worked examples.
+This is how you avoid a future tax-year update silently changing an existing customer's historical calculation.
+5. Payments, revisions and audit trail
+I would regard this as a major product-development priority.
+
+The current implementation stores actual payments on the QPD calculation itself:
+- actual_usd_paid
+- actual_zig_paid
+- payment_confirmed_at
+That is an improvement over treating calculated amounts as though they were payments. The code explicitly distinguishes a recorded calculation from a genuinely confirmed remittance.
+
+The frontend also contains a mechanism for carrying confirmed payment information over to a revised calculation. Preserve that feature.
+
+But the underlying data design is still limited: a payment confirmation overwrites the two amounts and a timestamp. It is not a separate history of individual transactions.
+
+A professional accounting system should support:
+Feature	Why it matters
+Multiple payments for one QPD	A taxpayer may pay in instalments
+Payment date	The date money was actually remitted
+Payment reference	Helps match the payment to TaRMS/bank evidence
+Payment currency	Avoid mixing USD and ZiG remittances
+Supporting evidence reference	A receipt or official confirmation can be found later
+Reversals and corrections	Mistakes should be corrected without destroying history
+User and timestamp	Establishes who recorded or changed a payment
+Reconciliation	Shows calculation, expected payment, actual remittance and outstanding balance
+There is another risk: the backend uses the latest calculation revision for a quarter when carrying payment information into later quarters. The frontend tries to copy the confirmed payment when a revision is made, but the API does not enforce that as an atomic revision operation. A direct API call or interrupted revision flow could leave the latest record unconfirmed while an older revision contains the payment.
+
+The solution is a separate payment ledger and a controlled calculation-revision process.
+
+Do not automatically delete calculations containing recorded payments. Use superseded, voided or archived states, and retain the audit history. A financial history should not disappear merely because somebody recalculated a quarter.
+6. Database and migration work
+The migration history needs to be fixed before another substantial database change is introduced.
+
+I found two Alembic heads descending from the same earlier revision:
+- 180e8e96641d
+- e41a9f27c8bd
+The migration graph needs a merge revision. More importantly, CI should test the real migration process rather than only creating tables directly from model metadata.
+
+Recommended work:
+1. Create an Alembic merge revision.
+2. Test migration from a completely empty database.
+3. Test upgrading a database created by the previous production schema.
+4. Test rollback procedures where supported.
+5. Check indexes and foreign keys after migrations.
+6. Back up production before applying schema changes.
+7. Test restoration, not just backup creation.
+Other improvements:
+- Replace floating-point database columns used for money with appropriately sized NUMERIC types.
+- Add indexes supporting business, tax-year, quarter and calculation-date lookups.
+- Add pagination to calculation history.
+- Avoid fetching every calculation for a year and filtering in application memory when PostgreSQL can select the latest calculation per quarter.
+- Make monthly-income batch saves transactional, so a partial database failure cannot leave a half-updated year.
+- Document the data-retention policy for study guests and financial records.
+7. Exports: a major area to professionalise
+You currently have more than one implementation of working-paper exports.
+
+The FastAPI implementation uses Python libraries such as openpyxl and ReportLab. The built-in Next.js implementation builds its own workbook XML and also has a separate PDF path.
+
+That means the exported files can evolve differently depending on the API mode.
+
+The hand-built Excel implementation needs particular attention:
+- It builds OOXML formulas as strings.
+- Some formulas are written with a leading =, while others are not.
+- It does not include cached formula values in the generated cells.
+- It substitutes zero for non-finite numeric values rather than reporting invalid output.
+- Business-supplied text should be sanitised for XML-invalid control characters.
+Excel's SpreadsheetML stores formula text in the <f> element and may store a cached value in <v>. The workbook needs to be opened by real spreadsheet software and recalculated to verify the formulas—not merely generated without throwing an error. Microsoft Learn
+
+
+My recommendation:
+- Use one export implementation for the production architecture.
+- Validate the generated workbook with openpyxl and, where possible, LibreOffice or Microsoft Excel.
+- Confirm formulas, sheet names, references, totals, currency treatment and print layout.
+- Test PDFs over multiple pages, long business names and large numbers.
+- Include the tax-rule version and calculation date.
+- Include the source and evidence references used in the calculation.
+- Keep clear disclaimers that the document is an independent working paper, not a ZIMRA-issued return.
+The exports should be good enough for an accountant to retain in a client file, review and trace to the saved calculation.
+8. Performance and maintainability
+The main performance issue is not the arithmetic engine. It is the size and complexity of the application architecture.
+
+Some files are very large, particularly:
+- phase3-frontend/src/app/api/[...path]/route.ts
+- phase3-frontend/src/app/dashboard/[businessId]/new/page.tsx
+- phase3-frontend/src/components/ResultsPanel.tsx
+- phase3-frontend/src/components/ReconciliationPanel.tsx
+- phase3-frontend/src/lib/zimraMath.ts
+- phase3-frontend/src/lib/server/pgAdapter.ts
+The New Calculation page, API catch-all and results components should be broken into smaller units. But do not rewrite the whole frontend just to reduce file length.
+
+Specific improvements:
+
+API performance: paginate history, optimise latest-quarter queries and add database indexes.
+
+Serverless connections: in the alternative Next.js database mode, the PostgreSQL pool can create up to five connections per warm instance. Under load, this can multiply. Use the database provider's pooled connection option and tune pool sizing to the actual deployment.
+
+PDF bundle size: load PDF and spreadsheet-generation libraries only when an export is requested rather than importing all export functionality into the main API route.
+
+Dashboard loading: avoid loading years of history when the user only needs the current year. Load the current year first, with an option to view older records.
+
+Monitoring: track API latency, database query time, export time, errors and frontend page performance. Optimisation should be based on measured bottlenecks rather than guessing.
+9. Frontend and usability: how Twelve C becomes easier
+PR #12 and #13 already improved the calculation flow, results presentation, workpapers navigation and mobile experience. Do not undo those changes.
+
+These are the next usability improvements I would prioritise:
+Feature	What to improve
+First-time setup	Guided business profile and taxpayer classification
+Calculation form	Clearly distinguish blank, zero, actual and estimated values
+Drafts	Save incomplete calculation inputs and restore them after refresh
+Validation	Show an error summary and take the user to the exact field needing attention
+Exchange rate	Show the source, applicable period and rate date
+Withholding	Explain the difference between tax already withheld and a QPD payment
+Tax credits	Explain eligibility, evidence and where the credit enters the tax calculation
+Payments	Make part-paid, fully paid, overpaid and unconfirmed states unmistakable
+History	Provide year filters, quarter filters and a clear revision history
+Dashboard	Show upcoming statutory return and payment dates
+Exports	Show generation date, calculation version and working-paper references
+The monthly income component already has a useful autosave mechanism and a forced flush before calculation submission. Preserve that behaviour.
+
+A separate improvement is automatic saving of the main calculation form as an unsubmitted draft. It must not silently save or represent an incomplete draft as a final calculation.
+
+For accessibility, aim for WCAG 2.2 AA: keyboard operation, screen-reader labels, focus management, visible error states and proper contrast. Mobile form controls should use suitable numeric keyboards and display currency labels clearly.
+10. Testing and release process
+Your current CI has a good base: it runs engine tests, backend tests and frontend checks/builds. But it does not cover enough of the actual production risks.
+
+The most important missing tests are:
+1. Python versus TypeScript calculation parity.
+2. Running the Alembic migration chain against PostgreSQL.
+3. Real end-to-end browser scenarios using Playwright.
+4. TOTP replay, CSRF and refresh-token concurrency.
+5. Payment preservation during revisions.
+6. Excel and PDF opening/validation with actual document software.
+7. Large calculation histories and concurrent-user load.
+8. Keyboard, mobile and screen-reader accessibility.
+The backend tests currently use a SQLite metadata-created schema. That is useful for fast tests but does not prove that the production PostgreSQL migrations work.
+
+The frontend's CI should use npm ci and should run a dedicated type-check and security/dependency scan. The Next.js configuration skips its own build-time ESLint run, but a separate CI lint step exists; keep that CI check mandatory.
+
+Also:
+- phase1-engine/src/zimra_qpd/__init__.py reports version 0.4.0, while pyproject.toml reports 0.5.0.
+- Phase 2 and Phase 3 README documents contain outdated statements about features that have since been implemented.
+- Generated files and diagnostic artifacts should be reviewed and removed from source control where they do not belong.
+- The workflow should make migration checks, parity tests and E2E tests required before production deployment.
+11. What I would preserve
+I would not remove these just for the sake of a cleaner codebase:
+- The tax-year rule registry and its fail-closed behaviour.
+- The distinction between provisional tax estimates and actual remittances.
+- The separation of USD and ZiG amounts.
+- The Notice 58 fixed-QPD treatment.
+- The explicit distinction between a calculation and a confirmed payment.
+- The conservative compliance wording that avoids unsupported penalty or compliance conclusions.
+- The saved input and result snapshots that support reproducibility.
+- The monthly income autosave and flush behaviour.
+- The results and working-paper improvements delivered in PR #13.
+- The separate Phase 4 fiscalisation workstream.
+In particular, do not allow another AI to casually change the tax engine, its historical records or Phase 4. Phase 4's own documentation explicitly protects its separation from the existing QPD application.
+12. My recommended order of execution
+I would not ask another AI to do all of this in one enormous rewrite. That is how a working financial system gets damaged. I would have it tackle the work in controlled stages, each with its own tests and pull request.
+Twelve C improvement roadmap
+1. Stage 1 — Production safety
+   Highest priority
+   Remove OTP logging, fix the migration graph, improve MFA replay protection, CSRF controls, refresh-token concurrency and email delivery. Secure TinyFish usage and protect privileged deployment actions.
+2. Stage 2 — Calculation integrity
+   Highest priority
+   Establish Python as the authoritative calculation engine, build automated Python/TypeScript parity tests, improve monetary precision and strengthen tax-input validation.
+3. Stage 3 — Payments and audit history
+   High priority
+   Introduce a proper payment ledger, controlled revisions, immutable payment history, evidence references and reliable carry-forward reconciliation.
+4. Stage 4 — Exports and records
+   High priority
+   Standardise PDF and Excel generation, verify actual files, improve working-paper traceability and establish reproducible historical calculations.
+5. Stage 5 — Speed and usability
+   Major improvement
+   Optimise database access, pagination and exports; improve onboarding, drafts, validation, dashboard navigation, mobile experience and accessibility.
+6. Stage 6 — Professional product capabilities
+   Strategic expansion
+   Add accountant review workflows, client portfolios, reminders, imports, better forecasting and collaboration once the foundations are proven.
+What should be removed, restricted or adjusted
+Action	Item	Reason
+Remove	OTPs from logs	Authentication secrets must never be logged
+Retire or consolidate	Duplicate Python engine copy	Prevent source drift
+Consolidate	Multiple final calculation paths	Avoid inconsistent saved results
+Retire or formally support	Alternative Next.js API mode	Avoid maintaining an untested second production system
+Restrict	Render deployment endpoint	Administrator-only operation
+Restrict	TinyFish execution	User quotas, approved scope and cost controls
+Replace	Single overwritten payment amount	Use a transaction ledger
+Replace	Floating-point money persistence	Use precise monetary storage
+Replace	Runtime database schema creation	Use controlled migrations
+Correct	Alembic migration heads	Ensure deterministic database upgrades
+Improve	Custom Excel XML generator	Standardise and validate exports
+Update	Old README instructions	Documentation must describe the actual product
+Preserve	Phase 4 fiscalisation isolation	Avoid coupling a separate high-risk workstream to QPD
+13. The big implementation prompt for another AI
+This is the prompt I would give a strong coding AI with GitHub access. It is designed to make the AI behave like a senior engineering team rather than simply start rewriting files.
+MASTER ENGINEERING PROMPT — TWELVE C COMPLETE TECHNICAL HARDENING, IMPROVEMENT AND PRODUCT EXCELLENCE PROGRAMME
+ROLE
+Act as a senior software engineering team consisting of:
+- Principal software architect.
+- Senior Python/FastAPI engineer.
+- Senior Next.js/TypeScript engineer.
+- PostgreSQL database architect.
+- Application security engineer.
+- Financial systems and audit-trail specialist.
+- Software performance engineer.
+- Automated testing and quality assurance engineer.
+- UX/UI product designer.
+- Zimbabwean tax-software domain analyst.
+Your assignment is to take the existing Twelve C application and progressively turn it into a highly reliable, professional, maintainable, secure and easy-to-use Zimbabwean QPD provisional tax platform.
+
+This is an existing working financial application. You are NOT starting a new project.
+
+You must respect its existing working calculations, real user accounts, historical records, existing functionality and production deployment.
+
+Your task is to improve the existing system, not destroy and replace it.
+1. PROJECT INFORMATION AND BASELINE
+GitHub repository:
+
+https://github.com/24kcee-spec/twelve-c
+
+Production website:
+
+https://twelve-c.vercel.app/
+
+Current baseline commit:
+
+fb9138c56f94c702f5ab9ced083b1aa873ad91d3
+
+Current production environment:
+- Next.js frontend deployed on V
+
+Connection interrupted. Waiting for the complete answer

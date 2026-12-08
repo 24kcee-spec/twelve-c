@@ -223,6 +223,7 @@ export interface QpdResultJson {
   return_due_date?: string | null;
   own_taxable_profit_usd?: number;
   own_taxable_profit_zig?: number;
+  rule_version?: string;
 }
 
 export interface QpdStoredInput {
@@ -271,6 +272,31 @@ export interface QpdStoredInput {
   sports_credit_brought_forward_reference?: string | null;
 }
 
+export type CalculationStatus = "active" | "superseded" | "voided";
+
+export interface QpdPaymentCreate {
+  payment_date: string;
+  currency: "USD" | "ZIG";
+  amount: number;
+  reference?: string | null;
+  evidence_reference?: string | null;
+  is_reversal?: boolean;
+}
+
+export interface QpdPaymentOut {
+  id: string;
+  calculation_id: string;
+  business_id: string;
+  payment_date: string;
+  currency: "USD" | "ZIG";
+  amount: number;
+  reference?: string | null;
+  evidence_reference?: string | null;
+  is_reversal: boolean;
+  created_by?: string | null;
+  created_at: string;
+}
+
 export interface QpdCalculationOut {
   id: string;
   business_id: string;
@@ -282,12 +308,18 @@ export interface QpdCalculationOut {
   actual_usd_paid: number | null;
   actual_zig_paid: number | null;
   payment_confirmed_at: string | null;
+  status?: CalculationStatus;
+  superseded_by_id?: string | null;
+  payments?: QpdPaymentOut[];
   created_at: string;
 }
 
 export interface ConfirmActualPaymentRequest {
   actual_usd_paid: number;
   actual_zig_paid: number;
+  payment_date?: string;
+  reference?: string | null;
+  evidence_reference?: string | null;
 }
 
 // --- Capital asset register ---

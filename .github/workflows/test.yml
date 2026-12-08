@@ -11,11 +11,13 @@ permissions:
   contents: read
 
 jobs:
-  phase1-engine:
-    name: Phase 1 calculation engine
+  engine-sync-and-phase1:
+    name: Engine parity & Phase 1 calculation engine
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify Phase 1 and Phase 2 engines are identical
+        run: diff -ru -x "__pycache__" -x "*.pyc" phase1-engine/src/zimra_qpd phase2-backend/engine/zimra_qpd
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -29,7 +31,7 @@ jobs:
         run: python -m pytest -q phase1-engine/tests
 
   phase2-backend:
-    name: Phase 2 API and persistence
+    name: Phase 2 API, migrations & persistence
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -46,11 +48,15 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install -e ./engine
+      - name: Verify Alembic maintains a single head
+        run: |
+          heads=$(python -m alembic heads | wc -l)
+          test "$heads" -eq 1
       - name: Run API tests
         run: python -m pytest -q tests
 
   phase3-frontend:
-    name: Phase 3 frontend logic and production build
+    name: Phase 3 frontend typecheck, unit tests, lint & build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,9 +66,12 @@ jobs:
       - name: Install dependencies
         working-directory: ./phase3-frontend
         run: npm install --no-audit --no-fund
+      - name: Run TypeScript typecheck
+        working-directory: ./phase3-frontend
+        run: npx tsc --noEmit
       - name: Run frontend unit tests
         working-directory: ./phase3-frontend
-        run: npx --yes tsx --test src/lib/*.test.ts src/lib/server/*.test.ts
+        run: npx --yes tsx --tsconfig tsconfig.json --test src/lib/*.test.ts src/lib/server/*.test.ts
       - name: Run ESLint
         working-directory: ./phase3-frontend
         run: npm run lint

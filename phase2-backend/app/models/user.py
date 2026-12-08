@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Uuid, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -25,14 +25,10 @@ class User(Base):
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     # --- Email verification (6-digit code, not a link) ---
-    # Hashed the same way refresh tokens are - the DB never holds a usable
-    # secret. Cleared once verification succeeds.
     verification_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     verification_code_expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    # Wrong-guess counter, reset on every new code. Blocks brute-forcing a
-    # 6-digit code (1,000,000 combos) within its short expiry window.
     verification_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     # --- Password reset (6-digit code, same pattern as email verification) ---
@@ -43,15 +39,10 @@ class User(Base):
     reset_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     # --- MFA (TOTP) ---
-    # mfa_secret is stored only once the user has *confirmed* enrollment (see
-    # /auth/mfa/verify). A secret being generated but never confirmed is kept
-    # in mfa_secret_pending so a half-finished setup can't silently enable MFA.
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    # 255 chars accommodates a Fernet-encrypted token (~140 chars for a 32-char
-    # base32 TOTP secret) with headroom - was String(64) when this held the raw
-    # secret; widened when encryption-at-rest was added.
     mfa_secret: Mapped[str | None] = mapped_column(String(255), nullable=True)
     mfa_secret_pending: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    mfa_last_totp_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
