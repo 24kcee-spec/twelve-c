@@ -17,7 +17,22 @@ class Settings(BaseSettings):
 
     # Postgres
     database_url: str
-    database_url_sync: str
+    database_url_sync: str | None = None
+
+    @property
+    def effective_database_url_sync(self) -> str:
+        raw = (self.database_url_sync or "").strip()
+        if not raw:
+            raw = self.database_url.strip()
+        if raw.startswith("sqlite+aiosqlite://"):
+            return "sqlite://" + raw[len("sqlite+aiosqlite://") :]
+        if raw.startswith("postgres://"):
+            return "postgresql://" + raw[len("postgres://") :]
+        if raw.startswith("postgresql+asyncpg://"):
+            return "postgresql://" + raw[len("postgresql+asyncpg://") :]
+        if raw.startswith("postgresql+psycopg://"):
+            return "postgresql://" + raw[len("postgresql+psycopg://") :]
+        return raw
 
     # JWT
     jwt_secret_key: str

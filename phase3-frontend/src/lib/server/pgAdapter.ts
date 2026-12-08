@@ -204,6 +204,54 @@ export async function ensurePgSchema(): Promise<boolean> {
         CREATE INDEX IF NOT EXISTS ix_app_qpd_payments_biz_date
           ON app_qpd_payments (business_id, payment_date);
 
+        INSERT INTO app_qpd_payments (
+          id, calculation_id, business_id, payment_date, currency, amount,
+          reference, evidence_reference, is_reversal, created_by, created_at
+        )
+        SELECT
+          c.id || '-usd-migrated',
+          c.id,
+          c.business_id,
+          SUBSTRING(COALESCE(c.payment_confirmed_at, c.created_at) FROM 1 FOR 10),
+          'USD',
+          c.actual_usd_paid,
+          'Migrated confirmed payment',
+          NULL,
+          FALSE,
+          NULL,
+          COALESCE(c.payment_confirmed_at, c.created_at)
+        FROM app_qpd_calculations c
+        WHERE c.payment_confirmed_at IS NOT NULL
+          AND COALESCE(c.actual_usd_paid, 0) > 0
+          AND NOT EXISTS (
+            SELECT 1 FROM app_qpd_payments p WHERE p.calculation_id = c.id AND p.currency = 'USD'
+          )
+        ON CONFLICT (id) DO NOTHING;
+
+        INSERT INTO app_qpd_payments (
+          id, calculation_id, business_id, payment_date, currency, amount,
+          reference, evidence_reference, is_reversal, created_by, created_at
+        )
+        SELECT
+          c.id || '-zig-migrated',
+          c.id,
+          c.business_id,
+          SUBSTRING(COALESCE(c.payment_confirmed_at, c.created_at) FROM 1 FOR 10),
+          'ZIG',
+          c.actual_zig_paid,
+          'Migrated confirmed payment',
+          NULL,
+          FALSE,
+          NULL,
+          COALESCE(c.payment_confirmed_at, c.created_at)
+        FROM app_qpd_calculations c
+        WHERE c.payment_confirmed_at IS NOT NULL
+          AND COALESCE(c.actual_zig_paid, 0) > 0
+          AND NOT EXISTS (
+            SELECT 1 FROM app_qpd_payments p WHERE p.calculation_id = c.id AND p.currency = 'ZIG'
+          )
+        ON CONFLICT (id) DO NOTHING;
+
         CREATE TABLE IF NOT EXISTS app_capital_assets (
           id TEXT PRIMARY KEY,
           user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,

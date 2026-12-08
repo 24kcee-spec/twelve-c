@@ -45,8 +45,12 @@ from app.config import get_settings
 FOREIGN_KEYS: list[tuple[str, str, str, str]] = [
     ("businesses", "owner_id", "users", "id"),
     ("refresh_tokens", "user_id", "users", "id"),
+    ("consumed_mfa_challenges", "user_id", "users", "id"),
     ("qpd_calculations", "business_id", "businesses", "id"),
+    ("qpd_payments", "calculation_id", "qpd_calculations", "id"),
+    ("qpd_payments", "business_id", "businesses", "id"),
     ("capital_assets", "business_id", "businesses", "id"),
+    ("monthly_income_entries", "business_id", "businesses", "id"),
 ]
 
 FIND_CONSTRAINT_SQL = text(
@@ -73,7 +77,7 @@ FIND_CONSTRAINT_SQL = text(
 
 def main() -> int:
     settings = get_settings()
-    engine = create_engine(settings.database_url_sync)
+    engine = create_engine(settings.effective_database_url_sync)
 
     fixed, already_ok, missing = [], [], []
 
