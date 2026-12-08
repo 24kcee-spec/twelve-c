@@ -170,6 +170,7 @@ export function NavigationDrawer({
   currentBusinessId,
   activeBusinessView,
   onLogout,
+  showAccountControls = false,
 }: {
   id: string;
   open: boolean;
@@ -181,6 +182,7 @@ export function NavigationDrawer({
   currentBusinessId?: string | null;
   activeBusinessView?: BusinessView;
   onLogout?: () => void;
+  showAccountControls?: boolean;
 }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const isStudyGuest = user?.is_study_guest === true;
@@ -396,9 +398,18 @@ export function NavigationDrawer({
             />
           </div>
 
-          {!user && (
+          {(!user || showAccountControls) && (
             <div className="mt-3 border-t border-line pt-2">
-              <DrawerSectionHeading>Preferences &amp; legal</DrawerSectionHeading>
+              <DrawerSectionHeading>{user ? "Account & legal" : "Preferences & legal"}</DrawerSectionHeading>
+              {user && !isStudyGuest && (
+                <DrawerNavLink
+                  href="/account"
+                  label="Account & security"
+                  description="Two-factor authentication & credentials"
+                  active={isRouteActive(pathname, "/account")}
+                  onNavigate={onClose}
+                />
+              )}
               <DrawerThemeSelector />
               <DrawerNavLink
                 href="/legal/disclaimer"
