@@ -228,3 +228,19 @@ test("getQuarterReconciliationStatus treats zero-due unconfirmed and zero-due co
 });
 
 
+
+test("getQuarterReconciliationStatus treats an overpayment as settled with no negative balance", () => {
+  const overpaid = getQuarterReconciliationStatus({
+    hasCalculation: true,
+    netDueUsd: 500,
+    netDueZig: 200,
+    actualUsdPaid: 550,
+    actualZigPaid: 250,
+    paymentConfirmedAt: "2026-03-25T10:00:00Z",
+  });
+
+  assert.equal(overpaid.status, "paid");
+  assert.equal(overpaid.confirmed, true);
+  assert.equal(overpaid.remainingUsd, 0);
+  assert.equal(overpaid.remainingZig, 0);
+});

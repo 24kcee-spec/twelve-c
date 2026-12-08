@@ -175,19 +175,24 @@ export function PaymentTracker({
 
   return (
     <form onSubmit={save} className="border-b border-ink/15 bg-paper/60 px-4 py-4 sm:px-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="text-sm font-semibold text-ink">
-            What you paid &middot; {calculation.quarter_label || `Q${calculation.quarter}`}
-          </span>
-          <span className={`rounded px-2 py-0.5 font-mono text-[11px] font-medium ${statusChip.className}`}>
-            {statusChip.text}
-          </span>
-          {zigOnlyQuarter && (
-            <span className="rounded border border-zig/30 bg-zig-soft px-2 py-0.5 font-mono text-[10px] font-medium text-zig">
-              100% ZiG (Par. 1B)
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-sm font-semibold text-ink">
+              Record payment made to ZIMRA · {calculation.quarter_label || `Q${calculation.quarter}`}
             </span>
-          )}
+            <span className={`rounded px-2 py-0.5 font-mono text-[11px] font-medium ${statusChip.className}`}>
+              {statusChip.text}
+            </span>
+            {zigOnlyQuarter && (
+              <span className="rounded border border-zig/30 bg-zig-soft px-2 py-0.5 font-mono text-[10px] font-medium text-zig">
+                100% ZiG (Par. 1B)
+              </span>
+            )}
+          </div>
+          <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-ink-faint">
+            Enter only amounts already remitted. Saving records the actual payment and carries the confirmed amount into later QPD calculations.
+          </p>
         </div>
         <div className="flex items-center gap-3 text-xs text-ink-faint">
           <span>

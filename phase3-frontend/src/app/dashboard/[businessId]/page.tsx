@@ -485,8 +485,13 @@ function BusinessContent({ businessId }: { businessId: string }) {
                     >
                       Revise QPD
                     </Link>
-                    <Button variant="secondary" type="button" onClick={() => downloadTaxSummaryPdf(business, selected)}>
-                      Download PDF
+                    <Button
+                      variant="secondary"
+                      type="button"
+                      onClick={() => downloadTaxSummaryPdf(business, selected)}
+                      aria-label={`Download QPD${selected.quarter} quarter summary as PDF`}
+                    >
+                      QPD summary (PDF)
                     </Button>
                     <Button
                       variant="secondary"
@@ -494,7 +499,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
                       onClick={handleDownloadOverviewExcel}
                       disabled={downloadingExcel}
                     >
-                      {downloadingExcel ? "Preparing\u2026" : "Working papers (.xlsx)"}
+                      {downloadingExcel ? "Preparing\u2026" : "Annual working papers (Excel)"}
                     </Button>
                     {confirmingDeleteCalcId === selected.id ? (
                       <div className="flex items-center gap-2 rounded-md bg-danger-soft px-2.5 py-1.5">
