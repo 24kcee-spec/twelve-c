@@ -164,6 +164,7 @@ export function PublicHeader() {
         pathname={pathname}
         user={user}
         onLogout={user ? onLogout : undefined}
+        showAccountControls
       />
     </>
   );
