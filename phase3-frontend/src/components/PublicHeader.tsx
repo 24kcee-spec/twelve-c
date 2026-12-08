@@ -88,7 +88,7 @@ export function PublicHeader() {
                 aria-current={isRouteActive(pathname, "/study") ? "page" : undefined}
                 className="inline-flex h-16 items-center whitespace-nowrap border-b-2 border-transparent px-1 text-sm font-semibold text-usd transition-colors duration-150 hover:border-usd"
               >
-                Try without an account
+                Research study access
               </Link>
             )}
             <Dropdown
