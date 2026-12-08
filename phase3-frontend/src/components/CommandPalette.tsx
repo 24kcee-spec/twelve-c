@@ -230,11 +230,6 @@ export function CommandPalette({
           router.push("/learn");
           return;
         }
-        if (keyLower === "p") {
-          event.preventDefault();
-          router.push("/integrations");
-          return;
-        }
         if (keyLower === "a" && !isStudyGuest) {
           event.preventDefault();
           router.push("/account");
@@ -423,7 +418,7 @@ export function CommandPalette({
           <div className="hidden items-center gap-3 sm:flex">
             <span>G then D · Dashboard</span>
             <span>G then H · How it works</span>
-            <span>⌘K · Toggle</span>
+            <span>Ctrl/⌘ K · Toggle</span>
           </div>
         </div>
       </div>
