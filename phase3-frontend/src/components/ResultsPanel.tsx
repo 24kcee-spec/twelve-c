@@ -422,7 +422,7 @@ export function ResultsPanel({
             )}
             <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">
               {confirmed && paymentConfirmedAt
-                ? "Confirmed on " + new Date(paymentConfirmedAt).toLocaleDateString("en-ZW", { day: "numeric", month: "short", year: "numeric" }) + "."
+                ? "Recorded on " + new Date(paymentConfirmedAt).toLocaleDateString("en-ZW", { day: "numeric", month: "short", year: "numeric" }) + "."
                 : "No current-quarter payment has been confirmed."}
             </p>
           </article>
@@ -472,7 +472,7 @@ export function ResultsPanel({
             Exchange rate applied: 1 USD = {exchangeRate} ZiG
           </p>
         )}
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Cumulative QPD target progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, isNotice58 ? result.quarter * 25 : result.cumulative_percentage * 100)}>
+        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-label={isNotice58 ? "Public Notice 58 quarter progress" : "Cumulative QPD target progress"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, isNotice58 ? result.quarter * 25 : result.cumulative_percentage * 100)}>
           <div
             className="h-full rounded-full bg-ink"
             style={{
