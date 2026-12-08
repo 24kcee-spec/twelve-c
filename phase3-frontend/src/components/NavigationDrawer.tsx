@@ -10,7 +10,6 @@ import {
   isRouteActive,
 } from "@/lib/navigation";
 import { Business, UserOut } from "@/lib/types";
-import { SearchIcon } from "@/components/CommandPalette";
 
 function initialsFromEmail(email: string): string {
   const name = email.split("@")[0] ?? email;
@@ -171,7 +170,6 @@ export function NavigationDrawer({
   currentBusinessId,
   activeBusinessView,
   onLogout,
-  onOpenSearch,
 }: {
   id: string;
   open: boolean;
@@ -183,7 +181,6 @@ export function NavigationDrawer({
   currentBusinessId?: string | null;
   activeBusinessView?: BusinessView;
   onLogout?: () => void;
-  onOpenSearch?: () => void;
 }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const isStudyGuest = user?.is_study_guest === true;
@@ -264,25 +261,6 @@ export function NavigationDrawer({
             </div>
           )}
 
-          {onOpenSearch && (
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenSearch();
-              }}
-              className="mb-3 flex h-10 w-full items-center justify-between gap-2 rounded-md border border-line bg-paper/80 px-3 text-sm text-ink-soft transition duration-150 hover:border-seal hover:bg-seal-soft hover:text-ink"
-            >
-              <span className="flex items-center gap-2 font-medium">
-                <SearchIcon size={15} />
-                <span>Quick search</span>
-              </span>
-              <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-ink-faint">
-                ⌘K
-              </kbd>
-            </button>
-          )}
-
           {user ? (
             <div className="space-y-1">
               <DrawerSectionHeading>Workspace</DrawerSectionHeading>
@@ -293,14 +271,6 @@ export function NavigationDrawer({
                 active={pathname === "/dashboard"}
                 onNavigate={onClose}
               />
-              <DrawerNavLink
-                href="/integrations"
-                label="Plugins & Integrations"
-                description="Vercel, Render, Neon & TinyFish"
-                active={isRouteActive(pathname, "/integrations")}
-                onNavigate={onClose}
-              />
-
               {currentBusinessId && (
                 <div className="mt-2 border-t border-line pt-2">
                   <DrawerSectionHeading>
@@ -339,7 +309,7 @@ export function NavigationDrawer({
               )}
 
               {businesses !== undefined && (
-                <div className="mt-2 border-t border-line pt-2">
+                <div className="mt-2 border-t border-line pt-2 sm:hidden">
                   <DrawerSectionHeading>Switch business</DrawerSectionHeading>
                   {businesses === null && (
                     <p className="px-3 py-2 text-xs text-ink-faint">Loading businesses…</p>
@@ -385,8 +355,8 @@ export function NavigationDrawer({
               />
               <DrawerNavLink
                 href="/study"
-                label="Try without an account"
-                description="Open full calculator immediately"
+                label="Research study access"
+                description="Anonymous evaluation · fictional data only"
                 active={isRouteActive(pathname, "/study")}
                 accent
                 onNavigate={onClose}
@@ -426,37 +396,30 @@ export function NavigationDrawer({
             />
           </div>
 
-          <div className="mt-3 border-t border-line pt-2">
-            <DrawerSectionHeading>Account &amp; Governance</DrawerSectionHeading>
-            {user && !isStudyGuest && (
+          {!user && (
+            <div className="mt-3 border-t border-line pt-2">
+              <DrawerSectionHeading>Preferences &amp; legal</DrawerSectionHeading>
+              <DrawerThemeSelector />
               <DrawerNavLink
-                href="/account"
-                label="Account & security"
-                description="Two-factor authentication & credentials"
-                active={isRouteActive(pathname, "/account")}
+                href="/legal/disclaimer"
+                label="Disclaimer"
+                active={isRouteActive(pathname, "/legal/disclaimer")}
                 onNavigate={onClose}
               />
-            )}
-            <DrawerThemeSelector />
-            <DrawerNavLink
-              href="/legal/disclaimer"
-              label="Disclaimer"
-              active={isRouteActive(pathname, "/legal/disclaimer")}
-              onNavigate={onClose}
-            />
-            <DrawerNavLink
-              href="/legal/privacy-policy"
-              label="Privacy Policy"
-              active={isRouteActive(pathname, "/legal/privacy-policy")}
-              onNavigate={onClose}
-            />
-            <DrawerNavLink
-              href="/legal/terms-of-service"
-              label="Terms of Service"
-              active={isRouteActive(pathname, "/legal/terms-of-service")}
-              onNavigate={onClose}
-            />
-          </div>
+              <DrawerNavLink
+                href="/legal/privacy-policy"
+                label="Privacy Policy"
+                active={isRouteActive(pathname, "/legal/privacy-policy")}
+                onNavigate={onClose}
+              />
+              <DrawerNavLink
+                href="/legal/terms-of-service"
+                label="Terms of Service"
+                active={isRouteActive(pathname, "/legal/terms-of-service")}
+                onNavigate={onClose}
+              />
+            </div>
+          )}
         </div>
 
         {user && onLogout && (
