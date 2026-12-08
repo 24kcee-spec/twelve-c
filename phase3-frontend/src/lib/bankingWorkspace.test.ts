@@ -150,6 +150,8 @@ test("buildCommandActions and filterCommandActions rank business & reconciliatio
   const defaultList = filterCommandActions(actions, "");
   assert.ok(defaultList.some((a) => a.id === "nav-account"));
   assert.ok(defaultList.some((a) => a.id === "current-new-b1"));
+  assert.ok(!actions.some((a) => a.id === "nav-integrations"));
+  assert.equal(filterCommandActions(actions, "vercel").length, 0);
 
   const reconMatches = filterCommandActions(actions, "kwekwe");
   assert.equal(reconMatches.length, 3);
