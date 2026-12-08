@@ -644,9 +644,37 @@ function DashboardContent() {
 
           {businesses?.length === 0 && (
             <Card className="mt-3">
-              <p className="text-sm text-ink-soft">
-                No businesses yet. Add one above to run your first QPD calculation.
-              </p>
+              <div className="flex flex-col gap-4">
+                <div>
+                  <p className="font-display text-lg text-ink">Start with your first business</p>
+                  <p className="mt-1 max-w-2xl text-sm leading-relaxed text-ink-soft">
+                    Use <strong className="text-ink">Add a business</strong> above to create its profile.
+                    You can begin with the name and add tax defaults now or later.
+                  </p>
+                </div>
+                <ol className="grid gap-3 border-t border-line pt-4 sm:grid-cols-3">
+                  <li>
+                    <span className="font-mono text-xs text-usd">01</span>
+                    <p className="mt-1 text-sm font-semibold text-ink">Create the business</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-ink-faint">Set up the entity and its tax profile</p>
+                  </li>
+                  <li>
+                    <span className="font-mono text-xs text-usd">02</span>
+                    <p className="mt-1 text-sm font-semibold text-ink">Enter quarterly figures</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-ink-faint">Add sales, deductions and relevant assets</p>
+                  </li>
+                  <li>
+                    <span className="font-mono text-xs text-usd">03</span>
+                    <p className="mt-1 text-sm font-semibold text-ink">Review and export</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-ink-faint">Check the QPD schedule and save working papers</p>
+                  </li>
+                </ol>
+                <div className="border-t border-line pt-3">
+                  <Link href="/tutorial" className="text-sm font-medium text-usd underline-offset-4 hover:underline">
+                    See how Twelve C calculates QPDs →
+                  </Link>
+                </div>
+              </div>
             </Card>
           )}
 

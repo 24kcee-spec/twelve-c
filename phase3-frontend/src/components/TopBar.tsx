@@ -58,14 +58,6 @@ function BookIcon() {
   );
 }
 
-function PlugIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
-    </svg>
-  );
-}
-
 function SunIcon() {
   return (
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -315,49 +307,46 @@ function TopBarInner() {
               >
                 Dashboard
               </Link>
-              <Link
-                href="/tutorial"
-                aria-current={isRouteActive(pathname, "/tutorial") ? "page" : undefined}
-                className={desktopTopNavClass(isRouteActive(pathname, "/tutorial"))}
+              <Dropdown
+                align="left"
+                ariaLabel="Help and guidance"
+                trigger={({ open }) => {
+                  const active = open || isRouteActive(pathname, "/tutorial") || isRouteActive(pathname, "/learn");
+                  return (
+                    <span className={`${desktopTopNavClass(active)} gap-1.5`}>
+                      Help &amp; guides
+                      <ChevronDown open={open} />
+                    </span>
+                  );
+                }}
               >
-                How it works
-              </Link>
-              <Link
-                href="/learn"
-                aria-current={isRouteActive(pathname, "/learn") ? "page" : undefined}
-                className={desktopTopNavClass(isRouteActive(pathname, "/learn"))}
-              >
-                Tax guide
-              </Link>
-              <Link
-                href="/integrations"
-                aria-current={isRouteActive(pathname, "/integrations") ? "page" : undefined}
-                className={desktopTopNavClass(isRouteActive(pathname, "/integrations"))}
-              >
-                Integrations
-              </Link>
-              {!isStudyGuest && (
-                <Link
-                  href="/account"
-                  aria-current={isRouteActive(pathname, "/account") ? "page" : undefined}
-                  className={desktopTopNavClass(isRouteActive(pathname, "/account"))}
-                >
-                  Account
-                </Link>
-              )}
+                <DropdownLabel>Guides &amp; reference</DropdownLabel>
+                <DropdownItem href="/tutorial">
+                  <span className="flex items-center gap-2.5">
+                    <HelpIcon />
+                    How Twelve C works
+                  </span>
+                </DropdownItem>
+                <DropdownItem href="/learn">
+                  <span className="flex items-center gap-2.5">
+                    <BookIcon />
+                    Zimbabwe tax guide
+                  </span>
+                </DropdownItem>
+              </Dropdown>
             </nav>
 
             <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}
-                aria-label="Quick search (⌘K)"
+                aria-label="Quick search (Ctrl or Command + K)"
                 className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-line bg-surface text-sm font-medium text-ink-soft transition duration-150 hover:border-ink/30 hover:bg-surface-2 hover:text-ink sm:w-auto sm:px-3"
               >
                 <SearchIcon size={15} />
                 <span className="hidden sm:inline">Search</span>
                 <kbd className="hidden rounded border border-line bg-paper px-1.5 py-0.5 font-mono text-[11px] font-normal text-ink-faint md:inline-block">
-                  ⌘K
+                  Ctrl/⌘ K
                 </kbd>
               </button>
 
@@ -400,24 +389,6 @@ function TopBarInner() {
                     </span>
                   </DropdownItem>
                 )}
-                <DropdownItem href="/integrations">
-                  <span className="flex items-center gap-2.5">
-                    <PlugIcon />
-                    Plugins &amp; Integrations
-                  </span>
-                </DropdownItem>
-                <DropdownItem href="/tutorial">
-                  <span className="flex items-center gap-2.5">
-                    <HelpIcon />
-                    How Twelve C works
-                  </span>
-                </DropdownItem>
-                <DropdownItem href="/learn">
-                  <span className="flex items-center gap-2.5">
-                    <BookIcon />
-                    Know your taxes
-                  </span>
-                </DropdownItem>
                 <ThemeToggle />
                 <DropdownDivider />
                 <LegalSubmenu />
@@ -454,7 +425,6 @@ function TopBarInner() {
         currentBusinessId={currentBusinessId}
         activeBusinessView={activeBusinessView}
         onLogout={onLogout}
-        onOpenSearch={() => setPaletteOpen(true)}
       />
 
       <CommandPalette
