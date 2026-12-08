@@ -1964,7 +1964,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
             </div>
           </form>
 
-          <aside className="hidden lg:sticky lg:top-20 lg:block">
+          <aside className="hidden lg:sticky lg:top-28 lg:block">
             <LiveQpdPreview
               preview={livePreview}
               usdSales={usdSales}
