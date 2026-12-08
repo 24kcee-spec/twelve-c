@@ -333,6 +333,7 @@ export function ReconciliationPanel({
     .map((q) => q.quarter_label || `Q${q.quarter}`);
 
   const calculatedQuarters = data.quarters.filter((q) => q.has_calculation);
+  const confirmedQuarterCount = calculatedQuarters.filter((q) => Boolean(q.payment_confirmed_at)).length;
   const isAllNotice58 =
     calculatedQuarters.length > 0 &&
     calculatedQuarters.every((q) => q.rule_mode === "notice58_fixed_quarterly");
@@ -388,7 +389,7 @@ export function ReconciliationPanel({
   return (
     <div className="border border-ink/15 bg-surface">
       {/* Top summary strip synced with payments */}
-      <div className="grid grid-cols-1 divide-y divide-line border-b border-ink/15 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      <div className="grid grid-cols-2 divide-x divide-y divide-line border-b border-ink/15 sm:grid-cols-4 sm:divide-y-0">
         <div className="px-4 py-3.5 sm:px-5">
           <div className="text-xs text-ink-faint">Confirmed paid ({taxYear})</div>
           <div className="mt-1 font-display text-xl font-medium tabular-nums text-seal">
@@ -427,6 +428,11 @@ export function ReconciliationPanel({
           <div className="font-mono text-xs tabular-nums text-ink-soft">
             {isAllNotice58 ? "4 fixed USD QPDs" : money(data.zig?.reference_tax ?? 0, "ZIG")}
           </div>
+        </div>
+        <div className="px-4 py-3.5 sm:px-5">
+          <div className="text-xs text-ink-faint">Payments recorded</div>
+          <div className="mt-1 font-display text-xl font-medium tabular-nums text-ink">{confirmedQuarterCount} / {calculatedQuarters.length}</div>
+          <div className="font-mono text-xs text-ink-soft">calculated quarters confirmed</div>
         </div>
       </div>
 
@@ -664,6 +670,7 @@ export function ReconciliationPanel({
         {/* Desktop table */}
         <div className="mt-4 hidden overflow-x-auto md:block">
           <table className="w-full min-w-[680px] border-collapse text-sm">
+            <caption className="sr-only">Quarter-by-quarter provisional tax reconciliation for {taxYear}, including amounts due, actual payments and remaining balances.</caption>
             <thead>
               <tr className="border-b border-line text-left font-mono text-[10px] tracking-wide text-ink-faint">
                 <th className="py-2 pr-3 font-medium">QUARTER</th>

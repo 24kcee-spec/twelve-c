@@ -9,6 +9,7 @@ import { TopBar } from "@/components/TopBar";
 import { PageBreadcrumb } from "@/components/PageBreadcrumb";
 import { CurrencyPairInput } from "@/components/CurrencyPairInput";
 import { LiveQpdPreview } from "@/components/LiveQpdPreview";
+import { InPageNavigation } from "@/components/InPageNavigation";
 import { MonthlyIncomeCalculator, MonthlyIncomeHandle } from "@/components/MonthlyIncomeCalculator";
 import { Button, Card, ErrorNote, Eyebrow, Field } from "@/components/ui";
 import { api, extractApiErrorMessage } from "@/lib/api";
@@ -53,22 +54,29 @@ function parseNumericDraft(raw: string): { valid: boolean; value: number; messag
 }
 
 function SectionCard({
+  id,
   eyebrow,
   badge,
+  description,
   children,
 }: {
+  id?: string;
   eyebrow: string;
   badge?: React.ReactNode;
+  description?: string;
   children: React.ReactNode;
 }) {
   return (
-    <Card letterhead>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Eyebrow>{eyebrow}</Eyebrow>
-        {badge}
-      </div>
-      <div className="mt-4 space-y-4">{children}</div>
-    </Card>
+    <div id={id} className={id ? "scroll-mt-28" : undefined}>
+      <Card letterhead>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Eyebrow>{eyebrow}</Eyebrow>
+          {badge}
+        </div>
+        {description && <p className="mt-2 text-xs leading-relaxed text-ink-faint">{description}</p>}
+        <div className="mt-4 space-y-4">{children}</div>
+      </Card>
+    </div>
   );
 }
 
@@ -926,7 +934,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   return (
     <main className="min-h-screen bg-paper">
       <TopBar />
-      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-5xl px-4 pb-28 pt-8 sm:px-6 sm:pb-28 sm:pt-10 lg:pb-10">
         <PageBreadcrumb
           backHref={`/dashboard/${businessId}`}
           backLabel={business ? `Back to ${business.name}` : "Back to business"}
@@ -1008,10 +1016,32 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
           </div>
         )}
 
-        <div className="mt-8 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-          <form onSubmit={runCalculation} className="space-y-5">
+        {isNotice58 ? (
+          <InPageNavigation sections={[{ id: "period", label: "Period" }, { id: "optional-records", label: "Optional records" }]} />
+        ) : (
+          <InPageNavigation
+            sections={[
+              { id: "period", label: "Period" },
+              { id: "exchange-rate", label: "Exchange rate" },
+              { id: "income", label: "Income" },
+              { id: "deductions", label: "Deductions" },
+              { id: "credits", label: "Tax credits" },
+              { id: "withholding", label: "Withholding" },
+              { id: "adjustments", label: "Adjustments" },
+            ]}
+          />
+        )}
+        {blockingReason && !error && (
+          <div role="status" className="mt-3 rounded-md border border-zig/30 bg-zig-soft px-3 py-2.5 text-xs text-ink-soft">
+            <span className="font-semibold text-ink">Before you calculate: </span>{blockingReason}
+          </div>
+        )}
+        <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <form id="qpd-calculation-form" onSubmit={runCalculation} className="space-y-5">
             <SectionCard
+              id="period"
               eyebrow="Period"
+              description="Select the tax year and quarter first. Twelve C uses the selected statutory instalment and carries forward confirmed payments."
               badge={
                 !isNotice58 ? (
                   <span className="rounded border border-line bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-ink-soft">
@@ -1133,7 +1163,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
             {/* Prominent Exchange Rate Header Card */}
             {!isNotice58 && (
               <SectionCard
+                id="exchange-rate"
                 eyebrow="Exchange rate"
+                description="Enter the official quarterly average rate applicable to this period. The calculation uses this rate for its currency rules; it does not substitute a live market quote."
                 badge={
                   <span className="font-mono text-xs text-ink-soft">
                     {exchangeRate ? `1 USD = ${exchangeRate} ZiG` : "Rate required"}
@@ -1180,16 +1212,17 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
             )}
 
             {isNotice58 && (
-              <Card>
-                <button
-                  type="button"
-                  onClick={() => setShowNotice58Optional((v) => !v)}
-                  className="flex w-full items-center justify-between text-left text-xs font-medium text-ink-soft hover:text-ink"
-                >
-                  <span>Optional sales, deductions &amp; exchange rate records (not used for Notice 58 tax)</span>
-                  <span className="text-usd">{showNotice58Optional ? "Hide" : "Show"}</span>
-                </button>
-              </Card>
+              <div id="optional-records" className="scroll-mt-28">
+                <Card>
+                  <button type="button" aria-expanded={showNotice58Optional} onClick={() => setShowNotice58Optional((v) => !v)} className="flex w-full items-center justify-between text-left text-xs font-medium text-ink-soft hover:text-ink">
+                    <span>Optional sales, deductions &amp; exchange rate records (not used for Notice 58 tax)</span>
+                    <span className="text-usd">{showNotice58Optional ? "Hide" : "Show"}</span>
+                  </button>
+                </Card>
+                <div className="mt-4 lg:hidden">
+                  <LiveQpdPreview compact preview={livePreview} usdSales={usdSales} zigSales={zigSales} totalDeductionsUsd={totalDeductionsUsd} totalDeductionsZig={totalDeductionsZig} exchangeRate={effectiveExchangeRate} taxYear={taxYear} quarter={quarter} />
+                </div>
+              </div>
             )}
 
             {(!isNotice58 || showNotice58Optional) && (
@@ -1217,7 +1250,11 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                   </SectionCard>
                 )}
 
-                <SectionCard eyebrow="Income">
+                <SectionCard
+                  id="income"
+                  eyebrow="Income"
+                  description="Enter sales in the currency in which they were earned. Use the monthly schedule or enter the annualised totals directly."
+                >
                   <MonthlyIncomeCalculator
                     ref={incomeRef}
                     onBlockedChange={setIncomeBlocked}
@@ -1277,8 +1314,16 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                     monthly breakdown above, or enter directly in manual mode.
                   </p>
                 </SectionCard>
-
-                <SectionCard eyebrow="Deductions &amp; Capital Allowances">
+                {!isNotice58 && (
+                  <div className="lg:hidden">
+                    <LiveQpdPreview compact preview={livePreview} usdSales={usdSales} zigSales={zigSales} totalDeductionsUsd={totalDeductionsUsd} totalDeductionsZig={totalDeductionsZig} exchangeRate={effectiveExchangeRate} taxYear={taxYear} quarter={quarter} />
+                  </div>
+                )}
+                <SectionCard
+                  id="deductions"
+                  eyebrow="Deductions &amp; Capital Allowances"
+                  description="Record allowable business costs in their original currency. Use the asset register for qualifying capital allowances and retain supporting records."
+                >
                   <div className="rounded-md border border-line bg-paper/30 px-3">
                     <CurrencyPairInput
                       label="Cost of sales"
@@ -1330,6 +1375,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                 {/* Pre-Levy Tax Credits & Section 13C */}
                 {!isNotice58 && (
                   <SectionCard
+                    id="credits"
                     eyebrow="Pre-levy tax credits &amp; Section 13C"
                     badge={
                       taxYear >= 2026 ? (
@@ -1696,6 +1742,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                 {/* Post-Levy Withholding Tax Prepayments */}
                 {!isNotice58 && (
                   <SectionCard
+                    id="withholding"
                     eyebrow="Withholding tax prepayments"
                     badge={
                       <span className="font-mono text-[10px] text-ink-faint">
@@ -1758,7 +1805,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                   </SectionCard>
                 )}
 
-                <SectionCard eyebrow="Assessed losses &amp; tax adjustments">
+                <SectionCard id="adjustments" eyebrow="Assessed losses &amp; tax adjustments">
                   <button
                     type="button"
                     onClick={() => setShowAdjustments((v) => !v)}
@@ -1873,20 +1920,6 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
               </>
             )}
 
-            <div className="lg:hidden">
-              <LiveQpdPreview
-                compact
-                preview={livePreview}
-                usdSales={usdSales}
-                zigSales={zigSales}
-                totalDeductionsUsd={totalDeductionsUsd}
-                totalDeductionsZig={totalDeductionsZig}
-                exchangeRate={effectiveExchangeRate}
-                taxYear={taxYear}
-                quarter={quarter}
-              />
-            </div>
-
             {revisingCalc && revisingCalc.payment_confirmed_at !== null && (
               <Card className="border-line bg-surface-2/50 py-4">
                 <label className="flex cursor-pointer items-start gap-3 text-sm">
@@ -1920,8 +1953,8 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
               <p className="text-right text-xs text-danger">{blockingReason}</p>
             )}
 
-            <div className="flex items-center justify-end gap-3 pt-1">
-              <Button type="submit" variant="primary" disabled={calculating || !canSubmit}>
+            <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-end gap-3 border-t border-line bg-paper/95 px-4 py-3 backdrop-blur lg:static lg:z-auto lg:border-0 lg:bg-transparent lg:px-0 lg:py-0 lg:backdrop-blur-0">
+              <Button type="submit" variant="primary" disabled={calculating || !canSubmit} className="w-full sm:w-auto">
                 {calculating
                   ? "Saving\u2026"
                   : revisingCalc

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Button, Card, Eyebrow, SectionHeading } from "@/components/ui";
 import { PublicHeader } from "@/components/PublicHeader";
 import { ContextualBackNav } from "@/components/PageBreadcrumb";
+import { InPageNavigation } from "@/components/InPageNavigation";
 
 export const metadata = { title: "Know Your Taxes | Twelve C" };
 
@@ -108,20 +109,10 @@ export default function LearnPage() {
           when.
         </p>
 
-        <nav aria-label="On this page" className="mt-8 flex flex-wrap gap-2">
-          {SECTIONS.map((s) => (
-            <a
-              key={s.id}
-              href={`#${s.id}`}
-              className="rounded-md border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink-soft transition duration-150 hover:border-seal hover:text-ink"
-            >
-              {s.label}
-            </a>
-          ))}
-        </nav>
+        <InPageNavigation sections={SECTIONS} />
 
         {/* Entity types */}
-        <section id="entities" className="mt-12 scroll-mt-6">
+        <section id="entities" className="mt-12 scroll-mt-28">
           <SectionHeading n="01" title="What kind of business are you?" />
           <p className="mt-2 text-sm leading-relaxed text-ink-soft">
             Zimbabwe's Companies and Other Business Entities Act (COBE Act)
@@ -194,7 +185,7 @@ export default function LearnPage() {
         </section>
 
         {/* Tax types */}
-        <section id="taxes" className="mt-12 scroll-mt-6">
+        <section id="taxes" className="mt-12 scroll-mt-28">
           <SectionHeading n="02" title="Which taxes might apply to you" />
           <p className="mt-2 text-sm leading-relaxed text-ink-soft">
             Most trading businesses deal with two or three of these, not all
