@@ -293,7 +293,7 @@ async def create_calculation(
         prior.superseded_by_id = record.id
 
     latest_prior = prior_active_rows[0] if prior_active_rows else None
-    if latest_prior is not None:
+    if data.carry_confirmed_payment and latest_prior is not None:
         if latest_prior.payments:
             for old_payment in latest_prior.payments:
                 db.add(

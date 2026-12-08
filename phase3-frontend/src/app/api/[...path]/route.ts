@@ -1943,12 +1943,21 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
             )
             .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
 
+          if (
+            body.carry_confirmed_payment !== undefined &&
+            body.carry_confirmed_payment !== null &&
+            typeof body.carry_confirmed_payment !== "boolean"
+          ) {
+            return jsonError(422, "carry_confirmed_payment must be a boolean");
+          }
+          const shouldCarryConfirmedPayment = body.carry_confirmed_payment ?? true;
+
           const carriedPayments: StoredPayment[] = [];
           let carriedUsdPaid: number | null = null;
           let carriedZigPaid: number | null = null;
           let carriedConfirmedAt: string | null = null;
 
-          if (priorSameQuarter) {
+          if (shouldCarryConfirmedPayment && priorSameQuarter) {
             if ((priorSameQuarter.payments ?? []).length > 0) {
               for (const oldP of priorSameQuarter.payments) {
                 carriedPayments.push({

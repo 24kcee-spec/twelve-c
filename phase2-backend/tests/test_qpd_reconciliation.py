@@ -331,7 +331,7 @@ async def test_unconfirmed_latest_revision_does_not_carry_superseded_payment(cli
     revised = await client.post(
         f"/businesses/{business_id}/qpd-calculations",
         headers=headers,
-        json=_calc_payload(1, "Q1", usd_sales=125_000),
+        json={**_calc_payload(1, "Q1", usd_sales=125_000), "carry_confirmed_payment": False},
     )
     assert revised.status_code == 201, revised.text
     await _set_calculation_created_at(db_session, revised.json()["id"], 10)

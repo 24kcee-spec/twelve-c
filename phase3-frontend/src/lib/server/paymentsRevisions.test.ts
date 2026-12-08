@@ -275,4 +275,59 @@ test("payments ledger, atomic revision supersession, delete 409 guard, void, and
   assert.equal(compRes.status, 200);
   const comp = (await compRes.json()) as { has_data: boolean };
   assert.equal(comp.has_data, false);
+
+  // 8. Revising an active paid Q2 calculation with carry_confirmed_payment=false clears confirmation
+  const q2FirstRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations`, "POST", token, {
+      tax_year: 2026,
+      quarter_label: "Q2",
+      quarter: 2,
+      exchange_rate: 26.8,
+      usd_sales: 80000,
+      zig_sales: 0,
+      usd_expenses: { cost_of_sales: 10000, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+      zig_expenses: { cost_of_sales: 0, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+    }),
+    ["businesses", biz.id, "qpd-calculations"]
+  );
+  assert.equal(q2FirstRes.status, 201);
+  const q2First = (await q2FirstRes.json()) as { id: string };
+
+  const q2ConfRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${q2First.id}/confirm-payment`, "POST", token, {
+      actual_usd_paid: 300,
+      actual_zig_paid: 0,
+    }),
+    ["businesses", biz.id, "qpd-calculations", q2First.id, "confirm-payment"]
+  );
+  assert.equal(q2ConfRes.status, 200);
+
+  const q2ClearedRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations`, "POST", token, {
+      tax_year: 2026,
+      quarter_label: "Q2 Revised",
+      quarter: 2,
+      exchange_rate: 26.8,
+      usd_sales: 90000,
+      zig_sales: 0,
+      usd_expenses: { cost_of_sales: 10000, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+      zig_expenses: { cost_of_sales: 0, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+      carry_confirmed_payment: false,
+    }),
+    ["businesses", biz.id, "qpd-calculations"]
+  );
+  assert.equal(q2ClearedRes.status, 201);
+  const q2Cleared = (await q2ClearedRes.json()) as {
+    actual_usd_paid: number | null;
+    actual_zig_paid: number | null;
+    payment_confirmed_at: string | null;
+    payments: unknown[];
+  };
+  assert.equal(q2Cleared.actual_usd_paid, null);
+  assert.equal(q2Cleared.actual_zig_paid, null);
+  assert.equal(q2Cleared.payment_confirmed_at, null);
+  assert.equal(q2Cleared.payments.length, 0);
 });

@@ -148,6 +148,7 @@ export interface QpdCalculationCreate {
   sports_credit_brought_forward_zig?: number;
   sports_credit_brought_forward_tax_year?: number | null;
   sports_credit_brought_forward_reference?: string | null;
+  carry_confirmed_payment?: boolean;
 }
 
 export interface QpdInstalmentOut {

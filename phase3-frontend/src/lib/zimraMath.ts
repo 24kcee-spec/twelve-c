@@ -451,8 +451,6 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
     return { usd_ratio: 0, zig_ratio: 0, payment_ratio_usd: 1, payment_ratio_zig: 0, adjusted_income_usd: 0, adjusted_income_zig: 0, adjusted_deductions_usd: 0, adjusted_deductions_zig: 0, taxable_profit_usd: 0, taxable_profit_zig: 0, tax_payable_usd: 0, tax_payable_zig: 0, aids_levy_usd: 0, aids_levy_zig: 0, total_tax_usd: roundHalfUpCents(fixedQpdAmount * 4), total_tax_zig: 0, quarter_percentage: 0.25, original_income_usd: 0, original_income_zig: 0, original_deductions_usd: 0, original_deductions_zig: 0, fifty_fifty_excess_usd_transferred: 0, income_tax_before_credits_usd: 0, income_tax_before_credits_zig: 0, other_credits_applied_usd: 0, other_credits_applied_zig: 0, sports_credit_opening_usd: 0, sports_credit_opening_zig: 0, total_credits_applied_usd: 0, total_credits_applied_zig: 0, withholding_total_usd: 0, withholding_total_zig: 0, sports_credit_eligible_usd: 0, sports_credit_eligible_zig: 0, sports_credit_applied_usd: 0, sports_credit_applied_zig: 0, sports_credit_carried_forward_usd: 0, sports_credit_carried_forward_zig: 0, sports_credit_added_to_assessed_loss_usd: 0, sports_credit_added_to_assessed_loss_zig: 0, schedule, quarter: data.quarter, due_date: rules.qpdPaymentDates[data.quarter], cumulative_percentage: 0, cumulative_due_usd: cumulativeDue, cumulative_due_zig: 0, previous_paid_usd: roundHalfUpCents(data.previous_qpds_paid_usd), previous_paid_zig: roundHalfUpCents(data.previous_qpds_paid_zig), net_payable_usd: roundHalfUpCents(Math.max(0, cumulativeDue - data.previous_qpds_paid_usd)), net_payable_zig: 0, rule_mode: "notice58_fixed_quarterly", return_due_date: rules.qpdReturnDates[data.quarter], own_taxable_profit_usd: 0, own_taxable_profit_zig: 0, rule_version: rules.ruleVersion };
   }
   const resolvedTaxRate = resolveTaxpayerTaxRate(data.tax_year, taxpayerCategory, data.years_in_operation, data.manufacturing_export_percent, specialQpdCase, registeredWithZimra, data.notice58_trade_type);
-  if (Math.abs(data.tax_rate - resolvedTaxRate) > 1e-9) throw new Error("Tax rate does not match the selected taxpayer classification and configured tax-year rules.");
-  if (Math.abs(data.aids_levy_rate - rules.aidsLevyRate) > 1e-9) throw new Error("AIDS levy rate is controlled by the configured tax-year rules.");
   const sportsClaim = calculateSection13CExpenditure(data, data.exchange_rate);
   const sportsCreditUsd = sportsClaim.eligibleUsd, sportsCreditZig = sportsClaim.eligibleZig;
   const sportsCreditBroughtForwardUsd = sportsClaim.openingUsd, sportsCreditBroughtForwardZig = sportsClaim.openingZig;
@@ -585,8 +583,8 @@ export function calculateQpd(data: EngineQpdInput): QpdResultJson {
   const sportsCreditCarriedForwardZig = availableSportsCreditZig - sportsCreditAppliedZig;
   const taxPayableUsd = Math.max(0, remainingTaxFor13cUsd - sportsCreditAppliedUsd);
   const taxPayableZig = Math.max(0, remainingTaxFor13cZig - sportsCreditAppliedZig);
-  const aidsLevyUsd = taxPayableUsd * data.aids_levy_rate;
-  const aidsLevyZig = taxPayableZig * data.aids_levy_rate;
+  const aidsLevyUsd = taxPayableUsd * rules.aidsLevyRate;
+  const aidsLevyZig = taxPayableZig * rules.aidsLevyRate;
   const totalTaxUsd = taxPayableUsd + aidsLevyUsd;
   const totalTaxZig = taxPayableZig + aidsLevyZig;
 

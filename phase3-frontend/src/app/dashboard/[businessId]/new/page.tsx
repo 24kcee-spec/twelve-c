@@ -1207,6 +1207,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         sports_credit_brought_forward_zig: sportsCreditBroughtForwardZig,
         sports_credit_brought_forward_tax_year: resolvedBroughtForwardTaxYear,
         sports_credit_brought_forward_reference: sportsCreditBroughtForwardReference.trim() || null,
+        ...(revisingCalc ? { carry_confirmed_payment: carryConfirmedPayment } : {}),
       };
 
       const created = await api.createCalculation(businessId, payload);

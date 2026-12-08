@@ -99,6 +99,7 @@ class QpdCalculationCreate(BaseModel):
     sports_credit_brought_forward_zig: float = Field(default=0.0, ge=0)
     sports_credit_brought_forward_tax_year: int | None = Field(default=None, ge=2026, le=2100)
     sports_credit_brought_forward_reference: str | None = Field(default=None, max_length=120)
+    carry_confirmed_payment: bool = True
 
 
 class QpdInstalmentOut(BaseModel):

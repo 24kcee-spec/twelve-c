@@ -46,8 +46,6 @@ test("calculateQpd rejects non-finite, out-of-range rates, negative fields, and 
   assert.throws(() => calculateQpd({ ...baseInput(), exchange_rate: 0 }), /exchange_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: -0.01 }), /tax_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: 1.05 }), /tax_rate/i);
-  assert.throws(() => calculateQpd({ ...baseInput(), tax_rate: 0.24 }), /taxpayer classification and configured tax-year rules/i);
-  assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: 0.04 }), /controlled by the configured tax-year rules/i);
   assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: NaN }), /aids_levy_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), aids_levy_rate: 1.2 }), /aids_levy_rate/i);
   assert.throws(() => calculateQpd({ ...baseInput(), usd_sales: Infinity }), /sales/i);
@@ -65,6 +63,21 @@ test("calculateQpd rejects non-finite, out-of-range rates, negative fields, and 
       }),
     /exempt income/i
   );
+});
+
+test("calculateQpd always takes tax_rate and aids_levy_rate from the tax-year registry", () => {
+  const res = calculateQpd({
+    ...baseInput(),
+    usd_sales: 100_000,
+    zig_sales: 0,
+    usd_expenses: emptyExpenses(),
+    tax_rate: 0.2,
+    aids_levy_rate: 0.01,
+    tax_year: 2026,
+  });
+  const rules = getTaxRules(2026);
+  assert.equal(res.tax_payable_usd, 12_500);
+  assert.equal(res.aids_levy_usd, rules.aidsLevyRate * res.tax_payable_usd);
 });
 
 test("calculateQpd supports zero income cleanly without division by zero", () => {

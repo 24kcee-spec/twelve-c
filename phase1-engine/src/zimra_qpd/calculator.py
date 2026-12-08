@@ -353,10 +353,6 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
             raise ValueError("tax_rate must be between 0 and 1")
         if in_aids_rate < 0 or in_aids_rate > 1:
             raise ValueError("aids_levy_rate must be between 0 and 1")
-        if abs(in_tax_rate - tax_rate) > Decimal("1e-9"):
-            raise ValueError("Tax rate does not match the selected taxpayer classification and configured tax-year rules.")
-        if abs(in_aids_rate - rules.aids_levy_rate) > Decimal("1e-9"):
-            raise ValueError("AIDS levy rate is controlled by the configured tax-year rules.")
         aids_levy_rate = rules.aids_levy_rate
         sports_credit = calculate_section13c_credit(
             tax_year=data.tax_year, taxpayer_category=data.taxpayer_category,

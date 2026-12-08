@@ -170,6 +170,26 @@ const SCENARIOS: { name: string; input: EngineQpdInput }[] = [
       withholding_credits_zig: 0,
     },
   },
+  {
+    name: "Registry-controlled rate override when legacy rates supplied",
+    input: {
+      tax_year: 2026,
+      quarter: 1,
+      usd_sales: 100000,
+      zig_sales: 0,
+      usd_expenses: emptyExpenses(),
+      zig_expenses: emptyExpenses(),
+      exchange_rate: 26.8,
+      tax_rate: 0.2,
+      aids_levy_rate: 0.01,
+      previous_qpds_paid_usd: 0,
+      previous_qpds_paid_zig: 0,
+      assessed_loss_usd: 0,
+      assessed_loss_zig: 0,
+      withholding_credits_usd: 0,
+      withholding_credits_zig: 0,
+    },
+  },
 ];
 
 describe("Python <-> TypeScript engine parity & zero-drift verification", () => {
