@@ -343,7 +343,11 @@ async def register(request: Request, payload: UserRegister, db: AsyncSession = D
     await db.commit()
     await db.refresh(user)
 
-    sent = await send_verification_email(user.email, code)
+    try:
+        sent = await send_verification_email(user.email, code)
+    except Exception as exc:
+        logger.warning("Verification email dispatch failed during register: %s", exc.__class__.__name__)
+        sent = False
     if sent is False:
         await db.delete(user)
         await db.commit()
@@ -406,7 +410,11 @@ async def resend_verification(request: Request, payload: ResendVerificationReque
     if user is not None and not user.is_verified:
         code = _issue_verification_code(user)
         await db.commit()
-        sent = await send_verification_email(user.email, code)
+        try:
+            sent = await send_verification_email(user.email, code)
+        except Exception as exc:
+            logger.warning("Verification email resend failed: %s", exc.__class__.__name__)
+            sent = False
         if sent is False:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -431,7 +439,11 @@ async def forgot_password(request: Request, payload: ForgotPasswordRequest, db: 
     if user is not None and user.hashed_password is not None:
         code = _issue_reset_code(user)
         await db.commit()
-        sent = await send_password_reset_email(user.email, code)
+        try:
+            sent = await send_password_reset_email(user.email, code)
+        except Exception as exc:
+            logger.warning("Password reset email dispatch failed: %s", exc.__class__.__name__)
+            sent = False
         if sent is False:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
