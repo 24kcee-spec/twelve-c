@@ -24,8 +24,10 @@ import { isStatelessPluginRequest } from "@/lib/server/persistencePolicy";
 import {
   ensurePgSchema,
   pgConfirmCalculationPayment,
+  pgConfirmCalculationPaymentAtomic,
   pgConsumeMfaChallenge,
   pgConsumeRefreshToken,
+  pgCreateCalculationAndSupersedeAtomic,
   pgDeleteAsset,
   pgDeleteBusiness,
   pgDeleteCalculation,
@@ -44,6 +46,7 @@ import {
   pgListBusinesses,
   pgListCalculations,
   pgRecordMfaTotpStep,
+  pgRecordPaymentAtomic,
   pgRevokeAllTokensForUser,
   pgSaveMonthlyIncome,
   pgSaveRefreshToken,
@@ -51,8 +54,10 @@ import {
   pgUpsertBusiness,
   pgUpsertUser,
   pgVoidCalculation,
+  pgVoidCalculationAtomic,
   PgUnavailableError,
 } from "@/lib/server/pgAdapter";
+import { checkSlidingWindowRateLimit } from "@/lib/server/rateLimit";
 import { evaluateRefreshToken } from "@/lib/server/refreshPolicy";
 import {
   findUserByEmail as memFindUserByEmail,
@@ -73,7 +78,9 @@ import {
   assessAccuracyDual,
   calculateQpd,
   computeCapitalAllowance,
+  defaultTaxYear,
   getNotice58FixedQpdAmount,
+  getSupportedTaxYears,
   getTaxRules,
   resolveTaxpayerTaxRate,
   resolveWithholdingBreakdown,
@@ -90,6 +97,7 @@ import {
 } from "@/lib/server/plugins";
 import {
   AssetCategory,
+  CalculationStatus,
   CurrencyExpensesIn,
   CurrencyTaxAdjustmentsIn,
   MonthlyIncomeEntry,
@@ -112,6 +120,50 @@ const CODE_EXPIRE_MS = (Number(process.env.EMAIL_VERIFICATION_CODE_EXPIRE_MINUTE
 
 function jsonError(status: number, detail: string) {
   return NextResponse.json({ detail }, { status });
+}
+
+function getClientIp(req: NextRequest): string {
+  const fwd = req.headers.get("x-forwarded-for");
+  if (fwd) {
+    const first = fwd.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  return "unknown";
+}
+
+function enforceAuthRateLimit(
+  req: NextRequest,
+  bucket: string,
+  maxIpRequests: number,
+  windowMs: number,
+  email?: string,
+  maxEmailRequests = 10
+): NextResponse | null {
+  const ip = getClientIp(req);
+  const ipCheck = checkSlidingWindowRateLimit(`auth:${bucket}:ip:${ip}`, maxIpRequests, windowMs);
+  if (!ipCheck.allowed) {
+    return NextResponse.json(
+      { detail: "Too many requests. Please wait before trying again." },
+      { status: 429, headers: { "Retry-After": String(ipCheck.retryAfterSec) } }
+    );
+  }
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (cleanEmail) {
+    const emailCheck = checkSlidingWindowRateLimit(
+      `auth:${bucket}:email:${cleanEmail}`,
+      maxEmailRequests,
+      windowMs
+    );
+    if (!emailCheck.allowed) {
+      return NextResponse.json(
+        { detail: "Too many requests for this email. Please wait before trying again." },
+        { status: 429, headers: { "Retry-After": String(emailCheck.retryAfterSec) } }
+      );
+    }
+  }
+  return null;
 }
 
 function isSecureRequest(req: NextRequest): boolean {
@@ -355,20 +407,37 @@ function netLedgerTotals(payments: StoredPayment[]): { usd: number; zig: number 
   };
 }
 
-async function dbListCalculations(businessId: string): Promise<StoredCalculation[]> {
-  if (await ensurePgSchema()) return pgListCalculations(businessId);
-  return Array.from(getStore().calculations.values())
+async function dbListCalculations(
+  businessId: string,
+  filter?: { status?: CalculationStatus | "all"; taxYear?: number; limit?: number; offset?: number }
+): Promise<StoredCalculation[]> {
+  if (await ensurePgSchema()) return pgListCalculations(businessId, filter);
+  let rows = Array.from(getStore().calculations.values())
     .filter((c) => c.business_id === businessId)
     .map((c) => ({
       ...c,
       status: c.status ?? "active",
       superseded_by_id: c.superseded_by_id ?? null,
+      voided_at: c.voided_at ?? null,
       payments: c.payments ?? [],
-    }))
-    .sort((a, b) => {
-      if (b.tax_year !== a.tax_year) return b.tax_year - a.tax_year;
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-    });
+    }));
+  if (filter?.status && filter.status !== "all") {
+    rows = rows.filter((c) => (c.status ?? "active") === filter.status);
+  }
+  if (filter?.taxYear !== undefined) {
+    rows = rows.filter((c) => c.tax_year === filter.taxYear);
+  }
+  rows.sort((a, b) => {
+    if (b.tax_year !== a.tax_year) return b.tax_year - a.tax_year;
+    const tDiff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    if (tDiff !== 0) return tDiff;
+    return b.id.localeCompare(a.id);
+  });
+  const offset = filter?.offset ?? 0;
+  if (filter?.limit !== undefined) {
+    return rows.slice(offset, offset + filter.limit);
+  }
+  return offset > 0 ? rows.slice(offset) : rows;
 }
 
 async function dbGetCalculation(businessId: string, calcId: string): Promise<StoredCalculation | null> {
@@ -379,6 +448,7 @@ async function dbGetCalculation(businessId: string, calcId: string): Promise<Sto
     ...c,
     status: c.status ?? "active",
     superseded_by_id: c.superseded_by_id ?? null,
+    voided_at: c.voided_at ?? null,
     payments: c.payments ?? [],
   };
 }
@@ -428,6 +498,7 @@ async function dbVoidCalculation(businessId: string, calcId: string): Promise<St
   const c = getStore().calculations.get(calcId);
   if (!c || c.business_id !== businessId) return null;
   c.status = "voided";
+  c.voided_at = new Date().toISOString();
   return { ...c, payments: c.payments ?? [] };
 }
 
@@ -464,6 +535,18 @@ async function dbConfirmCalculationPayment(
   confirmedAt: string,
   meta?: { paymentDate?: string; reference?: string | null; evidenceReference?: string | null; userId?: string }
 ): Promise<StoredCalculation | null> {
+  if (await ensurePgSchema()) {
+    const pgRes = await pgConfirmCalculationPaymentAtomic(businessId, calcId, usd, zig, confirmedAt, {
+      paymentDate: meta?.paymentDate,
+      reference: meta?.reference,
+      evidenceReference: meta?.evidenceReference,
+      userId: meta?.userId,
+    });
+    if (pgRes.kind === "not_found") return null;
+    if (pgRes.kind === "conflict") throw new Error(pgRes.detail);
+    return pgRes.calculation;
+  }
+
   const existing = await dbGetCalculation(businessId, calcId);
   if (!existing) return null;
   const currentNet = netLedgerTotals(existing.payments ?? []);
@@ -486,6 +569,9 @@ async function dbConfirmCalculationPayment(
       reference: ref,
       evidence_reference: evidenceRef,
       is_reversal: deltaUsd < 0,
+      idempotency_key: null,
+      source_payment_id: null,
+      is_date_inferred: false,
       created_by: meta?.userId ?? null,
       created_at: nowIso,
     });
@@ -501,15 +587,14 @@ async function dbConfirmCalculationPayment(
       reference: ref,
       evidence_reference: evidenceRef,
       is_reversal: deltaZig < 0,
+      idempotency_key: null,
+      source_payment_id: null,
+      is_date_inferred: false,
       created_by: meta?.userId ?? null,
       created_at: nowIso,
     });
   }
 
-  if (await ensurePgSchema()) {
-    for (const p of synthetic) await pgInsertPayment(p);
-    return pgConfirmCalculationPayment(businessId, calcId, usd, zig, confirmedAt);
-  }
   const calc = getStore().calculations.get(calcId);
   if (!calc || calc.business_id !== businessId) return null;
   calc.payments = [...(calc.payments ?? []), ...synthetic];
@@ -855,6 +940,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       {
         status: ready ? "ok" : "unavailable",
         storage: pgReady ? "postgres" : isProduction ? "unavailable" : "memory",
+        rule_version: getTaxRules(defaultTaxYear()).ruleVersion,
+        supported_tax_years: getSupportedTaxYears(),
       },
       { status: ready ? 200 : 503 }
     );
@@ -881,6 +968,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     return NextResponse.json({
       status: "ok",
       storage: pgReady ? "postgres" : "memory",
+      rule_version: getTaxRules(defaultTaxYear()).ruleVersion,
+      supported_tax_years: getSupportedTaxYears(),
     });
   }
 
@@ -956,6 +1045,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   if (route === "/auth/register" && method === "POST") {
     const body = await parseJson<{ email?: string; password?: string }>(req);
     const email = (body?.email || "").trim();
+    const limited = enforceAuthRateLimit(req, "register", 20, 60_000, email, 10);
+    if (limited) return limited;
     const password = body?.password || "";
     if (!email || !email.includes("@")) return jsonError(422, "Invalid email address");
     const pwErr = validatePasswordStrength(password);
@@ -986,18 +1077,24 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       createdAt: new Date().toISOString(),
     };
     await dbSaveUser(user);
-    await sendCodeEmail(
+    const emailResult = await sendCodeEmail(
       user.email,
       `${code} is your Twelve C verification code`,
       `<p>Your verification code is <strong>${code}</strong>.</p>`,
       "verification"
     );
+    if (!emailResult.ok) {
+      await dbDeleteUserCascade(user.id);
+      return jsonError(503, "Verification email service is temporarily unavailable. Please try again shortly.");
+    }
     return NextResponse.json(toUserOut(user), { status: 201 });
   }
 
   if (route === "/auth/verify-email" && method === "POST") {
     const genericError = "That code is incorrect or has expired. Request a new one and try again.";
     const body = await parseJson<{ email?: string; code?: string }>(req);
+    const limited = enforceAuthRateLimit(req, "verify-email", 15, 60_000, body?.email, 10);
+    if (limited) return limited;
     const user = await dbFindUserByEmail(body?.email || "");
     const code = (body?.code || "").trim();
 
@@ -1028,6 +1125,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
   if (route === "/auth/resend-verification" && method === "POST") {
     const body = await parseJson<{ email?: string }>(req);
+    const limited = enforceAuthRateLimit(req, "resend-verification", 12, 60_000, body?.email, 6);
+    if (limited) return limited;
     const user = await dbFindUserByEmail(body?.email || "");
     if (user && !user.isVerified) {
       const code = generateOtp6();
@@ -1036,12 +1135,15 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       user.verificationCodeExpiresAt = Date.now() + CODE_EXPIRE_MS;
       user.verificationAttempts = 0;
       await dbSaveUser(user);
-      await sendCodeEmail(
+      const emailResult = await sendCodeEmail(
         user.email,
         `${code} is your Twelve C verification code`,
         `<p>Your verification code is <strong>${code}</strong>.</p>`,
         "verification"
       );
+      if (!emailResult.ok) {
+        return jsonError(503, "Verification email service is temporarily unavailable. Please try again shortly.");
+      }
     }
     return NextResponse.json({
       message: "If that account exists and isn't verified yet, a new code is on its way.",
@@ -1050,6 +1152,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
   if (route === "/auth/forgot-password" && method === "POST") {
     const body = await parseJson<{ email?: string }>(req);
+    const limited = enforceAuthRateLimit(req, "forgot-password", 12, 60_000, body?.email, 6);
+    if (limited) return limited;
     const user = await dbFindUserByEmail(body?.email || "");
     if (user && user.hashedPassword !== null) {
       const code = generateOtp6();
@@ -1058,12 +1162,15 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       user.resetCodeExpiresAt = Date.now() + CODE_EXPIRE_MS;
       user.resetAttempts = 0;
       await dbSaveUser(user);
-      await sendCodeEmail(
+      const emailResult = await sendCodeEmail(
         user.email,
         `${code} is your Twelve C password reset code`,
         `<p>Your password reset code is <strong>${code}</strong>.</p>`,
         "password reset"
       );
+      if (!emailResult.ok) {
+        return jsonError(503, "Password reset email service is temporarily unavailable. Please try again shortly.");
+      }
     }
     return NextResponse.json({ message: "If that account exists, a password reset code is on its way." });
   }
@@ -1071,6 +1178,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   if (route === "/auth/reset-password" && method === "POST") {
     const genericError = "That code is incorrect or has expired. Request a new one and try again.";
     const body = await parseJson<{ email?: string; code?: string; new_password?: string }>(req);
+    const limited = enforceAuthRateLimit(req, "reset-password", 15, 60_000, body?.email, 10);
+    if (limited) return limited;
     const user = await dbFindUserByEmail(body?.email || "");
     const code = (body?.code || "").trim();
     const newPassword = body?.new_password || "";
@@ -1101,6 +1210,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
   if (route === "/auth/login" && method === "POST") {
     const body = await parseJson<{ email?: string; password?: string }>(req);
+    const limited = enforceAuthRateLimit(req, "login", 30, 60_000, body?.email, 12);
+    if (limited) return limited;
     const user = await dbFindUserByEmail(body?.email || "");
     if (!user || !user.hashedPassword || !verifyPassword(body?.password || "", user.hashedPassword)) {
       return jsonError(401, "Incorrect email or password");
@@ -1116,6 +1227,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   }
 
   if (route === "/auth/mfa/login" && method === "POST") {
+    const limited = enforceAuthRateLimit(req, "mfa-login", 15, 60_000);
+    if (limited) return limited;
     const body = await parseJson<{ mfa_pending_token?: string; totp_code?: string }>(req);
     const jwtSecret = await getJwtSecret();
     const claims = verifyJwtClaims(body?.mfa_pending_token || "", "mfa_pending", jwtSecret);
@@ -1486,9 +1599,10 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       : null;
 
     let resolvedDefaultTaxRate = Number(body?.default_tax_rate ?? 0.25);
+    const profileTaxYear = defaultTaxYear();
     try {
       validateTaxpayerProfile(
-        2026,
+        profileTaxYear,
         taxpayerCategory,
         specialQpdCase,
         registeredWithZimra,
@@ -1496,11 +1610,11 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         yearsInOperation,
         manufacturingExportPercent
       );
-      if (getNotice58FixedQpdAmount(2026, specialQpdCase, registeredWithZimra, notice58TradeType) !== null) {
+      if (getNotice58FixedQpdAmount(profileTaxYear, specialQpdCase, registeredWithZimra, notice58TradeType) !== null) {
         resolvedDefaultTaxRate = 0.25;
       } else {
         resolvedDefaultTaxRate = resolveTaxpayerTaxRate(
-          2026,
+          profileTaxYear,
           taxpayerCategory,
           yearsInOperation,
           manufacturingExportPercent,
@@ -1587,9 +1701,10 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
             body.manufacturing_export_percent !== null ? Number(body.manufacturing_export_percent) : null;
         }
 
+        const profileTaxYear = defaultTaxYear();
         try {
           validateTaxpayerProfile(
-            2026,
+            profileTaxYear,
             business.taxpayer_category,
             business.special_qpd_case,
             business.registered_with_zimra,
@@ -1599,7 +1714,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           );
           if (
             getNotice58FixedQpdAmount(
-              2026,
+              profileTaxYear,
               business.special_qpd_case,
               business.registered_with_zimra,
               business.notice58_trade_type
@@ -1608,7 +1723,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
             business.default_tax_rate = 0.25;
           } else {
             business.default_tax_rate = resolveTaxpayerTaxRate(
-              2026,
+              profileTaxYear,
               business.taxpayer_category,
               business.years_in_operation,
               business.manufacturing_export_percent,
@@ -1634,7 +1749,55 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     // --- QPD Calculations ---
     if (segments[2] === "qpd-calculations") {
       if (segments.length === 3 && method === "GET") {
-        return NextResponse.json(await dbListCalculations(businessId));
+        const sp = req.nextUrl.searchParams;
+        const rawStatus = sp.get("status")?.trim();
+        let statusFilter: CalculationStatus | "all" | undefined;
+        if (rawStatus !== undefined && rawStatus !== "") {
+          if (
+            rawStatus !== "active" &&
+            rawStatus !== "superseded" &&
+            rawStatus !== "voided" &&
+            rawStatus !== "all"
+          ) {
+            return jsonError(422, "Invalid status filter; expected active, superseded, voided, or all.");
+          }
+          statusFilter = rawStatus;
+        }
+        const rawTaxYear = sp.get("tax_year")?.trim();
+        let taxYearFilter: number | undefined;
+        if (rawTaxYear !== undefined && rawTaxYear !== "") {
+          const parsedYear = Number(rawTaxYear);
+          if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
+            return jsonError(422, "tax_year filter must be a valid integer between 2000 and 2100.");
+          }
+          taxYearFilter = parsedYear;
+        }
+        const rawLimit = sp.get("limit")?.trim();
+        let limitFilter: number | undefined;
+        if (rawLimit !== undefined && rawLimit !== "") {
+          const parsedLimit = Number(rawLimit);
+          if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 500) {
+            return jsonError(422, "limit must be an integer between 1 and 500.");
+          }
+          limitFilter = parsedLimit;
+        }
+        const rawOffset = sp.get("offset")?.trim();
+        let offsetFilter: number | undefined;
+        if (rawOffset !== undefined && rawOffset !== "") {
+          const parsedOffset = Number(rawOffset);
+          if (!Number.isInteger(parsedOffset) || parsedOffset < 0) {
+            return jsonError(422, "offset must be a non-negative integer.");
+          }
+          offsetFilter = parsedOffset;
+        }
+        return NextResponse.json(
+          await dbListCalculations(businessId, {
+            status: statusFilter,
+            taxYear: taxYearFilter,
+            limit: limitFilter,
+            offset: offsetFilter,
+          })
+        );
       }
 
       if (segments.length === 3 && method === "POST") {
@@ -1642,7 +1805,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         if (!body) return jsonError(400, "Invalid JSON body");
         const taxYear = body.tax_year !== undefined && body.tax_year !== null
           ? Number(body.tax_year)
-          : new Date().getFullYear();
+          : defaultTaxYear();
         if (!Number.isInteger(taxYear)) {
           return jsonError(422, "Tax year must be a whole number");
         }
@@ -1650,7 +1813,10 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         try {
           taxRules = getTaxRules(taxYear);
         } catch {
-          return jsonError(422, "Twelve C supports tax years 2025 and 2026 only. Add and verify official rules before using another year.");
+          return jsonError(
+            422,
+            `Twelve C supports tax years ${getSupportedTaxYears().join(" and ")} only. Add and verify official rules before using another year.`
+          );
         }
         const quarter = Number(body.quarter ?? 1);
         if (!Number.isInteger(quarter) || quarter < 1 || quarter > 4) {
@@ -1934,15 +2100,6 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           const result = calculateQpd(engineInput);
           const calcId = newId();
           const nowIso = new Date().toISOString();
-          const priorSameQuarter = existingCalcs
-            .filter(
-              (c) =>
-                c.tax_year === taxYear &&
-                c.quarter === quarter &&
-                (c.status ?? "active") === "active"
-            )
-            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
-
           if (
             body.carry_confirmed_payment !== undefined &&
             body.carry_confirmed_payment !== null &&
@@ -1951,6 +2108,41 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
             return jsonError(422, "carry_confirmed_payment must be a boolean");
           }
           const shouldCarryConfirmedPayment = body.carry_confirmed_payment ?? true;
+
+          if (await ensurePgSchema()) {
+            const pgRecord: StoredCalculation = {
+              id: calcId,
+              business_id: businessId,
+              tax_year: taxYear,
+              quarter_label: quarterLabel,
+              quarter,
+              input_json: engineInput,
+              result_json: result,
+              actual_usd_paid: null,
+              actual_zig_paid: null,
+              payment_confirmed_at: null,
+              status: "active",
+              superseded_by_id: null,
+              voided_at: null,
+              payments: [],
+              created_at: nowIso,
+            };
+            const created = await pgCreateCalculationAndSupersedeAtomic(
+              pgRecord,
+              shouldCarryConfirmedPayment,
+              user.id
+            );
+            return NextResponse.json(created, { status: 201 });
+          }
+
+          const priorSameQuarter = existingCalcs
+            .filter(
+              (c) =>
+                c.tax_year === taxYear &&
+                c.quarter === quarter &&
+                (c.status ?? "active") === "active"
+            )
+            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
 
           const carriedPayments: StoredPayment[] = [];
           let carriedUsdPaid: number | null = null;
@@ -1964,6 +2156,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
                   ...oldP,
                   id: newId(),
                   calculation_id: calcId,
+                  idempotency_key: null,
+                  source_payment_id: oldP.source_payment_id ?? oldP.id,
+                  is_date_inferred: Boolean(oldP.is_date_inferred),
                   created_at: nowIso,
                 });
               }
@@ -1989,6 +2184,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
                   reference: "Carried forward from superseded calculation",
                   evidence_reference: null,
                   is_reversal: false,
+                  idempotency_key: null,
+                  source_payment_id: null,
+                  is_date_inferred: true,
                   created_by: user.id,
                   created_at: nowIso,
                 });
@@ -2004,6 +2202,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
                   reference: "Carried forward from superseded calculation",
                   evidence_reference: null,
                   is_reversal: false,
+                  idempotency_key: null,
+                  source_payment_id: null,
+                  is_date_inferred: true,
                   created_by: user.id,
                   created_at: nowIso,
                 });
@@ -2024,6 +2225,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
             payment_confirmed_at: carriedConfirmedAt,
             status: "active",
             superseded_by_id: null,
+            voided_at: null,
             payments: carriedPayments,
             created_at: nowIso,
           };
@@ -2058,6 +2260,18 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           return new NextResponse(null, { status: 204 });
         }
         if (segments.length === 5 && segments[4] === "void" && method === "POST") {
+          if (await ensurePgSchema()) {
+            const voidRes = await pgVoidCalculationAtomic(businessId, calcId);
+            if (voidRes.kind === "not_found") return jsonError(404, "Calculation not found");
+            if (voidRes.kind === "conflict") {
+              return jsonError(409, `Calculation is already ${voidRes.status} and cannot be voided.`);
+            }
+            return NextResponse.json(voidRes.calculation);
+          }
+          const currentStatus = calc.status ?? "active";
+          if (currentStatus !== "active") {
+            return jsonError(409, `Calculation is already ${currentStatus} and cannot be voided.`);
+          }
           const voided = await dbVoidCalculation(businessId, calcId);
           if (!voided) return jsonError(404, "Calculation not found");
           return NextResponse.json(voided);
@@ -2067,9 +2281,6 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
             return NextResponse.json(calc.payments ?? []);
           }
           if (method === "POST") {
-            if ((calc.status ?? "active") !== "active") {
-              return jsonError(422, "Cannot record payments against a superseded or voided calculation.");
-            }
             const body = await parseJson<{
               payment_date?: string;
               currency?: string;
@@ -2077,7 +2288,31 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
               reference?: string | null;
               evidence_reference?: string | null;
               is_reversal?: boolean;
+              idempotency_key?: string | null;
             }>(req);
+            const rawHeaderKey = req.headers.get("idempotency-key")?.trim() || null;
+            const rawBodyKey =
+              typeof body?.idempotency_key === "string" ? body.idempotency_key.trim() || null : null;
+            if (rawHeaderKey && rawBodyKey && rawHeaderKey !== rawBodyKey) {
+              return jsonError(422, "Conflicting Idempotency-Key header and body values");
+            }
+            const idempotencyKey = rawHeaderKey ?? rawBodyKey;
+            if (idempotencyKey && idempotencyKey.length > 128) {
+              return jsonError(422, "Idempotency key cannot exceed 128 characters");
+            }
+
+            if (idempotencyKey && !(await ensurePgSchema())) {
+              const existingDup = (calc.payments ?? []).find(
+                (p) => p.idempotency_key && p.idempotency_key === idempotencyKey
+              );
+              if (existingDup) {
+                return NextResponse.json(existingDup, { status: 200 });
+              }
+            }
+
+            if ((calc.status ?? "active") !== "active" && !(await ensurePgSchema())) {
+              return jsonError(422, "Cannot record payments against a superseded or voided calculation.");
+            }
             const currency = body?.currency === "ZIG" ? "ZIG" : body?.currency === "USD" ? "USD" : null;
             if (!currency) return jsonError(422, "Payment currency must be USD or ZIG");
             const amount = Number(body?.amount);
@@ -2089,16 +2324,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
               return jsonError(422, "Payment date must use YYYY-MM-DD format");
             }
             const isReversal = Boolean(body?.is_reversal);
-            const currentNet = netLedgerTotals(calc.payments ?? []);
-            if (isReversal) {
-              const available = currency === "USD" ? currentNet.usd : currentNet.zig;
-              if (amount > available + 0.005) {
-                return jsonError(
-                  422,
-                  `Reversal amount (${amount.toFixed(2)} ${currency}) exceeds recorded payments (${available.toFixed(2)} ${currency}).`
-                );
-              }
-            }
+
             const payment: StoredPayment = {
               id: newId(),
               calculation_id: calcId,
@@ -2109,9 +2335,33 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
               reference: body?.reference?.trim() || null,
               evidence_reference: body?.evidence_reference?.trim() || null,
               is_reversal: isReversal,
+              idempotency_key: idempotencyKey,
+              source_payment_id: null,
+              is_date_inferred: false,
               created_by: user.id,
               created_at: new Date().toISOString(),
             };
+
+            if (await ensurePgSchema()) {
+              const pgRes = await pgRecordPaymentAtomic(businessId, calcId, payment);
+              if (pgRes.kind === "not_found") return jsonError(404, "Calculation not found");
+              if (pgRes.kind === "duplicate") return NextResponse.json(pgRes.payment, { status: 200 });
+              if (pgRes.kind === "conflict" || pgRes.kind === "validation_error") {
+                return jsonError(422, pgRes.detail);
+              }
+              return NextResponse.json(pgRes.payment, { status: 201 });
+            }
+
+            const currentNet = netLedgerTotals(calc.payments ?? []);
+            if (isReversal) {
+              const available = currency === "USD" ? currentNet.usd : currentNet.zig;
+              if (amount > available + 0.005) {
+                return jsonError(
+                  422,
+                  `Reversal amount (${amount.toFixed(2)} ${currency}) exceeds recorded payments (${available.toFixed(2)} ${currency}).`
+                );
+              }
+            }
             await dbRecordPayment(calc, payment);
             return NextResponse.json(payment, { status: 201 });
           }
@@ -2132,21 +2382,28 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           if (!Number.isFinite(usd) || !Number.isFinite(zig) || usd < 0 || zig < 0) {
             return jsonError(422, "Payment amounts must be valid non-negative numbers");
           }
-          const updated = await dbConfirmCalculationPayment(
-            businessId,
-            calcId,
-            Math.round(usd * 100) / 100,
-            Math.round(zig * 100) / 100,
-            new Date().toISOString(),
-            {
-              paymentDate: body?.payment_date,
-              reference: body?.reference,
-              evidenceReference: body?.evidence_reference,
-              userId: user.id,
-            }
-          );
-          if (!updated) return jsonError(404, "Calculation not found");
-          return NextResponse.json(updated);
+          if (body?.payment_date !== undefined && body?.payment_date !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.payment_date).trim())) {
+            return jsonError(422, "Payment date must use YYYY-MM-DD format");
+          }
+          try {
+            const updated = await dbConfirmCalculationPayment(
+              businessId,
+              calcId,
+              Math.round(usd * 100) / 100,
+              Math.round(zig * 100) / 100,
+              new Date().toISOString(),
+              {
+                paymentDate: body?.payment_date,
+                reference: body?.reference,
+                evidenceReference: body?.evidence_reference,
+                userId: user.id,
+              }
+            );
+            if (!updated) return jsonError(404, "Calculation not found");
+            return NextResponse.json(updated);
+          } catch (err) {
+            return jsonError(422, err instanceof Error ? err.message : "Cannot update payments on this calculation.");
+          }
         }
       }
     }
@@ -2202,7 +2459,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
       if (segments.length === 4 && segments[3] === "allowance" && method === "GET") {
         const yearParam = req.nextUrl.searchParams.get("tax_year");
-        const taxYear = yearParam ? parseInt(yearParam, 10) : new Date().getFullYear();
+        const taxYear = yearParam ? parseInt(yearParam, 10) : defaultTaxYear();
         if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) {
           return jsonError(422, "Tax year must be between 2000 and 2100");
         }
@@ -2257,7 +2514,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     // --- Compliance / Reconciliation ---
     if (segments[2] === "compliance" && method === "GET") {
       const yearParam = req.nextUrl.searchParams.get("tax_year");
-      const taxYear = yearParam ? parseInt(yearParam, 10) : new Date().getFullYear();
+      const taxYear = yearParam ? parseInt(yearParam, 10) : defaultTaxYear();
       if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) {
         return jsonError(422, "Tax year must be between 2000 and 2100");
       }
@@ -2377,7 +2634,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
     // --- Working Papers Exports ---
     if (segments[2] === "export" && method === "GET") {
       const yearParam = req.nextUrl.searchParams.get("tax_year");
-      const taxYear = yearParam ? parseInt(yearParam, 10) : new Date().getFullYear();
+      const taxYear = yearParam ? parseInt(yearParam, 10) : defaultTaxYear();
       if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2100) {
         return jsonError(422, "Tax year must be between 2000 and 2100");
       }
@@ -2419,15 +2676,21 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 }
 
 async function dispatchRequest(req: NextRequest, segments: string[]): Promise<NextResponse> {
+  const requestId = req.headers.get("x-request-id")?.trim() || crypto.randomUUID();
+  const attachRequestId = (res: NextResponse): NextResponse => {
+    res.headers.set("X-Request-ID", requestId);
+    return res;
+  };
   try {
-    return await handleRequest(req, segments);
+    const res = await handleRequest(req, segments);
+    return attachRequestId(res);
   } catch (err) {
     if (err instanceof PgUnavailableError) {
-      console.warn("[Twelve C API] Database temporarily unavailable:", err.message);
-      return jsonError(503, "Database temporarily unavailable. Please try again.");
+      console.warn(`[Twelve C API ${requestId}] Database temporarily unavailable:`, err.message);
+      return attachRequestId(jsonError(503, "Database temporarily unavailable. Please try again."));
     }
-    console.error("[Twelve C API error]", err);
-    return jsonError(500, "Internal server error");
+    console.error(`[Twelve C API error ${requestId}]`, err);
+    return attachRequestId(jsonError(500, "Internal server error"));
   }
 }
 

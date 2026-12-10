@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { describe, it } from "node:test";
+import { NextRequest } from "next/server";
+import { POST } from "@/app/api/[...path]/route";
 import {
   decryptMfaSecret,
   encryptMfaSecret,
@@ -11,8 +13,15 @@ import {
   verifyTotpCodeWithStep,
   createJwt,
 } from "./auth";
-import { isRenderDeployAuthorized, validatePublicHttpsUrl } from "./plugins";
+import {
+  assertPublicDnsResolution,
+  fetchJsonSafe,
+  isRenderDeployAuthorized,
+  validatePublicHttpsUrl,
+} from "./plugins";
 import { encodeQrMatrix, encodeQrSvgDataUri } from "./qrCode";
+import { checkSlidingWindowRateLimit, resetSlidingWindowRateLimits } from "./rateLimit";
+import { getStore } from "./store";
 
 function generateTotpForSecret(secret: string): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -116,5 +125,85 @@ describe("Stage 1 security hardening helpers", () => {
     assert.equal(validatePublicHttpsUrl("https://[::ffff:127.0.0.1]/admin").ok, false);
     assert.equal(validatePublicHttpsUrl("https://169.254.169.254/latest/meta-data").ok, false);
     assert.equal(validatePublicHttpsUrl("http://www.rbz.co.zw").ok, false);
+  });
+
+  it("blocks HTTP 3xx redirects inside fetchJsonSafe and fails closed when DNS lookup rejects", async () => {
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () =>
+        new Response(null, { status: 302, headers: { Location: "https://127.0.0.1/secret" } })) as typeof fetch;
+      const res = await fetchJsonSafe("https://93.184.216.34/api", { method: "GET" });
+      assert.equal(res.ok, false);
+      assert.equal(res.status, 302);
+      assert.match(res.errorMessage ?? "", /redirect/i);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    await assert.rejects(
+      () => assertPublicDnsResolution("https://nonexistent.invalid.twelvec.test"),
+      /Unable to verify public DNS resolution|did not resolve/i
+    );
+  });
+
+  it("enforces sliding-window auth rate limiting and cleans up unverified user when email fails", async () => {
+    resetSlidingWindowRateLimits();
+    for (let i = 0; i < 3; i++) {
+      assert.equal(checkSlidingWindowRateLimit("test:bucket", 3, 60_000, 1000 + i).allowed, true);
+    }
+    const blocked = checkSlidingWindowRateLimit("test:bucket", 3, 60_000, 1005);
+    assert.equal(blocked.allowed, false);
+    assert.ok(blocked.retryAfterSec >= 1);
+
+    process.env.JWT_SECRET_KEY = "unit-test-sec-hardening-key";
+    delete process.env.DATABASE_URL;
+    delete process.env.POSTGRES_URL;
+    const prevBrevo = process.env.BREVO_API_KEY;
+    const origFetch = globalThis.fetch;
+    getStore().users.clear();
+
+    try {
+      process.env.BREVO_API_KEY = "test-brevo-key";
+      globalThis.fetch = (async () => new Response("error", { status: 502 })) as typeof fetch;
+
+      const regFailRes = await POST(
+        new NextRequest("http://localhost:3000/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.10" },
+          body: JSON.stringify({ email: "failmail@example.com", password: "Str0ngPassw0rd!" }),
+        }),
+        { params: { path: ["auth", "register"] } }
+      );
+      assert.equal(regFailRes.status, 503);
+      assert.equal(getStore().users.size, 0, "Failed registration email must roll back unverified user");
+
+      // Repeated login hits per-email limit and returns 429 with Retry-After
+      for (let i = 0; i < 12; i++) {
+        const res = await POST(
+          new NextRequest("http://localhost:3000/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-forwarded-for": `198.51.100.${20 + i}` },
+            body: JSON.stringify({ email: "ratelimit@example.com", password: "Str0ngPassw0rd!" }),
+          }),
+          { params: { path: ["auth", "login"] } }
+        );
+        assert.equal(res.status, 401);
+      }
+      const limitedRes = await POST(
+        new NextRequest("http://localhost:3000/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.99" },
+          body: JSON.stringify({ email: "ratelimit@example.com", password: "Str0ngPassw0rd!" }),
+        }),
+        { params: { path: ["auth", "login"] } }
+      );
+      assert.equal(limitedRes.status, 429);
+      assert.ok(limitedRes.headers.get("Retry-After"));
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevBrevo === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = prevBrevo;
+      resetSlidingWindowRateLimits();
+    }
   });
 });

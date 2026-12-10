@@ -2,6 +2,7 @@ import {
   AccessTokenResponse,
   Business,
   BusinessCompliance,
+  CalculationStatus,
   CapitalAllowanceTotals,
   CapitalAssetCreate,
   CapitalAssetOut,
@@ -76,6 +77,7 @@ import {
   writeCache,
 } from "./workspaceCache";
 import { parseJwtExpMs } from "./authSession";
+import { defaultTaxYear } from "./zimraMath";
 
 const BASE_URL = "/api";
 
@@ -569,7 +571,7 @@ export const api = {
       .listCalculations(businessId)
       .then((calcs) => {
         if (sessionInvalidated || !accessToken) return;
-        const year = taxYear ?? calcs[0]?.tax_year ?? new Date().getFullYear();
+        const year = taxYear ?? calcs[0]?.tax_year ?? defaultTaxYear();
         void api.getCompliance(businessId, year).catch(() => {});
         void api.getMonthlyIncome(businessId, year).catch(() => {});
       })
@@ -647,12 +649,31 @@ export const api = {
   },
 
   // --- QPD calculations ---
-  listCalculations: (businessId: string, opts?: { force?: boolean }) =>
-    cachedFetch(
+  listCalculations: (
+    businessId: string,
+    opts?: {
+      force?: boolean;
+      status?: CalculationStatus | "all";
+      taxYear?: number;
+      limit?: number;
+      offset?: number;
+    }
+  ) => {
+    const params = new URLSearchParams();
+    if (opts?.status) params.set("status", opts.status);
+    if (opts?.taxYear !== undefined) params.set("tax_year", String(opts.taxYear));
+    if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
+    if (opts?.offset !== undefined) params.set("offset", String(opts.offset));
+    const qs = params.toString();
+    if (qs) {
+      return request<QpdCalculationOut[]>(`/businesses/${businessId}/qpd-calculations?${qs}`);
+    }
+    return cachedFetch(
       cacheKeys.calculations(businessId),
       () => request<QpdCalculationOut[]>(`/businesses/${businessId}/qpd-calculations`),
       { force: opts?.force }
-    ),
+    );
+  },
   createCalculation: async (businessId: string, payload: QpdCalculationCreate) => {
     const created = await request<QpdCalculationOut>(`/businesses/${businessId}/qpd-calculations`, {
       method: "POST",
@@ -681,11 +702,19 @@ export const api = {
     calculationId: string,
     payload: QpdPaymentCreate
   ) => {
+    const idempotencyKey =
+      payload.idempotency_key?.trim() ||
+      (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
     const payment = await request<QpdPaymentOut>(
       `/businesses/${businessId}/qpd-calculations/${calculationId}/payments`,
       {
         method: "POST",
-        body: JSON.stringify(payload),
+        headers: {
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: JSON.stringify({ ...payload, idempotency_key: idempotencyKey }),
       }
     );
     const updated = await request<QpdCalculationOut>(

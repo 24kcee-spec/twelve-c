@@ -2,16 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
 import { DELETE, GET, POST } from "@/app/api/[...path]/route";
+import { resetSlidingWindowRateLimits } from "@/lib/server/rateLimit";
 import { getStore } from "@/lib/server/store";
 
 function makeReq(
   path: string,
   method: "GET" | "POST" | "DELETE",
   token: string,
-  body?: unknown
+  body?: unknown,
+  extraHeaders?: Record<string, string>
 ): NextRequest {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
+    ...(extraHeaders ?? {}),
   };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -35,6 +38,7 @@ test("payments ledger, atomic revision supersession, delete 409 guard, void, and
   process.env.JWT_SECRET_KEY = "unit-test-jwt-secret-key-for-payments";
   delete process.env.DATABASE_URL;
   delete process.env.POSTGRES_URL;
+  resetSlidingWindowRateLimits();
 
   const store = getStore();
   store.users.clear();
@@ -46,6 +50,17 @@ test("payments ledger, atomic revision supersession, delete 409 guard, void, and
   store.assets.clear();
   store.monthlyIncome.clear();
   store.pluginLinks.clear();
+
+  const healthRes = await callRoute(
+    GET,
+    new NextRequest("http://localhost:3000/api/health", { method: "GET" }),
+    ["health"]
+  );
+  assert.equal(healthRes.status, 200);
+  assert.ok(healthRes.headers.get("X-Request-ID"));
+  const healthBody = (await healthRes.json()) as { rule_version: string; supported_tax_years: number[] };
+  assert.equal(healthBody.rule_version, "2026.2");
+  assert.deepEqual(healthBody.supported_tax_years, [2025, 2026]);
 
   // 1. Register + login to get Bearer access token
   const regRes = await callRoute(
@@ -136,17 +151,46 @@ test("payments ledger, atomic revision supersession, delete 409 guard, void, and
 
   const payUsdRes = await callRoute(
     POST,
-    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}/payments`, "POST", token, {
-      payment_date: "2026-03-24",
-      currency: "USD",
-      amount: 600,
-      reference: "PRN-2026-001",
-      evidence_reference: "RCPT-001",
-    }),
+    makeReq(
+      `/api/businesses/${biz.id}/qpd-calculations/${calc1.id}/payments`,
+      "POST",
+      token,
+      {
+        payment_date: "2026-03-24",
+        currency: "USD",
+        amount: 600,
+        reference: "PRN-2026-001",
+        evidence_reference: "RCPT-001",
+      },
+      { "Idempotency-Key": "usd-idem-001" }
+    ),
     ["businesses", biz.id, "qpd-calculations", calc1.id, "payments"]
   );
   assert.equal(payUsdRes.status, 201);
+  const payUsd = (await payUsdRes.json()) as { id: string; is_date_inferred: boolean };
+  assert.equal(payUsd.is_date_inferred, false);
 
+  // Repeating with identical Idempotency-Key returns 200 and same payment without duplicating ledger row
+  const payUsdDup = await callRoute(
+    POST,
+    makeReq(
+      `/api/businesses/${biz.id}/qpd-calculations/${calc1.id}/payments`,
+      "POST",
+      token,
+      {
+        payment_date: "2026-03-24",
+        currency: "USD",
+        amount: 600,
+        reference: "PRN-2026-001",
+      },
+      { "Idempotency-Key": "usd-idem-001" }
+    ),
+    ["businesses", biz.id, "qpd-calculations", calc1.id, "payments"]
+  );
+  assert.equal(payUsdDup.status, 200);
+  assert.equal(((await payUsdDup.json()) as { id: string }).id, payUsd.id);
+
+  // Body idempotency_key works identically
   const payZigRes = await callRoute(
     POST,
     makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}/payments`, "POST", token, {
@@ -154,10 +198,23 @@ test("payments ledger, atomic revision supersession, delete 409 guard, void, and
       currency: "ZIG",
       amount: 5000,
       reference: "PRN-2026-002",
+      idempotency_key: "zig-body-key-1",
     }),
     ["businesses", biz.id, "qpd-calculations", calc1.id, "payments"]
   );
   assert.equal(payZigRes.status, 201);
+  const payZigDup = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}/payments`, "POST", token, {
+      payment_date: "2026-03-24",
+      currency: "ZIG",
+      amount: 5000,
+      reference: "PRN-2026-002",
+      idempotency_key: "zig-body-key-1",
+    }),
+    ["businesses", biz.id, "qpd-calculations", calc1.id, "payments"]
+  );
+  assert.equal(payZigDup.status, 200);
 
   // Reject over-reversal > net paid
   const badReversalRes = await callRoute(
@@ -236,6 +293,14 @@ test("payments ledger, atomic revision supersession, delete 409 guard, void, and
   assert.equal(calc2.actual_usd_paid, 450);
   assert.equal(calc2.actual_zig_paid, 5000);
   assert.equal(calc2.payments.length, 3);
+  assert.equal(
+    (calc2.payments[0] as { source_payment_id?: string | null; is_date_inferred?: boolean }).source_payment_id,
+    payUsd.id
+  );
+  assert.equal(
+    (calc2.payments[0] as { is_date_inferred?: boolean }).is_date_inferred,
+    false
+  );
 
   const oldCalc1Res = await callRoute(
     GET,
@@ -257,15 +322,41 @@ test("payments ledger, atomic revision supersession, delete 409 guard, void, and
   );
   assert.equal(delSuperseded.status, 409);
 
-  // 7. Voiding active calc2 marks it voided and excludes it from compliance
+  // 7. Voiding active calc2 marks it voided with voided_at and excludes it from compliance
   const voidRes = await callRoute(
     POST,
     makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc2.id}/void`, "POST", token),
     ["businesses", biz.id, "qpd-calculations", calc2.id, "void"]
   );
   assert.equal(voidRes.status, 200);
-  const voidedCalc2 = (await voidRes.json()) as { status: string };
+  const voidedCalc2 = (await voidRes.json()) as { status: string; voided_at?: string | null };
   assert.equal(voidedCalc2.status, "voided");
+  assert.ok(voidedCalc2.voided_at);
+
+  // Double-void and voiding superseded calculation return 409 Conflict
+  const doubleVoid = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc2.id}/void`, "POST", token),
+    ["businesses", biz.id, "qpd-calculations", calc2.id, "void"]
+  );
+  assert.equal(doubleVoid.status, 409);
+
+  const voidSuperseded = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${calc1.id}/void`, "POST", token),
+    ["businesses", biz.id, "qpd-calculations", calc1.id, "void"]
+  );
+  assert.equal(voidSuperseded.status, 409);
+
+  // Filtered calculation query (?status=voided&tax_year=2026&limit=1&offset=0)
+  const voidedListRes = await callRoute(
+    GET,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations?status=voided&tax_year=2026&limit=1&offset=0`, "GET", token),
+    ["businesses", biz.id, "qpd-calculations"]
+  );
+  assert.equal(voidedListRes.status, 200);
+  const voidedList = (await voidedListRes.json()) as Array<{ id: string }>;
+  assert.deepEqual(voidedList.map((c) => c.id), [calc2.id]);
 
   const compRes = await callRoute(
     GET,

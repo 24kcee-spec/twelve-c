@@ -1,0 +1,245 @@
+# TWELVE C — MASTER ENGINEERING AUDIT
+
+> **Scope & Baseline:** Audited against the current repository state (`phase1-engine/`, `phase2-backend/`, `phase3-frontend/`, `.github/workflows/test.yml`, leaving `phase4-fiscal/` untouched).
+>
+> **Excluded (Already Fixed Prior to This Audit):** Registry rate override enforcement (`tax_rate`/`aids_levy_rate` ignored in favour of `tax_rules.py` / `zimraMath.ts`), `carry_confirmed_payment` calculation revision carry-forward fix, Neon/Render/asyncpg URL normalization, and legacy `Migrated confirmed payment` startup backfill.
+
+---
+
+## Finding 1 — Non-Atomic Active-Quarter Supersession & Missing DB Uniqueness Constraint
+- **Severity:** Critical (P0)
+- **Category:** Payment Ledger & Financial Integrity
+- **File path:** `phase2-backend/app/crud/qpd_calculation.py`, `phase2-backend/alembic/versions/`, `phase3-frontend/src/app/api/[...path]/route.ts`, `phase3-frontend/src/lib/server/pgAdapter.ts`
+- **Function / component:** `create_qpd_calculation()`, `handleRequest()` (`POST /qpd-calculations`), `pgCreateCalculationAndSupersede()`
+- **What is wrong:** `create_qpd_calculation()` issues an un-locked query for active calculations, inserts a new row, and updates prior rows without `FOR UPDATE` locking or a PostgreSQL partial unique index. In `route.ts`, `dbInsertCalculation(record)` and `dbSupersedeQuarterCalculations(...)` execute as two separate autocommit queries with no transaction wrapper.
+- **Why it matters:** Two concurrent calculation submissions (double-click, two browser tabs, slow network retry) can produce two simultaneous `status='active'` calculations for the same `(business_id, tax_year, quarter)`, causing ambiguous compliance status, duplicate QPD obligations, and inconsistent carry-forward totals.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Add PostgreSQL partial unique index `(business_id, tax_year, quarter) WHERE status = 'active'` in both Alembic (`uq_qpd_calculations_one_active_per_quarter`) and `pgAdapter.ts` (`uq_app_qpd_one_active_per_quarter`, deduplicating any legacy active duplicates first), wrap revision creation + supersession inside a single DB transaction (`with_for_update()` in Phase 2, `withPgTransaction` in Phase 3), and supersede prior rows before inserting the new active row.
+- **Required test:** PostgreSQL partial-unique-index enforcement test in CI; concurrent/sequential revision tests verifying at most one active calculation per `(business_id, tax_year, quarter)`.
+- **Dependencies:** Alembic migration `f1a2b3c4d5e6`, `pgAdapter.ts` schema migration.
+- **Risks of changing it:** Any production database that already accumulated duplicate active rows for the same business/year/quarter would fail `CREATE UNIQUE INDEX` unless the migration cleanly marks older duplicates `superseded` pointing to the newest active row first.
+
+---
+
+## Finding 2 — Payment Duplication Risk & Non-Atomic Reversal Validation
+- **Severity:** Critical (P0)
+- **Category:** Payment Ledger & Concurrency Safety
+- **File path:** `phase2-backend/app/models/qpd_payment.py`, `phase2-backend/app/crud/qpd_calculation.py`, `phase3-frontend/src/app/api/[...path]/route.ts`, `phase3-frontend/src/lib/api.ts`, `phase3-frontend/src/lib/server/pgAdapter.ts`
+- **Function / component:** `record_payment()`, `confirm_actual_payment()`, `handleRequest()` (`POST /payments`, `POST /confirm-payment`), `ApiClient.addPayment()`
+- **What is wrong:**
+  1. `POST /payments` has no `Idempotency-Key` support or DB unique constraint, so network retries or double clicks create duplicate ZIMRA remittance records.
+  2. Reversal limit validation (`amount <= net_paid`) reads payments outside a row lock (`SELECT ... FOR UPDATE`), allowing two concurrent reversal requests to both pass validation and drive net paid negative.
+  3. Carrying confirmed payments on revision copies rows without recording `source_payment_id`, obscuring provenance of the original remittance event, and legacy backfilled rows lack `is_date_inferred` distinction.
+- **Why it matters:** Accountants rely on the payment ledger for TaRMS reconciliation. Duplicate remittances or negative net reversals break QPD balance carry-forward into Q2–Q4 and corrupt exported working papers.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Add `idempotency_key` + partial unique index `(calculation_id, idempotency_key) WHERE idempotency_key IS NOT NULL`, `source_payment_id`, and `is_date_inferred` columns to `qpd_payments` / `app_qpd_payments`; return the existing payment idempotently when `Idempotency-Key` matches; wrap `record_payment` / `confirm_actual_payment` in transactions with `FOR UPDATE` locking on the parent calculation row; send per-submission `Idempotency-Key` from `api.ts`.
+- **Required test:** Retry with same `Idempotency-Key` returns existing record without doubling `actual_*_paid`; concurrent/excess reversal rejected with `422`; carried payment retains `source_payment_id` without altering historical payment count expectations.
+- **Dependencies:** Finding 1 migration `f1a2b3c4d5e6`.
+- **Risks of changing it:** Existing API callers omitting `Idempotency-Key` must continue to work seamlessly (column nullable + partial index only when `IS NOT NULL`).
+
+---
+
+## Finding 3 — `void_calculation()` Allows Re-Voiding / Voiding Superseded Calculations & Lacks `voided_at`
+- **Severity:** High (P0)
+- **Category:** Payment Ledger & State Machine Integrity
+- **File path:** `phase2-backend/app/crud/qpd_calculation.py`, `phase2-backend/app/api/routes/qpd.py`, `phase2-backend/app/models/qpd_calculation.py`, `phase3-frontend/src/lib/server/pgAdapter.ts`, `phase3-frontend/src/app/api/[...path]/route.ts`, `phase3-frontend/src/lib/types.ts`
+- **Function / component:** `void_calculation()`, `pgVoidCalculation()`, `route.ts` (`POST /void`)
+- **What is wrong:** Calling `/void` succeeds on an already-voided or already-superseded calculation (silently overwriting `superseded` -> `voided` and breaking the audit trail), and `QpdCalculation` has no `voided_at` timestamp (despite `phase2-backend/README.md` already claiming `voided_at` existed).
+- **Why it matters:** Audit trails require explicit, immutable state transitions (`active -> voided` only; `superseded -> voided` or `voided -> voided` must be rejected) and an accurate `voided_at` timestamp while leaving historical `payments` intact.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Add `voided_at` (`DateTime(timezone=True)` / `TIMESTAMPTZ`) to both DB models and schemas; lock row and enforce `status == 'active'` -> else raise `409 Conflict`; never delete `payments` on void.
+- **Required test:** Voiding an unpaid or paid active calculation sets `status='voided'` and `voided_at`, preserves payment history, and subsequent void attempts or voiding a `superseded` calculation return `409`.
+- **Dependencies:** Alembic migration `f1a2b3c4d5e6`, `pgAdapter.ts`.
+- **Risks of changing it:** Low; clients expecting 200 on repeated void calls now receive semantic 409 Conflict.
+
+---
+
+## Finding 4 — Section 13C `sports_exchange_rate_source` Ellipsis Sentinel Bypass
+- **Severity:** High (P1)
+- **Category:** Tax Engine & Evidence Validation
+- **File path:** `phase1-engine/src/zimra_qpd/calculator.py`, `phase2-backend/engine/zimra_qpd/calculator.py`, `phase3-frontend/src/lib/zimraMath.ts`
+- **Function / component:** `calculate_qpd()`, `validateAndCapSection13C()`
+- **What is wrong:** `calculator.py:370` transforms `data.sports_exchange_rate_source is None` into Ellipsis (`...`), which instructs `section13c.py:117` (`exchange_rate_source is not ...`) to skip validating that an exchange-rate source was supplied when ZiG Section 13C expenditure is claimed. `zimraMath.ts:210` mirrors the same bypass when `sports_exchange_rate_source === undefined`.
+- **Why it matters:** When claiming Section 13C expenditure in ZiG, the US$10,000 cap depends on the conversion rate source. Passing `null`/`None` or omitting the field in the API silently bypassed mandatory evidence validation while only empty string `""` was rejected.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Pass `data.sports_exchange_rate_source` directly from `calculator.py` (removing the `...` sentinel conversion) and require a non-empty `sports_exchange_rate_source` in both `section13c.py` and `zimraMath.ts` whenever `spend_zig > 0`. Update existing test fixtures that claim ZiG Section 13C spend to include an explicit rate source, and add negative tests for omitted/`None`/`""` rate sources.
+- **Required test:** `test_section13c.py`, `test_calculator.py`, `zimraMath.test.ts`, and `engineParity.test.ts` verifying rejection of omitted, `None`, and blank `sports_exchange_rate_source` when `spend_zig > 0`.
+- **Dependencies:** Engine parity sync (`phase1-engine` <-> `phase2-backend` <-> `zimraMath.ts`).
+- **Risks of changing it:** Legacy API callers submitting ZiG Section 13C claims without an exchange-rate source will now correctly receive a `422` validation error instead of silently proceeding.
+
+---
+
+## Finding 5 — `rolling_estimate.py` Lacks Non-Finite & Boolean Input Guards
+- **Severity:** Medium (P1)
+- **Category:** Tax Engine Input Validation
+- **File path:** `phase1-engine/src/zimra_qpd/rolling_estimate.py`, `phase2-backend/engine/zimra_qpd/rolling_estimate.py`
+- **Function / component:** `_d()`, `window_for_quarter()`, `rolling_annual_estimate()`
+- **What is wrong:** Unlike `calculator.py` and `section13c.py`, `rolling_estimate.py` accepts `bool`, `NaN`, `Infinity`, and malformed strings without raising clear `ValueError` exceptions (`Decimal("nan")`, `True + True` evaluates silently, and `window_for_quarter([1,2,3], True)` resolves quarter `1`).
+- **Why it matters:** Inconsistent validation across Phase 1 modules lets `NaN`/`Infinity`/`bool` corrupt annualized sales before entering `calculate_qpd()`.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Mirror `_d()` from `section13c.py` (`bool` check, `InvalidOperation` catch, `d.is_finite()` check) and validate `one_off` finite, `quarter` not `bool` in `window_for_quarter()`, syncing identically to `phase2-backend/engine/zimra_qpd/rolling_estimate.py`.
+- **Required test:** `test_rolling_estimate.py` asserting `ValueError` for `NaN`, `Infinity`, and `bool` inputs on both `window_for_quarter` and `rolling_annual_estimate`.
+- **Dependencies:** Phase 1/Phase 2 engine parity test.
+- **Risks of changing it:** None; rejects invalid numeric/boolean inputs cleanly.
+
+---
+
+## Finding 6 — Engine Parity Suite Covers Only 6 Fixed Vectors & Misses Schedule/Balance Fields
+- **Severity:** Medium (P1)
+- **Category:** Tax Engine Verification
+- **File path:** `phase3-frontend/src/lib/engineParity.test.ts`
+- **Function / component:** `SCENARIOS`, parity assertions
+- **What is wrong:** `engineParity.test.ts` previously tested only 6 scenarios and did not compare schedule instalment rows (`usd`, `zig`, `income_tax_usd`, `aids_levy_usd`, `return_date`, `usd_balance`, `zig_balance`), `sports_credit_added_to_assessed_loss_*`, `income_tax_before_credits_*`, or `quarter_percentage` field-by-field.
+- **Why it matters:** Subtle rounding or schedule-line differences between Python (`calculator.py`) and TypeScript (`zimraMath.ts`) could go undetected.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Expand `engineParity.test.ts` to 20+ comprehensive scenarios (various taxpayer categories including BOOT/BOT, manufacturing exporter tiers, licensed investor holiday, SEZ, Notice 58 trade types, Section 13C assessed loss / carry-forward / multi-year, Q1–Q4, 50:50 threshold boundary, zero income, credit exhaustion) and compare every scalar and schedule-line field with tight tolerance (`<= 0.01`).
+- **Required test:** `npx tsx --test phase3-frontend/src/lib/engineParity.test.ts`.
+- **Dependencies:** Local `python3` runtime.
+- **Risks of changing it:** None.
+
+---
+
+## Finding 7 — Concurrent Startup Migration Race & Missing Real-PostgreSQL CI Verification
+- **Severity:** High (P0)
+- **Category:** Database, Migrations & DevOps
+- **File path:** `phase2-backend/Dockerfile`, `phase2-backend/scripts/`, `.github/workflows/test.yml`
+- **Function / component:** Docker `CMD`, GitHub Actions `phase2-backend` job
+- **What is wrong:**
+  1. `phase2-backend/Dockerfile:21` runs `alembic upgrade head && exec uvicorn ...` directly at container startup. When multiple instances roll out concurrently against Neon PostgreSQL, simultaneous `alembic upgrade head` executions race on DDL and `alembic_version`.
+  2. There is no pre-migration validation that `MFA_ENCRYPTION_KEY` is configured in production before booting.
+  3. `.github/workflows/test.yml` only tests SQLite metadata creation + `alembic heads` string check; it never executes the 12+ Alembic migrations or partial unique indexes against real PostgreSQL.
+- **Why it matters:** Concurrent container restarts during Render deploys risk migration lock failures or corrupted states, and PostgreSQL-specific SQL (e.g. `postgresql_where` partial indexes, `UUID`, timezone-aware columns) is never validated before deploy.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Create `phase2-backend/scripts/run_migrations.py` acquiring a PostgreSQL session advisory lock (`pg_advisory_lock(742026012)`), verifying `MFA_ENCRYPTION_KEY` in production, running `alembic upgrade head`, and releasing the lock cleanly before Uvicorn starts. Add a `postgres:16` service job in `.github/workflows/test.yml` that runs the full Alembic upgrade chain and tests partial unique constraints.
+- **Required test:** `postgres-migrations` CI job against `postgres:16`.
+- **Dependencies:** `psycopg` / SQLAlchemy sync engine URL normalization in `run_migrations.py`.
+- **Risks of changing it:** Advisory lock requires DB connectivity at startup; bounded timeout/retry prevents indefinite hangs.
+
+---
+
+## Finding 8 — Silent Email Delivery Failures on Registration, Resend & Password Reset
+- **Severity:** High (P0)
+- **Category:** Authentication & Email Reliability
+- **File path:** `phase2-backend/app/api/routes/auth.py`, `phase3-frontend/src/app/api/[...path]/route.ts`
+- **Function / component:** `register()`, `resend_verification()`, `forgot_password()`, `route.ts` equivalent handlers
+- **What is wrong:** Both `auth.py` and `route.ts` discard the boolean/`{ ok }` return value of `send_verification_email` / `send_password_reset_email` / `sendCodeEmail`. If Brevo rejects or times out, registration returns `201` for an unverified account whose OTP email was never delivered, and resend/forgot-password return `200` claiming a code is on its way.
+- **Why it matters:** Users get locked out unable to verify or recover their accounts with no error surfaced and no ability to re-register the email cleanly.
+- **Classification:** **Confirmed**
+- **Recommended correction:** When email delivery fails (`sent is False` in Phase 2 preserving existing `None`-returning test mocks, or `!emailRes.ok` in Phase 3), roll back/clean up the newly created unverified user during registration and return `503 Service Unavailable`; return `503` on resend/reset when Brevo fails to deliver. Never log OTP codes or secrets.
+- **Required test:** Unit/route tests mocking Brevo failure returning HTTP `503` and permitting registration retry.
+- **Dependencies:** None.
+- **Risks of changing it:** Test mocks that return `None` in `phase2-backend/tests/conftest.py` must continue to succeed (`sent is False` check).
+
+---
+
+## Finding 9 — Missing Rate Limiting on Standalone Next.js Auth Endpoints & Unconfigured Shared Storage in SlowAPI
+- **Severity:** High (P1)
+- **Category:** Application Security & Abuse Protection
+- **File path:** `phase2-backend/app/core/limiter.py`, `phase2-backend/app/config.py`, `phase3-frontend/src/app/api/[...path]/route.ts`, `phase3-frontend/src/lib/server/auth.ts`
+- **Function / component:** `limiter`, `handleRequest()` (`/auth/login`, `/auth/register`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/mfa/login`)
+- **What is wrong:**
+  1. In standalone Next.js mode (`route.ts`), auth endpoints have zero request rate limiting beyond 5-attempt OTP counters, leaving `/auth/login`, `/auth/register`, `/auth/mfa/login`, and email triggers exposed to brute force / flooding.
+  2. Phase 2 `limiter.py` hardcodes SlowAPI in-memory storage instead of reading an optional shared Redis/Memcached `RATE_LIMIT_STORAGE_URL`.
+- **Why it matters:** Without rate limiting and shared limit storage across multi-instance deployments, credential stuffing and email flooding degrade availability and weaken OTP/password security.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Add `rate_limit_storage_url` to Phase 2 `Settings` and pass `storage_uri=settings.rate_limit_storage_url or "memory://"` to `Limiter`. Implement bounded sliding-window rate limiting on Phase 3 `/auth/*` sensitive endpoints (IP + email/target key) returning `429` + `Retry-After`.
+- **Required test:** `securityHardening.test.ts` verifying 429 after threshold on auth routes; Phase 2 settings check for `rate_limit_storage_url`.
+- **Dependencies:** None.
+- **Risks of changing it:** Ensure test suites that run multiple auth calls across unique emails don't collide on a shared test IP unless distinct IPs or high per-route budgets are used cleanly.
+
+---
+
+## Finding 10 — TinyFish In-Memory Quota, Permissive DNS Catch, Redirect SSRF & Fragile FX Regex
+- **Severity:** High (P1)
+- **Category:** Plugins, External Requests & SSRF Defense
+- **File path:** `phase3-frontend/src/lib/server/plugins.ts`, `phase3-frontend/src/app/dashboard/[businessId]/new/page.tsx`
+- **Function / component:** `enforceTinyFishQuota()`, `assertPublicDnsResolution()`, `fetchJsonSafe()`, `handleFetchRbzRate()`
+- **What is wrong:**
+  1. `enforceTinyFishQuota()` tracks daily/hourly runs in a process-local `Map`, bypassing limits across serverless Vercel instances.
+  2. `assertPublicDnsResolution()` catches non-explicit errors and continues, failing open on unexpected DNS resolution errors.
+  3. `fetchJsonSafe()` follows default `fetch` redirects (`redirect: "follow"`), allowing an external allowlisted URL to 302-redirect into an internal/private metadata IP.
+  4. `new/page.tsx:268` uses `/\b(\d{1,3}(?:\.\d{1,4})?)\b/`, which captures arbitrary dates/day numbers (e.g. `10` from `10 Dec 2026`) before the decimal FX rate (`26.8000`).
+- **Why it matters:** SSRF redirect bypass and fail-open DNS violate security boundaries; cross-instance quota bypass risks unbounded TinyFish spend; matching a date day number as the exchange rate miscalculates QPD tax liability.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Add `app_tinyfish_usage` table in `pgAdapter.ts` for atomic PostgreSQL quota tracking (with memory fallback when PG is unavailable); fail closed on DNS lookup failures in `assertPublicDnsResolution()`; set `redirect: "manual"` and reject 3xx in `fetchJsonSafe()`; extract RBZ rate parser into a unit-tested pure helper prioritizing rate-labelled / decimal numbers over bare integers.
+- **Required test:** `securityHardening.test.ts` testing 3xx rejection, DNS failure fail-closed, quota enforcement, and FX regex extraction on realistic RBZ strings containing dates.
+- **Dependencies:** `pgAdapter.ts` schema (`app_tinyfish_usage`).
+- **Risks of changing it:** External endpoints returning HTTP 301/302 (e.g. `http://` -> `https://` redirect) must be configured directly as canonical `https://` URLs.
+
+---
+
+## Finding 11 — Unfiltered/Unpaginated Calculation Listing & Hardcoded `2026` Business Validation
+- **Severity:** Medium (P1)
+- **Category:** Performance, Scalability & Tax-Year Hygiene
+- **File path:** `phase2-backend/app/crud/qpd_calculation.py`, `phase2-backend/app/api/routes/qpd.py`, `phase2-backend/app/crud/business.py`, `phase2-backend/app/schemas/business.py`, `phase3-frontend/src/app/api/[...path]/route.ts`, `phase3-frontend/src/lib/server/pgAdapter.ts`
+- **Function / component:** `list_calculations()`, `GET /qpd-calculations`, `business` create/update profile validation
+- **What is wrong:** `GET /businesses/{id}/qpd-calculations` ignores query filters (`status`, `tax_year`, `limit`, `offset`) and always dumps the full calculation history for a business (contradicting `phase2-backend/README.md`). Meanwhile, business creation/update hardcodes `tax_year=2026` instead of resolving dynamically from approved registry years.
+- **Why it matters:** Long-lived businesses accumulate dozens of QPD revisions and multi-year records; fetching unpaginated histories slows dashboard loading. Hardcoding `2026` breaks clean rollout of future tax years.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Add backward-compatible optional `?status=active|superseded|voided|all`, `?tax_year=`, `?limit=`, `?offset=` filtering to both Phase 2 and Phase 3 `GET /qpd-calculations`, and replace hardcoded `2026` with dynamic `default_tax_year()` / `defaultTaxYear()` derived from `TAX_RULE_REGISTRY`.
+- **Required test:** `paymentsRevisions.test.ts` and `test_payments_and_revisions.py` verifying status, tax_year, and limit/offset filtering while preserving default unfiltered array response for existing clients.
+- **Dependencies:** None.
+- **Risks of changing it:** Returning a plain JSON array (rather than wrapping in an envelope object) preserves 100% backward compatibility with all existing frontend callers and tests.
+
+---
+
+## Finding 12 — Spreadsheet Formula Injection Risk, Notice 58 XLSX Divergence & PDF Ledger Detail
+- **Severity:** High (P1)
+- **Category:** Exports & Working Papers
+- **File path:** `phase1-engine/src/zimra_qpd/xlsx_export.py`, `phase2-backend/engine/zimra_qpd/xlsx_export.py`, `phase3-frontend/src/lib/server/exports.ts`
+- **Function / component:** `_set()`, `_working_papers_sheet()`, `buildWorkingPapersWorkbook()`, `buildWorkingPapersPdf()`
+- **What is wrong:**
+  1. Neither Python `xlsx_export.py` nor TypeScript `exports.ts` neutralizes untrusted business names / payment references starting with `=`, `+`, `-`, `@`, `\t`, `\r` when writing spreadsheet string cells (spreadsheet formula injection / CSV-Excel DDE risk).
+  2. Python `xlsx_export.py` applies profit-tax Excel formulas even when `rule_mode == "notice58_fixed_quarterly"`, diverging from TypeScript `exports.ts` which correctly branches formulas for Notice 58.
+  3. Phase 3 server-side PDF (`buildWorkingPapersPdf`) lacks per-quarter dated payment/reversal ledger detail and `Page X of Y` footers.
+- **Why it matters:** Exporting a business named `=HYPERLINK(...)` or `+cmd|...` executes formulas in Excel; Notice 58 Excel working papers must accurately reflect fixed quarterly obligations rather than taxable-profit formulas; accountants reviewing PDFs need page counts and full payment/reversal trace.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Prefix-escape untrusted strings beginning with formula trigger characters (`'=`, `'+`, `'-`, `'@`) in both Python and TypeScript XLSX writers; align `xlsx_export.py` Notice 58 working-paper rows/formulas with `exports.ts`; add payment-ledger summary rows and `Page X of Y` footer to `buildWorkingPapersPdf()`.
+- **Required test:** `exports.test.ts` testing formula-injection neutralization, Notice 58 workbook content, payment/reversal rows in PDF, and `Page X of Y` footers.
+- **Dependencies:** Engine sync between `phase1-engine` and `phase2-backend`.
+- **Risks of changing it:** None; safe text prefixing preserves visual string readability while preventing Excel formula execution.
+
+---
+
+## Finding 13 — Documentation Drift in `phase2-backend/README.md`
+- **Severity:** Low (P2)
+- **Category:** Documentation & Maintainability
+- **File path:** `phase2-backend/README.md`
+- **Function / component:** API / Migration contract table
+- **What is wrong:** `README.md` references `/compliance/{tax_year}` and `/exports/working-papers/{tax_year}.xlsx`, whereas actual FastAPI routes are `/compliance?tax_year=` and `/export/excel?tax_year=` (with `/export/pdf`).
+- **Why it matters:** Misleads operators and integrators debugging Render / FastAPI endpoints.
+- **Classification:** **Confirmed**
+- **Recommended correction:** Align route paths, query filters (`?status=&tax_year=&limit=&offset=`), `voided_at`, `idempotency_key`, and migration runner instructions in `phase2-backend/README.md` with the implemented code.
+- **Required test:** Manual doc-to-route verification.
+- **Dependencies:** Findings 1–3, 11.
+- **Risks of changing it:** None.
+
+---
+
+## Finding 14 — Floating-Point (`DOUBLE PRECISION` / `Float`) Financial Columns & Cascade Retention Policy
+- **Severity:** Medium (P2 — Roadmap / Architectural Recommendation)
+- **Category:** Money Precision & Financial Retention
+- **File path:** `phase2-backend/app/models/{qpd_calculation,qpd_payment,business}.py`, `phase3-frontend/src/lib/server/pgAdapter.ts`
+- **Function / component:** ORM & DDL column definitions (`actual_usd_paid`, `actual_zig_paid`, `amount`, `default_exchange_rate`); `ForeignKey(..., ondelete="CASCADE")` on financial tables
+- **What is wrong:** Calculations execute in exact 50-digit `Decimal` in Python (and `roundHalfUpCents` in TS), but persisted payment `amount`, `actual_usd_paid`, and `actual_zig_paid` columns currently use SQL `Float` / `DOUBLE PRECISION`. Additionally, `User -> Business -> QpdCalculation -> QpdPayment` uses `ON DELETE CASCADE`, allowing account deletion to physically remove financial history (even though single-calculation `DELETE` already enforces `409`).
+- **Why it matters:** While binary IEEE-754 floats preserve exact 2-decimal cent values up to `$10^13`, strict accounting databases prefer `NUMERIC(14, 2)` to guarantee decimal exactness at the storage engine level, and long-term compliance often benefits from soft-archival instead of hard-deleting businesses with historical confirmed payments.
+- **Classification:** **Recommendation (Conditional on maintenance window)**
+- **Recommended correction:** Keep all arithmetic Decimal-quantized to 2 d.p. now, and schedule a verified two-step maintenance migration to `NUMERIC(14, 2)` (with before/after sum reconciliation assertions) plus an explicit archive/soft-delete flag for businesses holding confirmed tax payments (preserving existing `DELETE /businesses/{id}` / `DELETE /auth/me` contract tests until product sign-off).
+- **Required test:** Before-and-after SQL `SUM(amount)` reconciliation script on a staging snapshot before altering column types in production.
+- **Dependencies:** Coordinated Neon staging rehearsal.
+- **Risks of changing it:** Changing column types from `DOUBLE PRECISION` to `NUMERIC(14,2)` acquires an `ACCESS EXCLUSIVE` lock on `qpd_payments` / `qpd_calculations` and changes existing cascade-delete test expectations if deletion is blocked without updating user account lifecycle rules.
+
+---
+
+## Finding 15 — Monitoring, Structured Request Correlation & Disaster Recovery Runbook
+- **Severity:** Medium (P2 — Operational Recommendation)
+- **Category:** Production Operations & Observability
+- **File path:** `phase2-backend/app/main.py`, `phase3-frontend/src/app/api/[...path]/route.ts`, `TWELVE_C_TEST_MATRIX.md`
+- **Function / component:** `CatchAllMiddleware`, `dispatchRequest()`, `/health`
+- **What is wrong:** Errors log without request correlation IDs, `/health` does not report deployment/engine/rule-version metadata, and no formal failed-migration / compromised-session recovery procedure is bundled in docs.
+- **Why it matters:** Correlation IDs and rule/engine version headers accelerate incident triage on Vercel/Render without exposing PII or secrets.
+- **Classification:** **Recommendation + Safe Enhancement**
+- **Recommended correction:** Expose safe non-secret `engine_version` / `supported_tax_years` in `/health` and attach an `X-Request-ID` header + structured operational log context without ever logging passwords, OTPs, JWTs, or database strings. Document recovery procedures in `TWELVE_C_ARCHITECTURE.md` / handover notes.
+- **Required test:** `/health` response & header check.
+- **Dependencies:** None.
+- **Risks of changing it:** Minimal; strictly additive metadata.

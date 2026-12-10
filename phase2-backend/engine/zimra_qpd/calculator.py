@@ -367,7 +367,7 @@ def calculate_qpd(data: QpdInput) -> QpdResult:
             expenditure_date=data.sports_expenditure_date,
             prior_year_tax_compliant=data.sports_prior_year_tax_compliant, nssa_compliant=data.sports_nssa_compliant,
             evidence_reference=data.sports_evidence_reference,
-            exchange_rate_source=(data.sports_exchange_rate_source if data.sports_exchange_rate_source is not None else ...),
+            exchange_rate_source=data.sports_exchange_rate_source,
             brought_forward_usd=data.sports_credit_brought_forward_usd,
             brought_forward_zig=data.sports_credit_brought_forward_zig,
             brought_forward_tax_year=data.sports_credit_brought_forward_tax_year,

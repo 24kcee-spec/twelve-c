@@ -22,4 +22,8 @@ def get_real_client_ip(request: Request) -> str:
     return peer_host
 
 
-limiter = Limiter(key_func=get_real_client_ip)
+_settings = get_settings()
+limiter = Limiter(
+    key_func=get_real_client_ip,
+    storage_uri=(_settings.rate_limit_storage_url or "memory://"),
+)

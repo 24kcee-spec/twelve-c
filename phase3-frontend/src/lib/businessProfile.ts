@@ -1,5 +1,5 @@
 import { SpecialQpdCase, TaxpayerCategory } from "./types";
-import { getNotice58FixedQpdAmount, resolveTaxpayerTaxRate } from "./zimraMath";
+import { defaultTaxYear, getNotice58FixedQpdAmount, resolveTaxpayerTaxRate } from "./zimraMath";
 
 export const TAXPAYER_CATEGORY_OPTIONS: { value: TaxpayerCategory; label: string }[] = [
   { value: "company_or_trust", label: "Company or trust — 25%" },
@@ -128,19 +128,20 @@ export function describeBusinessProfileSummary(
     ? Number(draft.manufacturingExportPercent)
     : null;
   try {
+    const activeTaxYear = defaultTaxYear();
     if (draft.specialQpdCase === "notice58_unregistered_trade") {
       const fixed = getNotice58FixedQpdAmount(
-        2026,
+        activeTaxYear,
         draft.specialQpdCase,
         false,
         draft.notice58TradeType
       );
       return fixed !== null
-        ? `Fixed QPD amount: US$${fixed.toLocaleString("en-US")} per quarter (2026 Public Notice 58)`
+        ? `Fixed QPD amount: US$${fixed.toLocaleString("en-US")} per quarter (${activeTaxYear} Public Notice 58)`
         : "Select a Public Notice 58 trader category";
     }
     const rate = resolveTaxpayerTaxRate(
-      2026,
+      activeTaxYear,
       draft.taxpayerCategory,
       needsYears ? years : null,
       draft.taxpayerCategory === "manufacturing_exporter" ? exportPct : null,

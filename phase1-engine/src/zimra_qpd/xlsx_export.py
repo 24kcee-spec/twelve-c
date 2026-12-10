@@ -61,6 +61,15 @@ class QuarterExportData:
     payment_confirmed_at: datetime | None = None
 
 
+def _safe_text(value: object) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
+
+
 def _set(ws: Worksheet, cell: str, value, font=_FONT_VALUE, fmt: str | None = None, fill=None, align=None):
     c = ws[cell]
     c.value = value
@@ -154,7 +163,8 @@ def _read_me_sheet(
     for col, w in zip("ABCDEF", (3, 34, 20, 20, 20, 20)):
         ws.column_dimensions[col].width = w
 
-    _banner(ws, "Twelve C", f"QPD Working Papers \u2014 {business_name} \u2014 {tax_year} \u00b7 Rule v{rule_version}")
+    safe_business = _safe_text(business_name)
+    _banner(ws, "Twelve C", f"QPD Working Papers \u2014 {safe_business} \u2014 {tax_year} \u00b7 Rule v{rule_version}")
 
     rows = [
         ("", ""),
@@ -216,7 +226,7 @@ def _quarter_headers(ws: Worksheet, quarters: list[QuarterExportData], header_ro
     _set(ws, f"B{header_row}", "", font=_FONT_QHEAD, fill=_FILL_HEADER)
     ws[f"B{header_row}"].fill = _FILL_HEADER
     for col, q in zip(QUARTER_COLUMNS, quarters):
-        label = f"{q.quarter_label or f'Q{q.quarter}'} \u2014 due {q.due_date}"
+        label = f"{_safe_text(q.quarter_label or f'Q{q.quarter}')} \u2014 due {q.due_date}"
         if not q.has_calculation:
             label += "  (not yet calculated)"
         _set(ws, f"{col}{header_row}", label, font=_FONT_QHEAD, fill=_FILL_HEADER)
@@ -289,6 +299,8 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
     add("sports_evidence_ref", "Section 13C supporting evidence reference")
     add("sports_rate_source", "Section 13C ZiG conversion rate source")
     add("rule_version", "Calculation rule version")
+    add("rule_mode", "Rule mode")
+    add("fixed_qpd_usd", "Public Notice 58 fixed quarterly tax \u2014 USD")
     r += 1
 
     add("wht_sec80_usd", "Contract WHT prepayment (Sec. 80) \u2014 USD", section="Withholding tax prepayments & payments")
@@ -364,14 +376,18 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
         put("loss_zig", i.get("assessed_loss_zig"), ZIG_FMT)
         put("other_credits_usd", i.get("other_tax_credits_usd") or 0, USD_FMT)
         put("other_credits_zig", i.get("other_tax_credits_zig") or 0, ZIG_FMT)
-        put("other_credits_ref", i.get("other_tax_credit_reference") or "", "@")
+        put("other_credits_ref", _safe_text(i.get("other_tax_credit_reference") or ""), "@")
         put("sports_bf_usd", res.get("sports_credit_opening_usd", i.get("sports_credit_brought_forward_usd") or 0), USD_FMT)
         put("sports_bf_zig", res.get("sports_credit_opening_zig", i.get("sports_credit_brought_forward_zig") or 0), ZIG_FMT)
         put("sports_credit_usd", res.get("sports_credit_eligible_usd", i.get("sports_expenditure_credit_usd") or 0), USD_FMT)
         put("sports_credit_zig", res.get("sports_credit_eligible_zig", i.get("sports_expenditure_credit_zig") or 0), ZIG_FMT)
-        put("sports_evidence_ref", i.get("sports_evidence_reference") or "", "@")
-        put("sports_rate_source", i.get("sports_exchange_rate_source") or "", "@")
-        put("rule_version", res.get("rule_version") or "", "@")
+        put("sports_evidence_ref", _safe_text(i.get("sports_evidence_reference") or ""), "@")
+        put("sports_rate_source", _safe_text(i.get("sports_exchange_rate_source") or ""), "@")
+        put("rule_version", _safe_text(res.get("rule_version") or ""), "@")
+        rule_mode = str(res.get("rule_mode") or "")
+        fixed_q_usd = float(res.get("total_tax_usd") or 0) / 4.0 if rule_mode == "notice58_fixed_quarterly" else 0.0
+        put("rule_mode", _safe_text(rule_mode), "@")
+        put("fixed_qpd_usd", fixed_q_usd, USD_FMT)
 
         s80_u, s80_z, dir_u, dir_z, oth_u, oth_z, tot_u, tot_z = _resolve_wht_totals(i)
         put("wht_sec80_usd", s80_u, USD_FMT)
@@ -382,7 +398,7 @@ def _inputs_sheet(wb: Workbook, business_name: str, tax_year: int, quarters: lis
         put("wht_other_zig", oth_z, ZIG_FMT)
         put("wht_usd", tot_u, USD_FMT)
         put("wht_zig", tot_z, ZIG_FMT)
-        put("wht_reference", i.get("withholding_credit_reference") or "", "@")
+        put("wht_reference", _safe_text(i.get("withholding_credit_reference") or ""), "@")
 
         put("prev_paid_usd", i.get("previous_qpds_paid_usd"), USD_FMT)
         put("prev_paid_zig", i.get("previous_qpds_paid_zig"), ZIG_FMT)
@@ -523,12 +539,15 @@ def _working_papers_sheet(
         f("usd_share", f"=IF({ti}=0,0,{nu}/{ti})", PCT_FMT)
         f("zig_share", f"=IF({ti}=0,0,{col}{rows['zig_in_usd']}/{ti})", PCT_FMT)
         us = f"{col}{rows['usd_share']}"
-        f("excess_usd_transferred", f"=IF({ti}=0,0,IF({us}>0.5,MAX(0,{nu}-0.5*{ti}),0))", USD_FMT)
-        f("ratio_usd", f"=IF({ti}=0,0,IF({us}>0.5,0.5,{us}))", PCT_FMT)
-        f("ratio_zig", f"=IF({ti}=0,0,1-{col}{rows['ratio_usd']})", PCT_FMT)
+        rm_ref = f"{IN}{IR['rule_mode']}"
+        fq_ref = f"{IN}{IR['fixed_qpd_usd']}"
+
+        f("excess_usd_transferred", f'=IF({rm_ref}="notice58_fixed_quarterly",0,IF({ti}=0,0,IF({us}>0.5,MAX(0,{nu}-0.5*{ti}),0)))', USD_FMT)
+        f("ratio_usd", f'=IF({rm_ref}="notice58_fixed_quarterly",1,IF({ti}=0,0,IF({us}>0.5,0.5,{us})))', PCT_FMT)
+        f("ratio_zig", f'=IF({rm_ref}="notice58_fixed_quarterly",0,IF({ti}=0,0,1-{col}{rows["ratio_usd"]}))', PCT_FMT)
         f(
             "rule_applied",
-            f'=IF({ti}=0,"No income yet",IF({us}>0.5,"USD > 50%: 50/50 basis","<=50% USD: Currency of trade"))',
+            f'=IF({rm_ref}="notice58_fixed_quarterly","Public Notice 58 fixed quarterly",IF({ti}=0,"No income yet",IF({us}>0.5,"USD > 50%: 50/50 basis","<=50% USD: Currency of trade")))',
             "@",
         )
 
@@ -548,8 +567,8 @@ def _working_papers_sheet(
         td = f"{col}{rows['total_ded']}"
 
         # USD leg (ITF 12C order)
-        f("adj_inc_usd", f"=IF({ti}=0,0,IF({us}>0.5,0.5*{ti},{nu}))", USD_FMT)
-        f("adj_ded_usd", f"=IF({ti}=0,{du},IF({us}>0.5,0.5*{td},{du}))", USD_FMT)
+        f("adj_inc_usd", f'=IF({rm_ref}="notice58_fixed_quarterly",0,IF({ti}=0,0,IF({us}>0.5,0.5*{ti},{nu})))', USD_FMT)
+        f("adj_ded_usd", f'=IF({rm_ref}="notice58_fixed_quarterly",0,IF({ti}=0,{du},IF({us}>0.5,0.5*{td},{du})))', USD_FMT)
         f("profit_pre_loss_usd", f"=MAX(0,{col}{rows['adj_inc_usd']}-{col}{rows['adj_ded_usd']})", USD_FMT)
         f(
             "loss_usd",
@@ -558,7 +577,7 @@ def _working_papers_sheet(
         )
         f(
             "taxable_profit_usd",
-            f"=IF({ti}=0,0,MAX(0,{col}{rows['profit_pre_loss_usd']}-{col}{rows['loss_usd']}))",
+            f'=IF({rm_ref}="notice58_fixed_quarterly",0,IF({ti}=0,0,MAX(0,{col}{rows["profit_pre_loss_usd"]}-{col}{rows["loss_usd"]})))',
             USD_FMT,
             bold=True,
         )
@@ -594,11 +613,16 @@ def _working_papers_sheet(
             USD_FMT,
         )
         f("aids_levy_usd", f"={col}{rows['income_tax_usd']}*{col}{rows['aids_levy_rate']}", USD_FMT)
-        f("total_tax_usd", f"={col}{rows['income_tax_usd']}+{col}{rows['aids_levy_usd']}", USD_FMT, bold=True)
+        f(
+            "total_tax_usd",
+            f'=IF({rm_ref}="notice58_fixed_quarterly",4*{fq_ref},{col}{rows["income_tax_usd"]}+{col}{rows["aids_levy_usd"]})',
+            USD_FMT,
+            bold=True,
+        )
 
         # ZiG leg (ITF 12C order)
-        f("adj_inc_zig", f"=IF({ti}=0,0,IF({us}>0.5,0.5*{ti}*{exr},{nz}))", ZIG_FMT)
-        f("adj_ded_zig", f"=IF({ti}=0,{dz},IF({us}>0.5,0.5*{td}*{exr},{dz}))", ZIG_FMT)
+        f("adj_inc_zig", f'=IF({rm_ref}="notice58_fixed_quarterly",0,IF({ti}=0,0,IF({us}>0.5,0.5*{ti}*{exr},{nz})))', ZIG_FMT)
+        f("adj_ded_zig", f'=IF({rm_ref}="notice58_fixed_quarterly",0,IF({ti}=0,{dz},IF({us}>0.5,0.5*{td}*{exr},{dz})))', ZIG_FMT)
         f("profit_pre_loss_zig", f"=MAX(0,{col}{rows['adj_inc_zig']}-{col}{rows['adj_ded_zig']})", ZIG_FMT)
         f(
             "loss_zig",
@@ -607,7 +631,7 @@ def _working_papers_sheet(
         )
         f(
             "taxable_profit_zig",
-            f"=IF({ti}=0,0,MAX(0,{col}{rows['profit_pre_loss_zig']}-{col}{rows['loss_zig']}))",
+            f'=IF({rm_ref}="notice58_fixed_quarterly",0,IF({ti}=0,0,MAX(0,{col}{rows["profit_pre_loss_zig"]}-{col}{rows["loss_zig"]})))',
             ZIG_FMT,
             bold=True,
         )
@@ -643,13 +667,18 @@ def _working_papers_sheet(
             ZIG_FMT,
         )
         f("aids_levy_zig", f"={col}{rows['income_tax_zig']}*{col}{rows['aids_levy_rate']}", ZIG_FMT)
-        f("total_tax_zig", f"={col}{rows['income_tax_zig']}+{col}{rows['aids_levy_zig']}", ZIG_FMT, bold=True)
+        f(
+            "total_tax_zig",
+            f'=IF({rm_ref}="notice58_fixed_quarterly",0,{col}{rows["income_tax_zig"]}+{col}{rows["aids_levy_zig"]})',
+            ZIG_FMT,
+            bold=True,
+        )
 
         # QPD Instalment & Reconciliation
         f("quarter_pct", f"={IN}{IR['quarter_pct']}", PCT_FMT)
         f("cum_pct", f"={IN}{IR['cumulative_pct']}", PCT_FMT)
         cp = f"{col}{rows['cum_pct']}"
-        f("cum_due_usd", f"={col}{rows['total_tax_usd']}*{cp}", USD_FMT)
+        f("cum_due_usd", f'=IF({rm_ref}="notice58_fixed_quarterly",{q.quarter}*{fq_ref},{col}{rows["total_tax_usd"]}*{cp})', USD_FMT)
         f("prev_paid_usd", f"={IN}{IR['prev_paid_usd']}", USD_FMT)
         f("wht_sec80_usd", f"={IN}{IR['wht_sec80_usd']}", USD_FMT)
         f("wht_dir_usd", f"={IN}{IR['wht_dir_usd']}", USD_FMT)
@@ -657,14 +686,14 @@ def _working_papers_sheet(
         f("wht_usd", f"={col}{rows['wht_sec80_usd']}+{col}{rows['wht_dir_usd']}+{col}{rows['wht_other_usd']}", USD_FMT)
         f(
             "net_usd",
-            f"=MAX(0,{col}{rows['cum_due_usd']}-{col}{rows['prev_paid_usd']}-{col}{rows['wht_usd']})",
+            f'=IF({rm_ref}="notice58_fixed_quarterly",MAX(0,{col}{rows["cum_due_usd"]}-{col}{rows["prev_paid_usd"]}),MAX(0,{col}{rows["cum_due_usd"]}-{col}{rows["prev_paid_usd"]}-{col}{rows["wht_usd"]}))',
             USD_FMT,
             gold=True,
         )
         f("actual_usd", f"={IN}{IR['actual_paid_usd']}", USD_FMT)
         f("owing_usd", f"=MAX(0,{col}{rows['net_usd']}-{col}{rows['actual_usd']})", USD_FMT)
 
-        f("cum_due_zig", f"={col}{rows['total_tax_zig']}*{cp}", ZIG_FMT)
+        f("cum_due_zig", f'=IF({rm_ref}="notice58_fixed_quarterly",0,{col}{rows["total_tax_zig"]}*{cp})', ZIG_FMT)
         f("prev_paid_zig", f"={IN}{IR['prev_paid_zig']}", ZIG_FMT)
         f("wht_sec80_zig", f"={IN}{IR['wht_sec80_zig']}", ZIG_FMT)
         f("wht_dir_zig", f"={IN}{IR['wht_dir_zig']}", ZIG_FMT)
@@ -672,7 +701,7 @@ def _working_papers_sheet(
         f("wht_zig", f"={col}{rows['wht_sec80_zig']}+{col}{rows['wht_dir_zig']}+{col}{rows['wht_other_zig']}", ZIG_FMT)
         f(
             "net_zig",
-            f"=MAX(0,{col}{rows['cum_due_zig']}-{col}{rows['prev_paid_zig']}-{col}{rows['wht_zig']})",
+            f'=IF({rm_ref}="notice58_fixed_quarterly",0,MAX(0,{col}{rows["cum_due_zig"]}-{col}{rows["prev_paid_zig"]}-{col}{rows["wht_zig"]}))',
             ZIG_FMT,
             gold=True,
         )

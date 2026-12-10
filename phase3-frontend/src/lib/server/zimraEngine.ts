@@ -2,6 +2,8 @@ export {
   type QpdRule,
   type TaxRuleSet,
   type EngineQpdInput,
+  defaultTaxYear,
+  getSupportedTaxYears,
   getTaxRules,
   roundHalfUpCents,
   calculateQpd,

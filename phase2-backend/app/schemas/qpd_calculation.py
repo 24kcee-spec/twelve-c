@@ -185,6 +185,7 @@ class QpdPaymentCreate(BaseModel):
     reference: str | None = Field(default=None, max_length=128)
     evidence_reference: str | None = Field(default=None, max_length=255)
     is_reversal: bool = False
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
 
 class QpdPaymentOut(BaseModel):
@@ -197,6 +198,9 @@ class QpdPaymentOut(BaseModel):
     reference: str | None = None
     evidence_reference: str | None = None
     is_reversal: bool
+    idempotency_key: str | None = None
+    source_payment_id: uuid.UUID | None = None
+    is_date_inferred: bool = False
     created_by: uuid.UUID | None = None
     created_at: datetime
 
@@ -216,6 +220,7 @@ class QpdCalculationOut(BaseModel):
     payment_confirmed_at: datetime | None
     status: str = "active"
     superseded_by_id: uuid.UUID | None = None
+    voided_at: datetime | None = None
     payments: list[QpdPaymentOut] = Field(default_factory=list)
     created_at: datetime
 

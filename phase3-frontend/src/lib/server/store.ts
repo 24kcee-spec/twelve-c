@@ -55,6 +55,7 @@ export interface StoredCalculation extends QpdCalculationOut {
   payment_confirmed_at: string | null;
   status: CalculationStatus;
   superseded_by_id: string | null;
+  voided_at?: string | null;
   payments: StoredPayment[];
 }
 

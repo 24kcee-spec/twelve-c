@@ -5,7 +5,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, model_validator
 
-from zimra_qpd.tax_rules import DEFAULT_TAX_RULES, validate_taxpayer_profile
+from zimra_qpd.tax_rules import DEFAULT_TAX_RULES, default_tax_year, validate_taxpayer_profile
 
 
 class BusinessCreate(BaseModel):
@@ -22,7 +22,7 @@ class BusinessCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_profile(self):
-        validate_taxpayer_profile(2026, self.taxpayer_category, self.special_qpd_case, self.registered_with_zimra, self.notice58_trade_type, self.years_in_operation, self.manufacturing_export_percent)
+        validate_taxpayer_profile(default_tax_year(), self.taxpayer_category, self.special_qpd_case, self.registered_with_zimra, self.notice58_trade_type, self.years_in_operation, self.manufacturing_export_percent)
         return self
 
 

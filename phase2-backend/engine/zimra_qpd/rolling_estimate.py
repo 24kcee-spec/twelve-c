@@ -27,7 +27,7 @@ calculate_qpd() is exactly what the person sees on screen.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Sequence
 
 _CENTS = Decimal("0.01")
@@ -38,9 +38,18 @@ MONTHS_ELAPSED_BY_QUARTER: dict[int, int] = {1: 3, 2: 6, 3: 9, 4: 12}
 
 
 def _d(value: float | int | str | Decimal) -> Decimal:
+    if isinstance(value, bool):
+        raise ValueError("Boolean values are not valid numeric inputs.")
     if isinstance(value, Decimal):
-        return value
-    return Decimal(str(value))
+        d = value
+    else:
+        try:
+            d = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise ValueError(f"Invalid numeric value: {value!r}") from exc
+    if not d.is_finite():
+        raise ValueError(f"Non-finite numeric value is not allowed: {value!r}")
+    return d
 
 
 @dataclass(frozen=True)
@@ -57,7 +66,7 @@ def window_for_quarter(months_of_year: Sequence[float], quarter: int) -> list[fl
     """The months in play at a QPD: the first 3/6/9/12 months of the year.
     `months_of_year` may be shorter than 12 (a year in progress); missing
     months count as zero, exactly like blank boxes in the web calculator."""
-    if quarter not in MONTHS_ELAPSED_BY_QUARTER:
+    if isinstance(quarter, bool) or not isinstance(quarter, int) or quarter not in MONTHS_ELAPSED_BY_QUARTER:
         raise ValueError("quarter must be 1, 2, 3, or 4")
     n = MONTHS_ELAPSED_BY_QUARTER[quarter]
     window = list(months_of_year[:n])
@@ -75,17 +84,20 @@ def rolling_annual_estimate(
     play (3, 6, 9 or 12 entries) - use window_for_quarter() to slice a year."""
     if len(window) not in MONTHS_ELAPSED_BY_QUARTER.values():
         raise ValueError("window must contain 3, 6, 9 or 12 monthly figures")
-    if any(_d(m) < 0 for m in window):
+    parsed_window = [_d(m) for m in window]
+    if any(m < 0 for m in parsed_window):
         raise ValueError("monthly figures cannot be negative")
-    if _d(buffer_pct) < 0:
+    parsed_one_off = _d(one_off)
+    parsed_buffer = _d(buffer_pct)
+    if parsed_buffer < 0:
         raise ValueError("buffer_pct cannot be negative")
 
     n = Decimal(len(window))
-    total = sum((_d(m) for m in window), Decimal(0))
+    total = sum(parsed_window, Decimal(0))
     average = total / n
     annualised = average * _TWELVE
-    adjusted = annualised + _d(one_off)
-    buffered = adjusted * (Decimal(1) + _d(buffer_pct) / _HUNDRED)
+    adjusted = annualised + parsed_one_off
+    buffered = adjusted * (Decimal(1) + parsed_buffer / _HUNDRED)
     return RollingEstimate(
         months_in_play=len(window),
         window_total=float(total),

@@ -179,6 +179,11 @@ def get_tax_rules(tax_year: int) -> TaxRuleSet:
         ) from exc
 
 
+def default_tax_year() -> int:
+    current_year = date.today().year
+    return current_year if current_year in TAX_RULE_REGISTRY else max(TAX_RULE_REGISTRY)
+
+
 DEFAULT_TAX_RULES = TAX_RULES_2026
 QUARTER_CUMULATIVE_PERCENTAGE = DEFAULT_TAX_RULES.qpd_cumulative_percentages
 QUARTER_DUE_DATES = DEFAULT_TAX_RULES.qpd_payment_dates

@@ -5,6 +5,7 @@ import {
   buildQuarterExportData,
   buildWorkingPapersPdf,
   buildWorkingPapersWorkbook,
+  safeSpreadsheetText,
 } from "./exports";
 import type { StoredCalculation } from "./store";
 import { emptyExpenses, type QpdStoredInput } from "../types";
@@ -285,5 +286,81 @@ test("OOXML workbook never emits leading '=', includes cached values on formulas
     /Non-finite/
   );
 });
+
+test("Excel formula-injection strings are prefixed with apostrophe and PDF embeds payment/reversal ledger + Page X of Y", () => {
+  assert.equal(safeSpreadsheetText("=HYPERLINK(\"http://evil\")"), "'=HYPERLINK(\"http://evil\")");
+  assert.equal(safeSpreadsheetText("+cmd|' /C calc'!A0"), "'+cmd|' /C calc'!A0");
+  assert.equal(safeSpreadsheetText("-1+1"), "'-1+1");
+  assert.equal(safeSpreadsheetText("@SUM(1+1)"), "'@SUM(1+1)");
+  assert.equal(safeSpreadsheetText("Harare Foods"), "Harare Foods");
+
+  const q1 = makeStoredCalc(
+    1,
+    {
+      other_tax_credit_reference: "=HYPERLINK(\"http://bad.example\")",
+      withholding_credit_reference: "+WHT01",
+      sports_expenditure_credit_usd: 250,
+      sports_activity_type: "rural_sports_academy",
+      sports_programme_name: "+Academy",
+      sports_rural_location: "Goromonzi",
+      sports_rural_academy_qualification_confirmed: true,
+      sports_expenditure_date: "2026-02-15",
+      sports_prior_year_tax_compliant: true,
+      sports_nssa_compliant: true,
+      sports_evidence_reference: "-INV01",
+      sports_corporate_taxpayer_confirmed: true,
+    },
+    {
+      actual_usd_paid: 400,
+      actual_zig_paid: 0,
+      payment_confirmed_at: "2026-03-24T10:00:00Z",
+      payments: [
+        {
+          id: "pay-1",
+          calculation_id: "calc-q1",
+          business_id: "biz-export-1",
+          payment_date: "2026-03-20",
+          currency: "USD",
+          amount: 500,
+          reference: "PRN-100",
+          evidence_reference: "RCPT-100",
+          is_reversal: false,
+          is_date_inferred: true,
+          created_at: "2026-03-20T10:00:00Z",
+        },
+        {
+          id: "pay-2",
+          calculation_id: "calc-q1",
+          business_id: "biz-export-1",
+          payment_date: "2026-03-24",
+          currency: "USD",
+          amount: 100,
+          reference: "REV-100",
+          evidence_reference: null,
+          is_reversal: true,
+          is_date_inferred: false,
+          created_at: "2026-03-24T10:00:00Z",
+        },
+      ],
+    }
+  );
+  const quarterData = buildQuarterExportData(new Map([[1, q1]]), 2026);
+  const xlsxBuf = buildWorkingPapersWorkbook("=EvilCorp", 2026, quarterData);
+  const entries = extractZipEntries(xlsxBuf);
+  const readMeXml = entries.get("xl/worksheets/sheet1.xml") ?? "";
+  const inputsXml = entries.get("xl/worksheets/sheet2.xml") ?? "";
+  assert.match(readMeXml, /(&apos;|')=EvilCorp/);
+  assert.match(inputsXml, /(&apos;|')\+WHT01/);
+  assert.match(inputsXml, /(&apos;|')-INV01/);
+  assert.match(inputsXml, /(&apos;|')=HYPERLINK/);
+
+  const pdfBytes = buildWorkingPapersPdf("Ledger Corp", 2026, quarterData);
+  const pdfText = Buffer.from(pdfBytes).toString("latin1");
+  assert.match(pdfText, /Recorded payment & reversal ledger/i);
+  assert.match(pdfText, /PRN-100/);
+  assert.match(pdfText, /\\?\(inferred\\?\)/);
+  assert.match(pdfText, /Page 1 of /);
+});
+
 
 

@@ -65,6 +65,18 @@ const TAX_RULE_REGISTRY: Record<number, TaxRuleSet> = {
   2026: makeRuleSet(2026, "2026.2"),
 };
 
+export function getSupportedTaxYears(): number[] {
+  return Object.keys(TAX_RULE_REGISTRY)
+    .map(Number)
+    .sort((a, b) => a - b);
+}
+
+export function defaultTaxYear(): number {
+  const currentYear = new Date().getFullYear();
+  if (currentYear in TAX_RULE_REGISTRY) return currentYear;
+  return Math.max(...Object.keys(TAX_RULE_REGISTRY).map(Number));
+}
+
 export function getTaxRules(taxYear: number): TaxRuleSet {
   if (!Number.isInteger(taxYear)) {
     throw new Error(`Twelve C does not yet support tax year ${taxYear}. Available tax years: ${Object.keys(TAX_RULE_REGISTRY).sort().join(", ")}.`);
@@ -207,7 +219,7 @@ function calculateSection13CExpenditure(data: EngineQpdInput, exchangeRate: numb
     }
     if (activity === "registered_youth_development_programme" && !data.sports_programme_registration_reference?.trim()) throw new Error("Enter the Sports and Recreation Commission registration reference for the programme.");
     if (!data.sports_evidence_reference?.trim()) throw new Error("Enter a reference for evidence of qualifying expenditure furnished or retained for the Commissioner.");
-    if (spendZig > 0 && data.sports_exchange_rate_source !== undefined && !data.sports_exchange_rate_source?.trim()) {
+    if (spendZig > 0 && !data.sports_exchange_rate_source?.trim()) {
       throw new Error("Enter the exchange-rate source used to convert ZiG qualifying expenditure against the US$10,000 cap.");
     }
     const date = data.sports_expenditure_date ?? ""; const parsedDate = new Date(`${date}T00:00:00Z`);

@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000,https://twelve-c.vercel.app,https://twelvec.vercel.app"
     trust_proxy_headers: bool = False
     trusted_proxies: str = ""
+    rate_limit_storage_url: str | None = None
 
     # Frontend base URL - used to build the link inside verification emails,
     # e.g. https://twelvec.vercel.app or http://localhost:3000

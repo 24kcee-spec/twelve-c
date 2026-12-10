@@ -28,10 +28,10 @@ def valid_claim(**changes):
 
 
 def test_section13c_caps_current_year_usd_and_zig_spend_at_usd_10000_equivalent():
-    result = valid_claim(expenditure_usd=6000, expenditure_zig=107200)
+    result = valid_claim(expenditure_usd=6000, expenditure_zig=107200, exchange_rate_source="RBZ Interbank Rate")
     assert result.eligible_expenditure_usd == Decimal("6000.00")
     assert result.eligible_expenditure_zig == Decimal("107200.00")
-    result = valid_claim(expenditure_usd=15000, expenditure_zig=268000)
+    result = valid_claim(expenditure_usd=15000, expenditure_zig=268000, exchange_rate_source="RBZ Interbank Rate")
     assert result.eligible_expenditure_usd + result.eligible_expenditure_zig / Decimal("26.8") <= Decimal("10000")
 
 
@@ -69,4 +69,8 @@ def test_section13c_not_available_before_2026():
 def test_section13c_requires_exchange_rate_source_for_zig_expenditure():
     with pytest.raises(ValueError, match="exchange-rate source"):
         valid_claim(expenditure_usd=0, expenditure_zig=26800, exchange_rate_source="")
+    with pytest.raises(ValueError, match="exchange-rate source"):
+        valid_claim(expenditure_usd=0, expenditure_zig=26800, exchange_rate_source=None)
+    with pytest.raises(ValueError, match="exchange-rate source"):
+        valid_claim(expenditure_usd=0, expenditure_zig=26800)
 

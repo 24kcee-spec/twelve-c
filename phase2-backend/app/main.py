@@ -1,4 +1,5 @@
 import logging
+import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,6 +10,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app.api.routes import assets, auth, businesses, compliance, exports, monthly_income, qpd
 from app.config import get_settings
 from app.core.limiter import limiter
+from zimra_qpd.tax_rules import DEFAULT_TAX_RULES, TAX_RULE_REGISTRY
 
 settings = get_settings()
 logger = logging.getLogger("twelvec")
@@ -41,13 +43,17 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
 # Network tab instead of an opaque CORS block, for any bug that's left.
 class CatchAllMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        request_id = (request.headers.get("x-request-id") or "").strip() or str(uuid.uuid4())
         try:
-            return await call_next(request)
+            response = await call_next(request)
+            response.headers.setdefault("X-Request-ID", request_id)
+            return response
         except Exception:
-            logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+            logger.exception("Unhandled error [%s] on %s %s", request_id, request.method, request.url.path)
             return JSONResponse(
                 status_code=500,
                 content={"detail": "Something went wrong on our end. Please try again."},
+                headers={"X-Request-ID": request_id},
             )
 
 
@@ -73,4 +79,8 @@ app.include_router(exports.router, tags=["export"])
 
 @app.get("/")
 def root():
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "rule_version": DEFAULT_TAX_RULES.rule_version,
+        "supported_tax_years": sorted(TAX_RULE_REGISTRY.keys()),
+    }

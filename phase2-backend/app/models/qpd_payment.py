@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, String, Uuid, func
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, String, Uuid, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -31,7 +31,23 @@ class QpdPayment(Base):
     reference: Mapped[str | None] = mapped_column(String(128), nullable=True)
     evidence_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_reversal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source_payment_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("qpd_payments.id", ondelete="SET NULL"), nullable=True
+    )
+    is_date_inferred: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     calculation: Mapped["QpdCalculation"] = relationship(back_populates="payments")  # noqa: F821
+
+    __table_args__ = (
+        Index(
+            "uq_qpd_payments_calc_idempotency",
+            "calculation_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+            sqlite_where=text("idempotency_key IS NOT NULL"),
+        ),
+    )

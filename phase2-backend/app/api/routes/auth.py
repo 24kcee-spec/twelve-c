@@ -343,7 +343,14 @@ async def register(request: Request, payload: UserRegister, db: AsyncSession = D
     await db.commit()
     await db.refresh(user)
 
-    await send_verification_email(user.email, code)
+    sent = await send_verification_email(user.email, code)
+    if sent is False:
+        await db.delete(user)
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not deliver verification email right now. Please try again shortly.",
+        )
 
     return user
 
@@ -399,7 +406,12 @@ async def resend_verification(request: Request, payload: ResendVerificationReque
     if user is not None and not user.is_verified:
         code = _issue_verification_code(user)
         await db.commit()
-        await send_verification_email(user.email, code)
+        sent = await send_verification_email(user.email, code)
+        if sent is False:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Could not deliver verification email right now. Please try again shortly.",
+            )
     return MessageResponse(message="If that account exists and isn't verified yet, a new code is on its way.")
 
 
@@ -419,7 +431,12 @@ async def forgot_password(request: Request, payload: ForgotPasswordRequest, db: 
     if user is not None and user.hashed_password is not None:
         code = _issue_reset_code(user)
         await db.commit()
-        await send_password_reset_email(user.email, code)
+        sent = await send_password_reset_email(user.email, code)
+        if sent is False:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Could not deliver password reset email right now. Please try again shortly.",
+            )
     return MessageResponse(message=generic_message)
 
 

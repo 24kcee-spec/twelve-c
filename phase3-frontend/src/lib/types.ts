@@ -282,6 +282,7 @@ export interface QpdPaymentCreate {
   reference?: string | null;
   evidence_reference?: string | null;
   is_reversal?: boolean;
+  idempotency_key?: string | null;
 }
 
 export interface QpdPaymentOut {
@@ -294,6 +295,9 @@ export interface QpdPaymentOut {
   reference?: string | null;
   evidence_reference?: string | null;
   is_reversal: boolean;
+  idempotency_key?: string | null;
+  source_payment_id?: string | null;
+  is_date_inferred?: boolean;
   created_by?: string | null;
   created_at: string;
 }
@@ -311,6 +315,7 @@ export interface QpdCalculationOut {
   payment_confirmed_at: string | null;
   status?: CalculationStatus;
   superseded_by_id?: string | null;
+  voided_at?: string | null;
   payments?: QpdPaymentOut[];
   created_at: string;
 }

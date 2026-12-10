@@ -234,7 +234,70 @@ export function buildWorkingPapersPdf(
     }
   }
 
+  const pageHeight = doc.internal.pageSize.getHeight();
+
+  const paymentRows: string[][] = [];
+  for (const q of quarters) {
+    for (const p of q.calc?.payments ?? []) {
+      const signedAmt = `${p.is_reversal ? "-" : "+"}${fmtMoney(p.amount, p.currency)}`;
+      const dateStr = p.is_date_inferred ? `${p.payment_date} (inferred)` : p.payment_date;
+      const refParts = [p.reference, p.evidence_reference ? `Evidence: ${p.evidence_reference}` : null]
+        .filter(Boolean)
+        .join(" · ");
+      paymentRows.push([
+        q.quarterLabel,
+        dateStr,
+        p.is_reversal ? `Reversal (${p.currency})` : p.currency,
+        signedAmt,
+        refParts || "—",
+      ]);
+    }
+  }
+
+  if (paymentRows.length > 0) {
+    if (y > pageHeight - 140) {
+      doc.addPage();
+      y = 48;
+    }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.setTextColor(...ink);
+    doc.text("Recorded payment & reversal ledger", marginX, y);
+    y += 8;
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX, bottom: 42 },
+      head: [["Quarter", "Date", "Type", "Amount", "Reference / Evidence"]],
+      body: paymentRows,
+      theme: "plain",
+      styles: {
+        fontSize: 7.8,
+        cellPadding: 4,
+        textColor: ink,
+        lineColor: line,
+        lineWidth: 0.4,
+      },
+      headStyles: {
+        fontStyle: "bold",
+        fillColor: headerBand,
+        textColor: [255, 255, 255],
+      },
+      alternateRowStyles: { fillColor: paper },
+      columnStyles: {
+        3: { halign: "right" },
+      },
+    });
+
+    // @ts-expect-error jspdf-autotable attaches lastAutoTable at runtime
+    y = (doc.lastAutoTable?.finalY ?? y) + 18;
+  }
+
   if (extraNotes.length > 0) {
+    if (y > pageHeight - 100) {
+      doc.addPage();
+      y = 48;
+    }
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(...ink);
@@ -245,12 +308,20 @@ export function buildWorkingPapersPdf(
     doc.setTextColor(...inkSoft);
     for (const lineText of extraNotes) {
       const wrapped = doc.splitTextToSize(lineText, pageWidth - marginX * 2);
+      if (y + wrapped.length * 10 > pageHeight - 44) {
+        doc.addPage();
+        y = 48;
+      }
       doc.text(wrapped, marginX, y);
       y += wrapped.length * 10 + 3;
     }
     y += 6;
   }
 
+  if (y > pageHeight - 64) {
+    doc.addPage();
+    y = 48;
+  }
   doc.setDrawColor(...line);
   doc.line(marginX, y - 8, pageWidth - marginX, y - 8);
   doc.setFontSize(8);
@@ -259,6 +330,20 @@ export function buildWorkingPapersPdf(
     "Working paper — not an official ZIMRA ITF12C form. Twelve C is an independent calculation aid and is not affiliated with ZIMRA or TaRMS. " +
     `Rule version: ${activeRuleVersion}. Generated: ${generatedIso}. Verify all figures against ZIMRA's TaRMS portal before filing or making payment.`;
   doc.text(doc.splitTextToSize(note, pageWidth - marginX * 2), marginX, y + 2);
+
+  const pageCount = doc.getNumberOfPages();
+  for (let p = 1; p <= pageCount; p += 1) {
+    doc.setPage(p);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...inkSoft);
+    doc.text(
+      `Twelve C Working Papers · ${taxYear} · Rule v${activeRuleVersion}`,
+      marginX,
+      pageHeight - 20
+    );
+    doc.text(`Page ${p} of ${pageCount}`, pageWidth - marginX, pageHeight - 20, { align: "right" });
+  }
 
   return new Uint8Array(doc.output("arraybuffer"));
 }
@@ -343,6 +428,14 @@ function stripXmlControlChars(s: string): string {
   return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "");
 }
 
+export function safeSpreadsheetText(value: string): string {
+  const cleaned = stripXmlControlChars(value);
+  if (/^[=+\-@\t\r]/.test(cleaned)) {
+    return `'${cleaned}`;
+  }
+  return cleaned;
+}
+
 function xmlEscape(s: string): string {
   return stripXmlControlChars(s)
     .replace(/&/g, "&amp;")
@@ -386,11 +479,11 @@ function buildSheetXml(rows: CellValue[][]): string {
               return `<c r="${ref}"><f>${xmlEscape(cleanFormula)}</f><v>${val.cached}</v></c>`;
             }
             if (typeof val.cached === "string") {
-              return `<c r="${ref}" t="str"><f>${xmlEscape(cleanFormula)}</f><v>${xmlEscape(val.cached)}</v></c>`;
+              return `<c r="${ref}" t="str"><f>${xmlEscape(cleanFormula)}</f><v>${xmlEscape(safeSpreadsheetText(val.cached))}</v></c>`;
             }
             return `<c r="${ref}"><f>${xmlEscape(cleanFormula)}</f></c>`;
           }
-          return `<c r="${ref}" t="inlineStr"><is><t>${xmlEscape(val)}</t></is></c>`;
+          return `<c r="${ref}" t="inlineStr"><is><t>${xmlEscape(safeSpreadsheetText(val))}</t></is></c>`;
         })
         .join("");
       return `<row r="${rIdx + 1}">${cells}</row>`;

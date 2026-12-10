@@ -777,3 +777,54 @@ export function buildRecalculationCreatePayload(calc: QpdCalculationOut): QpdCal
   };
 }
 
+/**
+ * Extracts a ZiG/USD interbank rate from structured or prose TinyFish output
+ * without accidentally matching calendar day numbers (e.g. "10 Dec 2026")
+ * or reference IDs.
+ */
+export function extractRbzExchangeRate(rawText: string): number | null {
+  const cleaned = rawText
+    // Strip ISO dates (2026-12-10) and slash/dot dates (10/12/2026, 10.12.2026)
+    .replace(/\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b/g, " ")
+    .replace(/\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/g, " ")
+    // Strip "10 Dec 2026" and "Dec 10, 2026" style dates
+    .replace(
+      /\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)(?:,?\s+\d{2,4})?\b/gi,
+      " "
+    )
+    .replace(
+      /\b(?:jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{2,4})?\b/gi,
+      " "
+    )
+    // Strip Run IDs and URLs
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\brun(?:[\s_-]*id)?\s*[:=]\s*[a-z0-9_-]+/gi, " ")
+    .replace(/\b(?:1|1\.0+)\s*usd\s*=/gi, " ");
+
+  const isPlausibleRate = (n: number) => Number.isFinite(n) && n > 1 && n < 10000;
+
+  // 1. Explicit rate-labeled values (e.g., "rate": 26.8542, "interbank: 26.90", "26.85 ZiG/USD")
+  const explicitPatterns = [
+    /(?:interbank(?:_rate|\s+rate)?|exchange(?:_rate|\s+rate)?|mid(?:_rate|\s+rate)?|wbws|rate)["']?\s*[:=]\s*["']?(\d{1,4}(?:\.\d{1,6})?)/i,
+    /(\d{1,4}(?:\.\d{1,6})?)\s*(?:zig|zwg)\s*(?:per|\/)\s*(?:1\s*)?usd/i,
+    /usd\s*\/\s*(?:zig|zwg)\s*[:=]?\s*(\d{1,4}(?:\.\d{1,6})?)/i,
+  ];
+  for (const pattern of explicitPatterns) {
+    const match = cleaned.match(pattern);
+    if (match) {
+      const candidate = Number(match[1]);
+      if (isPlausibleRate(candidate)) return candidate;
+    }
+  }
+
+  // 2. Fallback: look for decimal numbers (rates in RBZ tables almost always include decimals)
+  const decimalMatches = cleaned.match(/\b\d{1,4}\.\d{1,6}\b/g) ?? [];
+  for (const token of decimalMatches) {
+    const candidate = Number(token);
+    if (isPlausibleRate(candidate)) return candidate;
+  }
+
+  return null;
+}
+
+

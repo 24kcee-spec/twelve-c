@@ -20,10 +20,11 @@ import {
 } from "@/lib/businessProfile";
 import { useBusinessData } from "@/lib/useBusinessData";
 import { formatDateTime, money } from "@/lib/format";
-import { getTaxRules, resolveTaxpayerTaxRate, resolveWithholdingBreakdown } from "@/lib/zimraMath";
+import { defaultTaxYear, getTaxRules, resolveTaxpayerTaxRate, resolveWithholdingBreakdown } from "@/lib/zimraMath";
 import {
   buildRevisePrefill,
   computeLiveQpdPreview,
+  extractRbzExchangeRate,
   resolveBroughtForwardTaxYear,
   resolveDefaultExchangeRatePrefill,
   resolveEffectiveExchangeRate,
@@ -103,7 +104,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   }, [searchParams]);
   const wantRevise = searchParams.get("revise") === "1";
 
-  const initialYear = paramTaxYear ?? new Date().getFullYear();
+  const initialYear = paramTaxYear ?? defaultTaxYear();
   const [taxYear, setTaxYear] = useState(initialYear);
   const [taxYearInput, setTaxYearInput] = useState(String(initialYear));
   const [quarterLabel, setQuarterLabel] = useState("");
@@ -265,14 +266,11 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         ...(updated.last_sync?.details.map((d) => `${d.label}: ${d.value}`) ?? []),
         ...(updated.last_sync?.items.map((i) => `${i.title} ${i.subtitle ?? ""}`) ?? []),
       ].join(" ");
-      const rateMatch = summaryText.match(/\b(\d{1,3}(?:\.\d{1,4})?)\b/);
-      if (updated.last_sync?.ok && rateMatch) {
-        const parsed = Number(rateMatch[1]);
-        if (Number.isFinite(parsed) && parsed > 0) {
-          syncRateDrafts(parsed, taxYear);
-          setRbzFetchNote(`Fetched from RBZ via TinyFish: ${parsed} ZiG/USD (${updated.last_sync.headline}).`);
-          return;
-        }
+      const parsed = updated.last_sync?.ok ? extractRbzExchangeRate(summaryText) : null;
+      if (parsed !== null && Number.isFinite(parsed) && parsed > 0) {
+        syncRateDrafts(parsed, taxYear);
+        setRbzFetchNote(`Fetched from RBZ via TinyFish: ${parsed} ZiG/USD (${updated.last_sync?.headline ?? "RBZ"}).`);
+        return;
       }
       setRbzFetchNote(
         updated.last_sync?.error ||

@@ -1,0 +1,1165 @@
+# TWELVE C — MASTER ENGINEERING AUDIT, HARDENING AND PRODUCT EXCELLENCE IMPLEMENTATION
+
+## 1. YOUR ROLE
+
+You are acting as a principal software architect, senior full-stack engineer, financial-systems engineer, database architect, application-security engineer, DevOps engineer and product UX specialist.
+
+You are responsible for taking Twelve C from a working Zimbabwean QPD application to a highly reliable, secure, maintainable, accountant-grade tax and financial software platform.
+
+Do not approach this as a cosmetic redesign.
+
+Your responsibility is to investigate the existing code, understand the architecture, identify remaining defects and weaknesses, prioritise them, implement the approved improvements, and demonstrate that the application remains correct.
+
+Think like a team responsible for software that accountants and businesses rely on when recording tax calculations and actual payments.
+
+Be extremely careful with financial data, historical calculations, tax rules and production migrations.
+
+## 2. PROJECT DETAILS AND BASELINE
+
+Repository:
+https://github.com/24kcee-spec/twelve-c
+
+Production application:
+https://twelve-c.vercel.app/
+
+Production frontend:
+Vercel project `prj_d7G34kSS7dINeo6WEIVtVm4diREX`
+
+Repository owner:
+`24kcee-spec`
+
+Current baseline main commit:
+`0813d0a777b6bc506955f5c1b68fb1a39f2b21a5`
+
+The baseline is the 8 December 2026 version of main.
+
+Before doing anything:
+
+1. Fetch the current origin/main.
+2. Confirm the actual HEAD commit.
+3. Inspect all commits made after the baseline.
+4. Inspect open branches, open pull requests and unmerged changes.
+5. Do not assume that the baseline above is still the latest version.
+6. Do not overwrite another person's unmerged work.
+7. Record the repository state and working tree state.
+
+The user has already tested the application using real accounts and confirmed that the principal workflows work.
+
+Do not approach the project as a broken application. Your objective is to improve an already functioning system without breaking its existing behaviour.
+
+## 3. IMPORTANT PRODUCT CONTEXT
+
+Twelve C is a Zimbabwe-focused Quarterly Payment Date (QPD) provisional-tax calculation and accounting-support system.
+
+It includes:
+
+- User registration and email verification.
+- Password authentication and recovery.
+- Google Sign-In.
+- Multi-factor authentication.
+- Business profiles.
+- Taxpayer classification.
+- USD and ZiG accounting.
+- Quarterly provisional tax calculations.
+- Taxpayer-specific QPD treatment.
+- Public Notice 58 fixed-QPD treatment.
+- Section 13C qualifying expenditure and carry-forward functionality.
+- Withholding-tax credits.
+- Assessed losses.
+- Capital allowances.
+- Monthly income records.
+- Rolling annual estimates.
+- Calculation history.
+- Calculation revisions.
+- Actual payment records.
+- Payment reversals.
+- Quarterly reconciliation.
+- Compliance-support information.
+- PDF working papers.
+- Excel working papers.
+- TaRMS-supporting information.
+- TinyFish integration.
+- Render integration.
+- A separate Phase 4 fiscalisation project.
+
+The primary purpose is to make QPD preparation, calculation, recording, review and reconciliation easier and more reliable.
+
+The system must remain clear that it is an independent calculation aid, not an official ZIMRA product or a replacement for reviewing and submitting through TaRMS.
+
+## 4. ABSOLUTE RULES — DO NOT VIOLATE THESE
+
+### 4.1 Protect financial and historical data
+
+Never silently change, delete, overwrite or reinterpret a user's existing financial data.
+
+Do not delete payment history merely because a calculation is revised.
+
+Do not make previous payments disappear from reconciliation without an explicit, auditable correction or reversal.
+
+Do not rewrite historical tax calculations using newly introduced tax rules.
+
+A calculation must remain reproducible using the exact inputs, rule version and result that were stored when it was created.
+
+Any data migration must preserve historical meaning and provide a recovery procedure.
+
+### 4.2 Do not invent Zimbabwean tax law
+
+Do not introduce, remove or adjust statutory tax rates, QPD percentages, payment dates, tax credits, special taxpayer rates, exchange-rate rules, penalties or legal conclusions based on assumptions.
+
+Use official primary sources and clearly record their dates and applicability.
+
+Where a tax treatment is unclear, do not guess. Record the unresolved issue and require approval from a suitably qualified Zimbabwean tax practitioner.
+
+An engineering improvement must never quietly become an unapproved tax-law change.
+
+### 4.3 Preserve existing working functionality
+
+Do not remove existing features simply because you do not understand them.
+
+Do not remove the Section 13C implementation, Notice 58 treatment, USD/ZiG handling, taxpayer classifications, monthly-income functionality, anonymous research functionality or fiscalisation separation without first understanding their dependencies and approved purpose.
+
+Do not break the current user interface while reorganising components.
+
+Do not replace working functionality with placeholders, mock data or incomplete implementations.
+
+### 4.4 No fake verification
+
+Never claim a test passed unless it was actually executed.
+
+Never describe a deployment as successful unless the deployment is confirmed.
+
+Never say a migration is safe without testing it against a realistic database.
+
+Never claim a tax calculation is legally correct solely because a unit test passed.
+
+### 4.5 Keep secrets private
+
+Never print API keys, passwords, database connection strings, private tokens, JWT secrets, MFA encryption keys or other credentials.
+
+Inspect environment-variable names and configuration requirements without displaying sensitive values.
+
+Do not commit secrets, personal information or production customer data.
+
+## 5. PHASE ONE — COMPLETE REPOSITORY DISCOVERY
+
+Start by mapping the entire repository.
+
+Inspect all files and identify:
+
+- Application entry points.
+- API routes.
+- Database models.
+- Database migrations.
+- Calculation engines.
+- Frontend calculations.
+- Form components.
+- Business-profile logic.
+- Payment handling.
+- Export generation.
+- Authentication and authorisation.
+- External service integrations.
+- Background tasks, if any.
+- Tests and fixtures.
+- Build and deployment scripts.
+- Configuration files.
+- Documentation.
+- Dead or duplicated code.
+- Unused dependencies.
+- Unfinished features and TODO comments.
+
+The repository has several phases. Understand the relationship between them.
+
+In particular, examine:
+
+`phase1-engine/`
+
+`phase2-backend/`
+
+`phase3-frontend/`
+
+`phase4-fiscal/`
+
+`.github/workflows/`
+
+Do not treat Phase 4 as ordinary Phase 3 functionality. Preserve its documented separation.
+
+Create an architecture map that explains:
+
+1. What runs in the browser.
+2. What runs on Vercel.
+3. What runs on the FastAPI backend.
+4. Where tax calculations happen.
+5. Where data is stored.
+6. How authentication works.
+7. Which services are external.
+8. How deployments are connected.
+9. Which components are authoritative when two implementations exist.
+
+Inspect the live deployment configuration carefully. Establish whether the production frontend sends core API requests to FastAPI or uses the Next.js PostgreSQL implementation.
+
+Do not assume that the presence of code means that a code path is actually used in production.
+
+## 6. PHASE TWO — PAYMENT AND CALCULATION-REVISION INTEGRITY
+
+THIS IS THE HIGHEST-PRIORITY WORKSTREAM.
+
+Investigate these files:
+
+- `phase2-backend/app/crud/qpd_calculation.py`
+- `phase2-backend/app/api/routes/qpd.py`
+- `phase2-backend/app/models/qpd_calculation.py`
+- `phase2-backend/app/models/qpd_payment.py`
+- `phase2-backend/app/schemas/qpd_calculation.py`
+- `phase3-frontend/src/components/PaymentTracker.tsx`
+- `phase3-frontend/src/app/dashboard/[businessId]/new/page.tsx`
+- `phase3-frontend/src/app/dashboard/[businessId]/page.tsx`
+- `phase3-frontend/src/lib/server/paymentsRevisions.test.ts`
+- `phase2-backend/tests/test_payments_and_revisions.py`
+- `phase2-backend/tests/test_qpd_reconciliation.py`
+
+Understand the new payment ledger, the revision lifecycle and the `carry_confirmed_payment` option in detail.
+
+### 6.1 Separate calculations from actual payments
+
+A calculation is an estimate.
+
+A payment is an actual remittance to ZIMRA.
+
+They must not be treated as interchangeable records.
+
+Design the correct data relationship so actual payment events are unique and remain independently identifiable even when the calculation is revised.
+
+A revised QPD should reference the existing payment history, not create new copies of the same underlying transactions.
+
+Preserve compatibility with existing calculations and payment records.
+
+### 6.2 Fix payment carry-forward semantics
+
+Investigate the current behaviour when:
+
+- A paid QPD is revised with payment carry-forward enabled.
+- A paid QPD is revised with payment carry-forward disabled.
+- A partially paid QPD is revised.
+- A fully paid QPD is revised.
+- An overpaid QPD is revised.
+- A payment is reversed.
+- A calculation is voided.
+- A calculation is superseded.
+- A later QPD is created after any of the above.
+
+A genuine remittance must never disappear merely because a calculation revision is created.
+
+The user must understand exactly what is being preserved, excluded, corrected or reversed.
+
+Reconsider whether `carry_confirmed_payment` should affect payment history at all. The product may need an option to confirm that a previous remittance is still applicable to a revised calculation, but it must not silently erase the underlying financial event.
+
+### 6.3 Fix voiding behaviour
+
+Review `void_calculation()`.
+
+The backend must enforce the calculation state transition rules. Do not rely only on the frontend hiding an action.
+
+Determine what is permitted when:
+
+- An unpaid calculation is voided.
+- A calculation with payments is voided.
+- A superseded calculation is targeted.
+- An already voided calculation is targeted.
+- A calculation has a partial reversal.
+- A replacement calculation has not yet been created.
+
+Voiding a calculation must not make real payments disappear from the quarter's payment history.
+
+Use auditable state transitions and meaningful validation errors.
+
+### 6.4 Make revision creation atomic
+
+Prevent two concurrent requests from creating two active calculations for the same business, tax year and quarter.
+
+Use the appropriate PostgreSQL transaction, lock and uniqueness strategy.
+
+A database-level constraint should enforce important invariants rather than relying solely on Python checks.
+
+### 6.5 Make payments idempotent and concurrency-safe
+
+Prevent duplicate payments when:
+
+- A user clicks twice.
+- A request is retried after a timeout.
+- Two browser tabs submit the same transaction.
+- Two payment reversals happen simultaneously.
+- A user submits a payment while a calculation is being revised.
+
+Use idempotency keys and atomic ledger operations.
+
+Make reversal validation concurrency-safe.
+
+Every payment should have:
+
+- Unique identifier.
+- Business.
+- Tax year and QPD association.
+- Payment date.
+- Currency.
+- Amount.
+- Payment reference.
+- Supporting evidence reference, where applicable.
+- Recording user.
+- Creation timestamp.
+- Reversal relationship, where relevant.
+
+Do not invent payment dates, references or evidence.
+
+### 6.6 Payment migration review
+
+Inspect migration `c8d1f3a5e2b1`.
+
+It derives legacy payment dates from an existing confirmation timestamp.
+
+That timestamp may be the date a user recorded or confirmed payment, rather than the actual date the money was remitted.
+
+Design a transparent migration that preserves the distinction between verified and inferred dates.
+
+Do not silently present an inferred date as an actual verified remittance date.
+
+Provide a safe method for reviewing and correcting migrated payment entries.
+
+### 6.7 Required payment tests
+
+Create thorough tests for:
+
+- One payment.
+- Several partial payments.
+- Full payment.
+- Overpayment.
+- Partial reversal.
+- Full reversal.
+- Invalid reversal.
+- Duplicate request.
+- Payment carried into revision.
+- Revision where the user changes payment confirmation.
+- Multiple revisions.
+- Voided paid calculation.
+- Voided unpaid calculation.
+- Superseded calculation.
+- Two simultaneous revisions.
+- Two simultaneous reversals.
+- Next-quarter carry-forward.
+- Reconciliation after every possible state transition.
+- Export after every possible state transition.
+
+Test against PostgreSQL for concurrency and transaction behaviour.
+
+## 7. PHASE THREE — TAX ENGINE AND CALCULATION INTEGRITY
+
+Primary files:
+
+- `phase1-engine/src/zimra_qpd/calculator.py`
+- `phase1-engine/src/zimra_qpd/tax_rules.py`
+- `phase1-engine/src/zimra_qpd/section13c.py`
+- `phase1-engine/src/zimra_qpd/capital_allowances.py`
+- `phase1-engine/src/zimra_qpd/tax_adjustments.py`
+- `phase1-engine/src/zimra_qpd/rolling_estimate.py`
+- `phase2-backend/engine/zimra_qpd/`
+- `phase3-frontend/src/lib/zimraMath.ts`
+- `phase3-frontend/src/lib/qpdPreview.ts`
+- `phase3-frontend/src/lib/engineParity.test.ts`
+
+### 7.1 Define the authoritative engine
+
+The Python calculation engine must remain authoritative for final saved QPD calculations.
+
+The TypeScript implementation may remain available for a responsive browser preview.
+
+Do not permit the two engines to drift.
+
+The two Python directories must remain identical while both are maintained.
+
+### 7.2 Expand engine parity testing
+
+The existing parity test contains five fixed named scenarios.
+
+Expand this substantially.
+
+Compare the Python and TypeScript results field by field, including:
+
+- Ratios.
+- Adjusted income.
+- Adjusted deductions.
+- Taxable profit.
+- Income tax.
+- AIDS levy.
+- Credits.
+- Withholding.
+- Cumulative QPD.
+- Previous payments.
+- Current payable amount.
+- Instalment schedule.
+- Currency split.
+- Opening and closing Section 13C balances.
+- Rule versions.
+- Due dates.
+
+Compare every schedule line and its individual tax and levy components.
+
+Do not compare only the headline totals.
+
+Include approved worked examples, boundary scenarios and generated test data.
+
+Use an agreed rounding tolerance. Do not silently widen the tolerance to make tests pass.
+
+### 7.3 Input validation
+
+Use one consistent standard for:
+
+- NaN.
+- Infinity.
+- Negative values.
+- Booleans passed as numbers.
+- Zero exchange rates.
+- Invalid quarters.
+- Invalid tax years.
+- Out-of-range percentages.
+- Invalid dates.
+- Missing tax-credit references.
+- Missing withholding references.
+- Invalid exchange-rate sources.
+- Invalid taxpayer-profile combinations.
+
+Review `rolling_estimate.py` specifically for the same non-finite input protections already added to the main calculation engine.
+
+### 7.4 Money precision
+
+Audit all monetary conversion and persistence paths.
+
+Identify where Decimal values become floats and where they enter database columns.
+
+Plan a safe migration toward PostgreSQL NUMERIC/DECIMAL fields for financial values, with consistent rounding policies.
+
+Do not alter historical figures merely to achieve a preferred data type.
+
+Create before-and-after reconciliation tests for representative historical records.
+
+### 7.5 Taxpayer classification
+
+Verify all configured categories and special regimes.
+
+Ensure that the business-profile layer and calculation layer enforce consistent classification rules.
+
+Review hard-coded tax-year references in business-profile validation. Business attributes should not become inconsistent with the actual tax year being calculated.
+
+Do not enable a tax year until its official rules are confirmed and approved.
+
+### 7.6 Section 13C
+
+Review:
+
+- Expenditure eligibility.
+- Taxpayer eligibility.
+- Corporate status.
+- Registration status.
+- Supporting evidence.
+- Relevant dates.
+- Exchange-rate source.
+- US$10,000 cap.
+- USD/ZiG expenditure split.
+- Applied credit.
+- Carry-forward.
+- Prior-year evidence.
+- Assessed-loss interactions.
+
+Specifically investigate the `None` to Ellipsis sentinel behaviour for `sports_exchange_rate_source` and ensure that the final API does not accidentally bypass required evidence validation.
+
+The exact legal requirement must be verified before changing it.
+
+### 7.7 Tax rule governance
+
+Preserve the fail-closed rule registry.
+
+Each approved tax-year ruleset should record:
+
+- Tax year.
+- Rule version.
+- Source legislation.
+- Relevant ZIMRA notices.
+- Publication dates.
+- Effective dates.
+- Verification date.
+- Review basis.
+- Reviewer/approver.
+- Regression test references.
+
+Historical calculations must retain their original rule version and original output.
+
+## 8. PHASE FOUR — DATABASE AND MIGRATIONS
+
+Inspect:
+
+- `phase2-backend/alembic/`
+- `phase2-backend/app/database.py`
+- `phase2-backend/app/models/`
+- `phase2-backend/app/crud/`
+- `phase2-backend/Dockerfile`
+- `.github/workflows/test.yml`
+
+### 8.1 PostgreSQL migration acceptance
+
+The existing CI checks that Alembic has one head. Keep this.
+
+Add genuine migration testing:
+
+1. Create an empty PostgreSQL database.
+2. Run the complete migration history.
+3. Confirm the resulting schema matches the current models.
+4. Seed representative legacy data.
+5. Upgrade from the previous production schema.
+6. Confirm all users, calculations, payments and MFA records remain valid.
+7. Run integrity checks.
+8. Confirm indexes and constraints.
+9. Verify that historical calculations are unchanged.
+10. Verify recovery and rollback procedures where supported.
+
+SQLite metadata-created tests must remain as fast tests, but must not be treated as a substitute for PostgreSQL migration tests.
+
+### 8.2 Production migration execution
+
+Review the current Docker startup command that executes Alembic before Uvicorn.
+
+Make migration execution safe for multiple service instances.
+
+Use an appropriate release migration process or advisory lock.
+
+Create a pre-deployment backup requirement and a recovery procedure.
+
+Test the required `MFA_ENCRYPTION_KEY` configuration before applying a migration that needs it.
+
+Do not run a potentially destructive migration against production merely to see whether it works.
+
+### 8.3 Database integrity
+
+Review:
+
+- Foreign keys.
+- Cascade behaviour.
+- Unique constraints.
+- Check constraints.
+- Indexes.
+- Monetary data types.
+- Migration ordering.
+- Query performance.
+- Connection pooling.
+- Transaction boundaries.
+- Data deletion and retention.
+
+Payment and calculation history should have explicit retention and immutability rules.
+
+Do not allow a casual cascade delete to destroy financial audit evidence.
+
+## 9. PHASE FIVE — AUTHENTICATION AND APPLICATION SECURITY
+
+Inspect:
+
+- `phase2-backend/app/api/routes/auth.py`
+- `phase2-backend/app/core/security.py`
+- `phase2-backend/app/core/mfa.py`
+- `phase2-backend/app/core/email.py`
+- `phase2-backend/app/core/limiter.py`
+- `phase2-backend/app/crud/refresh_token.py`
+- `phase3-frontend/src/lib/server/auth.ts`
+- `phase3-frontend/src/lib/server/proxyCookies.ts`
+- `phase3-frontend/src/lib/server/plugins.ts`
+
+Review the entire authentication lifecycle.
+
+### 9.1 Email delivery
+
+The application must not report successful delivery when the email provider is not configured or the provider rejects the request.
+
+Review registration, verification, resend, password reset and Google sign-in interactions.
+
+Use safe, useful delivery status handling and appropriate retries.
+
+Never log the actual verification code or reset code.
+
+### 9.2 Rate limiting
+
+The current SlowAPI configuration should be reviewed for multi-instance production.
+
+Add shared rate-limit storage where required.
+
+Use IP-level and account-level protection for login, MFA, registration, verification and password recovery.
+
+Test realistic distributed attempts rather than assuming one in-memory rate limiter protects all instances.
+
+### 9.3 MFA
+
+Retain:
+
+- Encrypted TOTP secrets.
+- Consumed challenge records.
+- TOTP replay prevention.
+- Short-lived pending tokens.
+- One-time MFA challenges.
+
+Add tests for concurrent reuse, expired challenges, incorrect codes, account recovery and encryption-key failure.
+
+Document backup and rotation requirements for the MFA encryption key.
+
+### 9.4 Session security
+
+Test:
+
+- Refresh rotation.
+- Concurrent refresh.
+- Token reuse.
+- Logout.
+- Logout everywhere.
+- Password reset.
+- MFA enable/disable.
+- Cookie attributes.
+- CSRF.
+- Cross-origin requests.
+- Session expiry.
+- Account deletion.
+
+Do not weaken security settings to make a browser test pass.
+
+### 9.5 Proxy and external request security
+
+Review trusted proxy handling, rate-limit client IP resolution, CORS and SSRF exposure.
+
+Test TinyFish target URL validation, DNS resolution behaviour and private-network restrictions.
+
+Review all external API calls for timeouts, provider errors and sensitive response logging.
+
+Retain the Render administrator allowlist and test both allowed and denied accounts.
+
+## 10. PHASE SIX — EXPORTS AND ACCOUNTING WORKPAPERS
+
+Review:
+
+- `phase2-backend/app/api/routes/exports.py`
+- `phase1-engine/src/zimra_qpd/pdf_export.py`
+- `phase1-engine/src/zimra_qpd/xlsx_export.py`
+- `phase3-frontend/src/lib/server/exports.ts`
+- `phase3-frontend/src/lib/server/exports.test.ts`
+- `phase3-frontend/src/lib/generatePdf.ts`
+- Dashboard export actions.
+
+Check whether the production export path uses FastAPI/Python or the alternative Next.js implementation.
+
+Avoid letting two export implementations generate materially different financial documents.
+
+### 10.1 Excel
+
+Test actual generated workbooks.
+
+Verify:
+
+- They open successfully.
+- Formulas work.
+- Cached values are sensible.
+- All totals reconcile.
+- USD/ZiG figures remain separate.
+- Tax rates and QPD percentages are correct.
+- Payment records reconcile.
+- Reversals are represented correctly.
+- Section 13C is represented correctly.
+- Rule version is included.
+- Supporting references are included.
+- Long business names do not break the document.
+- User-supplied text cannot break the XML.
+- Printed pages are readable.
+
+### 10.2 PDF
+
+Verify:
+
+- Clear hierarchy.
+- Readable tables.
+- Correct currency labels.
+- Page numbering.
+- Dates.
+- Tax-year and quarter identification.
+- Rule version.
+- Generation timestamp.
+- Source and evidence references.
+- Consistent business information.
+- No clipped or overlapping content.
+- No misleading legal statements.
+
+A PDF that merely starts with `%PDF` is not fully tested. Open and inspect the generated document.
+
+### 10.3 Professional accounting output
+
+The final working papers should make it easy for an accountant or reviewer to trace:
+
+- Input.
+- Adjustment.
+- Calculation.
+- Credit.
+- Tax charge.
+- Cumulative QPD.
+- Payment.
+- Remaining balance.
+- Supporting evidence.
+- Rule version.
+
+Every material figure should be traceable.
+
+## 11. PHASE SEVEN — FRONTEND AND USER EXPERIENCE
+
+Preserve the improvements delivered in the recent navigation, calculator, results and workpaper updates.
+
+Inspect the full user journey.
+
+Improve the following:
+
+### 11.1 New user journey
+
+Make business onboarding simple and guided.
+
+Help users understand taxpayer classification, ZIMRA registration and the information required before calculating.
+
+Do not overload first-time users with advanced tax terminology.
+
+### 11.2 Calculation workflow
+
+Ensure that inputs are clearly grouped.
+
+Distinguish actual, estimated, zero and missing information.
+
+Provide helpful hints, not walls of text.
+
+Use a clear error summary and direct users to the problematic input.
+
+Do not allow an incomplete draft to appear as a final calculated QPD.
+
+Consider safe draft-saving and recovery after page refresh.
+
+### 11.3 Payment workflow
+
+Make the distinction between:
+
+- Calculated.
+- Unpaid.
+- Part-paid.
+- Fully paid.
+- Overpaid.
+- Reversed.
+- Unconfirmed.
+- Superseded.
+- Voided.
+
+immediately understandable.
+
+Show the actual payment date, payment reference and recorded evidence separately from the calculation date.
+
+### 11.4 Dashboard
+
+Prioritise the current tax year.
+
+Show useful statutory dates from the approved tax rule registry.
+
+Make missing calculations and unconfirmed payments easy to spot without implying that a calculation automatically proves statutory compliance.
+
+### 11.5 Mobile
+
+Test on narrow screens, including common Android display widths.
+
+Check:
+
+- Numeric keyboards.
+- Input focus.
+- Scrolling.
+- Sticky actions.
+- Tables.
+- Modals.
+- Navigation.
+- Currency display.
+- Form errors.
+- Payment entry.
+
+### 11.6 Accessibility
+
+Target WCAG 2.2 AA.
+
+Check keyboard support, labels, focus management, error announcements, contrast, screen-reader semantics and interactive controls.
+
+Do not sacrifice usability for a purely visual redesign.
+
+## 12. PHASE EIGHT — PERFORMANCE AND SCALABILITY
+
+Investigate the actual application using measured data.
+
+Prioritise:
+
+1. Server-side calculation-history pagination.
+2. Current-year-first dashboard loading.
+3. Efficient latest-calculation-per-quarter queries.
+4. PostgreSQL indexes.
+5. Transaction efficiency.
+6. Connection-pool behaviour.
+7. Export code loading.
+8. Avoiding duplicate API requests.
+9. Frontend bundle size.
+10. Slow component rendering.
+
+The current API returns all calculations for a business through the list endpoint. Introduce a proper pagination strategy with stable ordering.
+
+Avoid fetching large historical datasets when the user only needs the current tax year.
+
+Measure before and after performance.
+
+Do not introduce caching where it could return another user's financial information or outdated payment balances.
+
+## 13. PHASE NINE — PLUGINS AND EXTERNAL SERVICES
+
+Review TinyFish and Render.
+
+The TinyFish usage quota currently relies on an in-memory Map. That cannot be considered a reliable cross-instance quota.
+
+Introduce dependable usage controls or a provider-level spend limit.
+
+Keep TinyFish in its clearly labelled temporary/stateless mode where durable storage is unavailable.
+
+Do not weaken the financial database persistence guard to make the plugin work.
+
+Keep privileged Render deployment restricted to authorised administrators.
+
+All provider calls must have:
+
+- Explicit timeouts.
+- Error handling.
+- Safe logs.
+- Retry controls where appropriate.
+- Quotas.
+- Permission checks.
+- Spending controls.
+
+## 14. PHASE TEN — OPERATIONS, MONITORING AND RECOVERY
+
+Create a production operations checklist.
+
+Implement or improve:
+
+- Structured logs.
+- Request/correlation IDs.
+- API latency monitoring.
+- Error-rate monitoring.
+- Database connectivity monitoring.
+- Deployment version reporting.
+- Engine version reporting.
+- Tax-rule version reporting.
+- Backup verification.
+- Restoration testing.
+- Migration failure alerts.
+- Email delivery monitoring.
+- External provider monitoring.
+
+A database backup is not enough. Demonstrate that it can be restored.
+
+Create a documented recovery procedure for failed migrations, broken deployments, corrupted payment records and compromised user sessions.
+
+## 15. PHASE ELEVEN — TESTING AND CI
+
+Preserve the existing working GitHub Actions workflow.
+
+Improve it rather than replacing it.
+
+The final CI should include:
+
+### Phase 1
+- Calculation engine tests.
+- Tax-year rule tests.
+- Section 13C tests.
+- Capital allowance tests.
+- Rolling estimate tests.
+- Stress tests.
+- Python/Phase 2 engine file parity.
+
+### Phase 2
+- FastAPI tests.
+- PostgreSQL integration tests.
+- Real Alembic upgrade tests.
+- Payment ledger tests.
+- Revision tests.
+- Concurrency tests.
+- Authentication tests.
+- MFA tests.
+- Export tests.
+
+### Phase 3
+- TypeScript type checking.
+- Unit tests.
+- Python/TypeScript engine parity.
+- ESLint.
+- Production build.
+- API proxy tests.
+- Payment and revision tests.
+- Accessibility tests.
+
+### End-to-end
+Use Playwright or an equivalent framework for the real user journeys.
+
+Cover:
+
+1. Registration.
+2. Email verification.
+3. Login.
+4. MFA.
+5. Business creation.
+6. Business editing.
+7. QPD calculation.
+8. Results.
+9. Payment entry.
+10. Payment reversal.
+11. Revision.
+12. Void.
+13. Reconciliation.
+14. History.
+15. PDF export.
+16. Excel export.
+17. Logout.
+18. Session recovery.
+
+Use a test/staging environment and synthetic data. Never automate actions against real financial records without explicit authorisation.
+
+## 16. PHASE TWELVE — CODE QUALITY AND CLEANUP
+
+Review large files and unnecessary duplication.
+
+Break large modules into logical components.
+
+Do not split code merely to reduce file length.
+
+Centralise shared types, validators, API contracts and tax display labels where appropriate.
+
+Identify:
+
+- Dead code.
+- Unused dependencies.
+- Stale comments.
+- Contradictory README instructions.
+- Duplicate calculations.
+- Duplicate export implementations.
+- Unused components.
+- Unnecessary imports.
+- Unhandled promise rejections.
+- Inconsistent error formats.
+- Inconsistent time-zone handling.
+- Unnecessary global state.
+
+Correct documentation to match the actual implementation.
+
+In particular, check the Phase 2 README for claims about migration fields and API filtering that may not match the actual models and routes.
+
+Make dependencies reproducible. Use lockfile-based installation in CI.
+
+## 17. IMPLEMENTATION METHOD
+
+Do not rewrite the entire repository in one operation.
+
+Work in separate, reviewable stages.
+
+Suggested branches:
+
+`hardening/payment-ledger-integrity`
+
+`hardening/postgres-migrations`
+
+`hardening/tax-engine-parity`
+
+`hardening/auth-and-email`
+
+`performance/history-and-query-optimisation`
+
+`ux/guided-qpd-workflow`
+
+`quality/e2e-and-accessibility`
+
+Adapt this plan if the repository already has an active branch doing some of the work.
+
+For each stage:
+
+1. Explain the specific defects being addressed.
+2. Record the relevant files.
+3. Add or update tests first where practical.
+4. Implement the smallest complete fix.
+5. Run the relevant tests.
+6. Run the full relevant CI suite.
+7. Review the actual diff.
+8. Verify no unrelated functionality changed.
+9. Create a pull request with a clear description.
+10. Wait for and inspect the actual CI result.
+
+Do not merge failing work.
+
+Do not push directly to main.
+
+Do not deploy incomplete work to production.
+
+Do not combine unrelated database, tax-engine, security and UX changes into one giant pull request.
+
+## 18. NON-NEGOTIABLE ACCEPTANCE CRITERIA
+
+The work is not complete until the following are demonstrated:
+
+### Financial integrity
+
+- A real payment remains recorded when a calculation is revised.
+- A payment cannot be accidentally duplicated by a retried request.
+- A payment reversal cannot exceed the available net payment, including under concurrency.
+- Voiding a calculation does not erase its payment history.
+- Superseded calculations remain traceable.
+- Exactly one active calculation exists for each business/year/quarter.
+- Later QPD calculations use the correct confirmed payments.
+- Reconciliation and exports agree.
+
+### Calculation integrity
+
+- Python and TypeScript produce matching results for comprehensive scenarios.
+- The final saved result comes from the authoritative calculation path.
+- Rounding is explicit and tested.
+- Non-finite inputs are rejected.
+- Historical calculations preserve their original rules and results.
+- Section 13C and taxpayer-specific calculations are tested.
+
+### Database
+
+- Alembic has one valid head.
+- Empty-database migrations succeed.
+- Previous-schema migrations succeed.
+- Historical records remain intact.
+- Recovery procedures are tested.
+- No unsafe startup migration race remains.
+
+### Security
+
+- No secrets are logged or exposed.
+- MFA replay is rejected.
+- Session rotation is tested.
+- CSRF protections remain effective.
+- Rate limits work across production instances.
+- Privileged actions remain restricted.
+- Provider quotas and spending controls work.
+
+### Exports
+
+- PDF and Excel files open correctly.
+- All material figures reconcile.
+- Currency splits are correct.
+- Payment records and reversals are represented accurately.
+- Source references and rule versions are present.
+- Documents are readable and professionally formatted.
+
+### Usability and performance
+
+- New users can create a business and complete a calculation without unnecessary confusion.
+- Main calculations are recoverable where draft-saving is supported.
+- Payment states are unmistakable.
+- Mobile usage is tested.
+- History is paginated.
+- Current-year loading is fast.
+- Accessibility tests pass.
+
+### Deployment
+
+- CI passes on the exact merged commit.
+- The relevant production frontend deployment is READY.
+- The corresponding backend release is verified separately.
+- Database migrations are confirmed.
+- Production health checks pass.
+- Real-account smoke testing is completed by an authorised person.
+
+## 19. REQUIRED DELIVERABLES
+
+Produce the following:
+
+### A. `TWELVE_C_MASTER_AUDIT.md`
+
+A detailed, evidence-based audit of the actual current repository.
+
+Each finding must contain:
+
+- Severity.
+- Category.
+- File path.
+- Function or component.
+- What is wrong or could be improved.
+- Why it matters.
+- Whether it is confirmed, conditional or a recommendation.
+- Recommended correction.
+- Required test.
+- Dependencies.
+- Risks of changing it.
+
+Do not repeat findings that have already been fixed.
+
+### B. `TWELVE_C_PRIORITY_REGISTER.md`
+
+A prioritised action register with:
+
+- P0.
+- P1.
+- P2.
+- P3.
+
+Include dependencies and acceptance criteria.
+
+### C. `TWELVE_C_ARCHITECTURE.md`
+
+A clear description of the actual production architecture and all supported alternative modes.
+
+Show which engine and storage layer is authoritative.
+
+### D. `TWELVE_C_TEST_MATRIX.md`
+
+Document the full test plan and actual results.
+
+Distinguish tests that passed, failed, were skipped and were not executed.
+
+### E. Actual implementation
+
+Create reviewed branches and pull requests for the agreed work.
+
+Do not stop after writing an audit report if the environment allows implementation.
+
+### F. Final engineering handover
+
+Provide:
+
+- Merged PRs.
+- Relevant commit hashes.
+- Changed files.
+- Test results.
+- Known remaining issues.
+- Deployment status.
+- Migration status.
+- Manual acceptance steps.
+
+## 20. FINAL INSTRUCTION
+
+Approach Twelve C as a serious financial application.
+
+Do not chase features for the sake of having more features.
+
+Prioritise the integrity of the numbers, payment history, tax treatment, evidence trail, user data and production operations.
+
+A clean, dependable system is more valuable than a large application full of loosely connected features.
+
+Make every meaningful figure traceable.
+
+Make every financial state transition deliberate.
+
+Make every migration recoverable.
+
+Make every security control effective in the actual production environment.
+
+Make every claim of correctness provable through tests and evidence.
+
+The goal is not merely to make Twelve C look professional.
+
+**The goal is to make Twelve C a dependable, secure, fast, user-friendly and accountant-grade Zimbabwean QPD platform that can be trusted with real business records.**
+
+Start by confirming the latest repository state, then produce the updated audit and priority register. Implement the highest-priority corrections in small, tested pull requests while preserving all existing working functionality.

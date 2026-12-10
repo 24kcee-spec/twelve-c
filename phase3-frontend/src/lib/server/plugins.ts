@@ -9,7 +9,7 @@ import {
   PluginSyncItem,
   PluginSyncSummary,
 } from "@/lib/types";
-import { ensurePgSchema, pgGetPluginLink, pgUpsertPluginLink } from "./pgAdapter";
+import { ensurePgSchema, pgEnforceTinyFishQuota, pgGetPluginLink, pgUpsertPluginLink } from "./pgAdapter";
 import { getStore, StoredPluginLink } from "./store";
 
 export const PLUGIN_IDS: PluginId[] = ["vercel", "render", "neon", "tinyfish"];
@@ -186,7 +186,7 @@ export function validatePublicHttpsUrl(rawUrl: string): { ok: true; url: string 
   return { ok: true, url: parsed.toString() };
 }
 
-async function assertPublicDnsResolution(rawUrl: string): Promise<void> {
+export async function assertPublicDnsResolution(rawUrl: string): Promise<void> {
   const host = new URL(rawUrl).hostname.replace(/^\[|\]$/g, "");
   if (net.isIP(host)) {
     if (isPrivateOrBlockedHostname(host)) {
@@ -194,16 +194,18 @@ async function assertPublicDnsResolution(rawUrl: string): Promise<void> {
     }
     return;
   }
+  let records: { address: string }[];
   try {
-    const records = await dns.lookup(host, { all: true });
-    for (const rec of records) {
-      if (isPrivateOrBlockedHostname(rec.address)) {
-        throw new Error("Target URL resolved to a restricted network address");
-      }
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message.includes("restricted network address")) {
-      throw err;
+    records = await dns.lookup(host, { all: true });
+  } catch {
+    throw new Error("Unable to verify public DNS resolution for the target URL");
+  }
+  if (!records || records.length === 0) {
+    throw new Error("Target URL did not resolve to any public network address");
+  }
+  for (const rec of records) {
+    if (isPrivateOrBlockedHostname(rec.address)) {
+      throw new Error("Target URL resolved to a restricted network address");
     }
   }
 }
@@ -226,7 +228,18 @@ const globalForQuota = globalThis as unknown as {
   __twelveCTinyFishUsage?: Map<string, number[]>;
 };
 
-function enforceTinyFishQuota(userId: string): void {
+async function enforceTinyFishQuota(userId: string): Promise<void> {
+  if (await ensurePgSchema()) {
+    const allowed = await pgEnforceTinyFishQuota(
+      userId,
+      TINYFISH_WINDOW_MS,
+      TINYFISH_MAX_RUNS_PER_WINDOW
+    );
+    if (!allowed) {
+      throw new Error("TinyFish run quota exceeded (maximum 10 runs per hour per user).");
+    }
+    return;
+  }
   const map = (globalForQuota.__twelveCTinyFishUsage ??= new Map<string, number[]>());
   const now = Date.now();
   const recent = (map.get(userId) ?? []).filter((ts: number) => now - ts < TINYFISH_WINDOW_MS);
@@ -342,7 +355,7 @@ export async function updatePluginForUser(
   return toPluginOut(link, await ensurePgSchema());
 }
 
-async function fetchJsonSafe(
+export async function fetchJsonSafe(
   url: string,
   init: RequestInit,
   timeoutMs = 10000
@@ -350,8 +363,17 @@ async function fetchJsonSafe(
   try {
     const res = await fetch(url, {
       ...init,
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
+    if (res.status >= 300 && res.status < 400) {
+      return {
+        ok: false,
+        status: res.status,
+        data: null,
+        errorMessage: "Upstream API redirect responses are blocked",
+      };
+    }
     const text = await res.text();
     let parsed: Record<string, unknown> | null = null;
     if (text) {
@@ -762,7 +784,7 @@ export async function runTinyFishForUser(
   if (!apiKey) {
     throw new Error("TINYFISH_API_KEY is not configured on the server");
   }
-  enforceTinyFishQuota(userId);
+  await enforceTinyFishQuota(userId);
 
   const res = await fetchJsonSafe(
     "https://agent.tinyfish.ai/v1/automation/run",

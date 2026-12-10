@@ -78,3 +78,71 @@ jobs:
       - name: Run production build
         working-directory: ./phase3-frontend
         run: npm run build
+
+  postgres-migrations:
+    name: PostgreSQL Alembic migrations & constraints
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: twelvec
+          POSTGRES_PASSWORD: twelvec_ci_password
+          POSTGRES_DB: twelvec_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: phase2-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: phase2-backend/requirements.txt
+      - name: Install backend and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -e ./engine psycopg[binary]
+      - name: Run advisory-locked Alembic upgrade against PostgreSQL 16
+        env:
+          DATABASE_URL: postgresql://twelvec:twelvec_ci_password@localhost:5432/twelvec_test
+          DATABASE_URL_SYNC: postgresql+psycopg://twelvec:twelvec_ci_password@localhost:5432/twelvec_test
+          JWT_SECRET_KEY: ci-test-jwt-secret-key-at-least-32-chars
+          MFA_ENCRYPTION_KEY: bG9jYWxjaXRlc3RtZmFlbmNyeXB0aW9ua2V5MTIzNDU2Nzg=
+          ENVIRONMENT: production
+        run: |
+          python scripts/run_migrations.py
+          python - <<'PY'
+          import os, uuid
+          from sqlalchemy import create_engine, inspect, text
+          from sqlalchemy.exc import IntegrityError
+
+          engine = create_engine(os.environ["DATABASE_URL_SYNC"])
+          with engine.begin() as conn:
+              insp = inspect(conn)
+              tables = set(insp.get_table_names())
+              for required in {"users", "businesses", "qpd_calculations", "qpd_payments", "alembic_version"}:
+                  assert required in tables, f"Missing table: {required}"
+              uid = str(uuid.uuid4())
+              bid = str(uuid.uuid4())
+              c1 = str(uuid.uuid4())
+              c2 = str(uuid.uuid4())
+              conn.execute(text("INSERT INTO users (id, email, is_active, is_verified, is_study_guest, mfa_enabled, verification_attempts, reset_attempts) VALUES (:id, :email, true, true, false, false, 0, 0)"), {"id": uid, "email": "pgci@example.com"})
+              conn.execute(text("INSERT INTO businesses (id, owner_id, name, default_exchange_rate, default_tax_rate, default_aids_levy_rate, taxpayer_category, special_qpd_case, registered_with_zimra) VALUES (:id, :oid, 'PG CI Biz', 26.8, 0.25, 0.03, 'company_or_trust', 'standard', true)"), {"id": bid, "oid": uid})
+              conn.execute(text("INSERT INTO qpd_calculations (id, business_id, tax_year, quarter_label, quarter, input_json, result_json, status) VALUES (:id, :bid, 2026, 'Q1', 1, '{}'::jsonb, '{}'::jsonb, 'active')"), {"id": c1, "bid": bid})
+              try:
+                  with conn.begin_nested():
+                      conn.execute(text("INSERT INTO qpd_calculations (id, business_id, tax_year, quarter_label, quarter, input_json, result_json, status) VALUES (:id, :bid, 2026, 'Q1', 1, '{}'::jsonb, '{}'::jsonb, 'active')"), {"id": c2, "bid": bid})
+                  raise AssertionError("Duplicate active quarter insert unexpectedly succeeded")
+              except IntegrityError:
+                  pass
+          print("PostgreSQL migrations and partial unique constraints verified.")
+          PY

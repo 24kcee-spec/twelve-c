@@ -6,6 +6,7 @@ import {
   computeEffectiveTaxRatePct,
   computeLiveQpdPreview,
   computePriorConfirmedPaid,
+  extractRbzExchangeRate,
   findStaleCarryForwardQuarters,
   findStaleCarryForwardQuartersFromCalculations,
   parseMonthlySalesCsv,
@@ -698,5 +699,27 @@ test("computePriorConfirmedPaid and stale carry-forward ignore voided and supers
     []
   );
 });
+
+test("extractRbzExchangeRate ignores dates, Run IDs, and URLs while extracting official rates", () => {
+  assert.equal(
+    extractRbzExchangeRate(
+      "RBZ Interbank Rate published 10 Dec 2026 · Run ID: 12 · https://www.rbz.co.zw/2026/12 · 26.8542 ZiG/USD"
+    ),
+    26.8542
+  );
+  assert.equal(
+    extractRbzExchangeRate('Date: 2026-12-10 | {"interbank_rate": 27.15} | USD=27.15'),
+    27.15
+  );
+  assert.equal(
+    extractRbzExchangeRate("10/12/2026 · 1 USD = 28.45 ZWG · published Dec 10, 2026"),
+    28.45
+  );
+  assert.equal(
+    extractRbzExchangeRate("Published 10 Dec 2026 with Run ID: 99 and no rate available"),
+    null
+  );
+});
+
 
 

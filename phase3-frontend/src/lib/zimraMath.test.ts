@@ -173,7 +173,15 @@ test("Section 13C requires the statutory claimant and expenditure evidence", () 
 });
 
 test("Section 13C applies the USD equivalent cap across USD and ZiG expenditure", () => {
-  const result = calculateQpd({ ...baseInput(), ...validSection13C, usd_sales: 100000, usd_expenses: emptyExpenses(), sports_expenditure_credit_usd: 6000, sports_expenditure_credit_zig: 107200 });
+  const result = calculateQpd({
+    ...baseInput(),
+    ...validSection13C,
+    usd_sales: 100000,
+    usd_expenses: emptyExpenses(),
+    sports_expenditure_credit_usd: 6000,
+    sports_expenditure_credit_zig: 107200,
+    sports_exchange_rate_source: "RBZ Interbank Rate",
+  });
   assert.equal(result.sports_credit_eligible_usd, 6000);
   assert.equal(result.sports_credit_eligible_zig, 107200);
 });
@@ -322,7 +330,7 @@ test("resolveWithholdingBreakdown sums separated WHT channels and falls back cle
   assert.throws(() => resolveWithholdingBreakdown({ withholding_section80_usd: -1 }), /negative/i);
 });
 
-test("Section 13C enforces exchange-rate source when ZiG spend > 0 and source string is empty", () => {
+test("Section 13C enforces exchange-rate source whenever ZiG spend > 0", () => {
   assert.throws(
     () =>
       calculateQpd({
@@ -332,6 +340,18 @@ test("Section 13C enforces exchange-rate source when ZiG spend > 0 and source st
         usd_expenses: emptyExpenses(),
         sports_expenditure_credit_zig: 26800,
         sports_exchange_rate_source: "",
+      }),
+    /exchange-rate source/i
+  );
+  assert.throws(
+    () =>
+      calculateQpd({
+        ...baseInput(),
+        ...validSection13C,
+        usd_sales: 100000,
+        usd_expenses: emptyExpenses(),
+        sports_expenditure_credit_zig: 26800,
+        sports_exchange_rate_source: undefined,
       }),
     /exchange-rate source/i
   );

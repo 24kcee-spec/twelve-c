@@ -36,10 +36,10 @@ Set in `.env`:
 ## 3. Run database migrations
 
 ```bash
-alembic upgrade head
+python scripts/run_migrations.py
 ```
 
-Migrations maintain a single linear head (`alembic heads`). Revision `c8d1f3a5e2b1` adds calculation revision lifecycle (`status`, `superseded_by_id`, `voided_at`, `rule_version`) and the append-only `qpd_payments` ledger table.
+Migrations maintain a single linear head (`alembic heads`). Revision `c8d1f3a5e2b1` adds calculation revision lifecycle (`status`, `superseded_by_id`) and the append-only `qpd_payments` ledger table. Revision `f1a2b3c4d5e6` adds `voided_at`, `idempotency_key`, `source_payment_id`, `is_date_inferred`, and PostgreSQL partial unique indexes enforcing one active calculation per quarter and idempotent payment keys. `scripts/run_migrations.py` acquires a PostgreSQL advisory lock and validates `MFA_ENCRYPTION_KEY` prior to invoking Alembic.
 
 ## 4. Start the API
 
@@ -48,7 +48,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 Readiness checks:
-- `GET /` and `GET /health` -> `{"status": "ok"}`
+- `GET /` -> `{"status": "ok", "rule_version": ..., "supported_tax_years": [...]}` (the Next.js frontend proxy maps `/api/health` to `/` on Phase 2).
 
 ## 5. Running tests (SQLite in-memory)
 
@@ -81,14 +81,14 @@ diff -ru -x "__pycache__" -x "*.pyc" phase1-engine/src/zimra_qpd phase2-backend/
 
 ### QPD Calculations, Payments & Revisions (`/businesses/{business_id}/qpd-calculations`)
 - `POST /` — executes `zimra_qpd.calculate_qpd()` with confirmed prior-quarter carry-forwards, Section 13C cap + evidence/compliance tracking, WHT prepayments, and Notice 58 fixed obligations. Revising an active quarter atomically marks the prior run `superseded`, sets `superseded_by_id`, and carries forward confirmed payments when requested.
-- `GET /` — lists calculations (supports `?status=active|superseded|voided|all`).
+- `GET /` — lists calculations (supports `?status=active|superseded|voided|all&tax_year=YYYY&limit=N&offset=M`).
 - `GET /{id}` — fetches calculation with nested `payments[]` ledger rows.
 - `POST /{id}/confirm-payment` — records confirmed cumulative paid totals and writes balancing ledger entries.
-- `POST /{id}/payments` — appends a dated USD/ZiG payment or validated reversal (`reversal <= net paid`) and updates `actual_usd_paid` / `actual_zig_paid`.
-- `POST /{id}/void` — voids a calculation while preserving its audit trail and payment ledger.
+- `POST /{id}/payments` — appends a dated USD/ZiG payment or validated reversal (`reversal <= net paid`), supporting `Idempotency-Key`, and updates `actual_usd_paid` / `actual_zig_paid`.
+- `POST /{id}/void` — voids an active calculation while setting `voided_at` and preserving its audit trail and payment ledger (returns `409 Conflict` if already voided or superseded).
 - `DELETE /{id}` — deletes an active calculation only when no confirmed payment or ledger entries exist (otherwise returns `409 Conflict`).
 
 ### Exports & Compliance (`/businesses/{business_id}`)
-- `GET /compliance/{tax_year}` — quarter-by-quarter reconciliation derived exclusively from `active` calculations.
-- `GET /exports/working-papers/{tax_year}.xlsx` — multi-sheet Excel working papers (`Read Me`, `Inputs`, `Working Papers`, `Schedule`) with `Rule Version`, UTC timestamp, and OOXML-safe formulas/cached values.
-- `GET /exports/working-papers/{tax_year}.pdf` — PDF working papers with statutory schedules, TaRMS summary figures, evidence references, and ITF12C working-paper notice.
+- `GET /compliance?tax_year={tax_year}` — quarter-by-quarter reconciliation derived exclusively from `active` calculations.
+- `GET /export/excel?tax_year={tax_year}` — multi-sheet Excel working papers (`Read Me`, `Inputs`, `Working Papers`) with `Rule Version`, UTC timestamp, formula-injection escaping, and OOXML-safe formulas/cached values.
+- `GET /export/pdf?tax_year={tax_year}` — PDF working papers with statutory schedules, TaRMS summary figures, evidence references, and ITF12C working-paper notice.

@@ -74,3 +74,21 @@ def test_rejects_negative_inputs():
 def test_bad_quarter():
     with pytest.raises(ValueError):
         window_for_quarter([1] * 12, 5)
+
+
+def test_rejects_booleans_and_non_finite_inputs():
+    with pytest.raises(ValueError):
+        rolling_annual_estimate([True, 100, 200])
+    with pytest.raises(ValueError):
+        rolling_annual_estimate([100, 100, 100], one_off=False)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        rolling_annual_estimate([100, 100, 100], buffer_pct=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        rolling_annual_estimate([float("nan"), 100, 200])
+    with pytest.raises(ValueError):
+        rolling_annual_estimate([float("inf"), 100, 200])
+    with pytest.raises(ValueError):
+        rolling_annual_estimate(["not-a-number", 100, 200])  # type: ignore[list-item]
+    with pytest.raises(ValueError):
+        window_for_quarter([1] * 12, True)  # type: ignore[arg-type]
+

@@ -5,6 +5,7 @@ import uuid
 from datetime import date, datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -29,6 +30,10 @@ from zimra_qpd.tax_rules import QUARTER_DUE_DATES, get_notice58_fixed_qpd_amount
 
 class CalculationDeleteConflictError(Exception):
     """Raised when attempting to hard-delete a calculation with recorded payments or superseded status."""
+
+
+class CalculationVoidConflictError(Exception):
+    """Raised when attempting to void a calculation that is already voided or superseded."""
 
 
 async def _sum_actual_paid_before_quarter(
@@ -260,6 +265,9 @@ async def create_calculation(
     stored_input = dataclasses.asdict(engine_input)
     stored_input["withholding_credit_reference"] = data.withholding_credit_reference
 
+    # Serialize concurrent quarter revisions for this business on PostgreSQL.
+    await db.execute(select(Business.id).where(Business.id == business.id).with_for_update())
+
     prior_active_result = await db.execute(
         select(QpdCalculation)
         .options(selectinload(QpdCalculation.payments))
@@ -270,10 +278,21 @@ async def create_calculation(
             QpdCalculation.status == "active",
         )
         .order_by(QpdCalculation.created_at.desc(), QpdCalculation.id.desc())
+        .with_for_update()
     )
     prior_active_rows = list(prior_active_result.scalars().all())
+    latest_prior = prior_active_rows[0] if prior_active_rows else None
+
+    # Supersede existing active rows BEFORE inserting the new active row so the
+    # partial unique index (business_id, tax_year, quarter WHERE status='active')
+    # is satisfied throughout the transaction.
+    for prior in prior_active_rows:
+        prior.status = "superseded"
+    if prior_active_rows:
+        await db.flush()
 
     record = QpdCalculation(
+        id=uuid.uuid4(),
         business_id=business.id,
         tax_year=data.tax_year,
         quarter_label=data.quarter_label,
@@ -289,10 +308,8 @@ async def create_calculation(
     await db.flush()
 
     for prior in prior_active_rows:
-        prior.status = "superseded"
         prior.superseded_by_id = record.id
 
-    latest_prior = prior_active_rows[0] if prior_active_rows else None
     if data.carry_confirmed_payment and latest_prior is not None:
         if latest_prior.payments:
             for old_payment in latest_prior.payments:
@@ -306,6 +323,8 @@ async def create_calculation(
                         reference=old_payment.reference,
                         evidence_reference=old_payment.evidence_reference,
                         is_reversal=old_payment.is_reversal,
+                        source_payment_id=old_payment.source_payment_id or old_payment.id,
+                        is_date_inferred=old_payment.is_date_inferred,
                         created_by=old_payment.created_by,
                     )
                 )
@@ -331,6 +350,7 @@ async def create_calculation(
                         amount=usd_amt,
                         reference="Carried forward from superseded calculation",
                         is_reversal=False,
+                        is_date_inferred=True,
                     )
                 )
             if zig_amt > 0:
@@ -343,6 +363,7 @@ async def create_calculation(
                         amount=zig_amt,
                         reference="Carried forward from superseded calculation",
                         is_reversal=False,
+                        is_date_inferred=True,
                     )
                 )
 
@@ -350,13 +371,30 @@ async def create_calculation(
     return await get_calculation(db, business.id, record.id)  # type: ignore[return-value]
 
 
-async def list_calculations(db: AsyncSession, business_id: uuid.UUID) -> list[QpdCalculation]:
-    result = await db.execute(
+async def list_calculations(
+    db: AsyncSession,
+    business_id: uuid.UUID,
+    *,
+    status: str | None = None,
+    tax_year: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[QpdCalculation]:
+    stmt = (
         select(QpdCalculation)
         .options(selectinload(QpdCalculation.payments))
         .where(QpdCalculation.business_id == business_id)
-        .order_by(QpdCalculation.tax_year.desc(), QpdCalculation.created_at.desc())
     )
+    if status and status != "all":
+        stmt = stmt.where(QpdCalculation.status == status)
+    if tax_year is not None:
+        stmt = stmt.where(QpdCalculation.tax_year == tax_year)
+    stmt = stmt.order_by(QpdCalculation.tax_year.desc(), QpdCalculation.created_at.desc(), QpdCalculation.id.desc())
+    if offset > 0:
+        stmt = stmt.offset(offset)
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    result = await db.execute(stmt)
     return list(result.scalars())
 
 
@@ -383,11 +421,33 @@ async def record_payment(
     record: QpdCalculation,
     data: QpdPaymentCreate,
     user_id: uuid.UUID | None = None,
+    idempotency_key: str | None = None,
 ) -> QpdPayment:
-    if record.status != "active":
+    effective_key = (idempotency_key or data.idempotency_key or "").strip() or None
+    if effective_key is not None and len(effective_key) > 128:
+        raise ValueError("Idempotency key cannot exceed 128 characters.")
+
+    # Lock calculation row before reading ledger balances or checking reversals.
+    locked_res = await db.execute(
+        select(QpdCalculation).where(QpdCalculation.id == record.id).with_for_update()
+    )
+    locked_calc = locked_res.scalar_one()
+
+    if effective_key is not None:
+        existing_by_key = await db.execute(
+            select(QpdPayment).where(
+                QpdPayment.calculation_id == locked_calc.id,
+                QpdPayment.idempotency_key == effective_key,
+            )
+        )
+        found = existing_by_key.scalar_one_or_none()
+        if found is not None:
+            return found
+
+    if locked_calc.status != "active":
         raise ValueError("Cannot record payments against a superseded or voided calculation.")
 
-    existing_payments = await list_payments(db, record)
+    existing_payments = await list_payments(db, locked_calc)
     current_usd, current_zig = _net_ledger_totals(existing_payments)
     if data.is_reversal:
         available = current_usd if data.currency == "USD" else current_zig
@@ -398,8 +458,8 @@ async def record_payment(
             )
 
     payment = QpdPayment(
-        calculation_id=record.id,
-        business_id=record.business_id,
+        calculation_id=locked_calc.id,
+        business_id=locked_calc.business_id,
         payment_date=data.payment_date,
         currency=data.currency,
         amount=round(float(data.amount), 2),
@@ -410,21 +470,37 @@ async def record_payment(
             else None
         ),
         is_reversal=bool(data.is_reversal),
+        idempotency_key=effective_key,
+        is_date_inferred=False,
         created_by=user_id,
     )
     db.add(payment)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        if effective_key is not None:
+            retry_res = await db.execute(
+                select(QpdPayment).where(
+                    QpdPayment.calculation_id == locked_calc.id,
+                    QpdPayment.idempotency_key == effective_key,
+                )
+            )
+            found = retry_res.scalar_one_or_none()
+            if found is not None:
+                return found
+        raise
 
     updated_payments = [*existing_payments, payment]
     usd_net, zig_net = _net_ledger_totals(updated_payments)
     if usd_net > 0 or zig_net > 0:
-        record.actual_usd_paid = max(0.0, usd_net)
-        record.actual_zig_paid = max(0.0, zig_net)
-        record.payment_confirmed_at = datetime.now(timezone.utc)
+        locked_calc.actual_usd_paid = max(0.0, usd_net)
+        locked_calc.actual_zig_paid = max(0.0, zig_net)
+        locked_calc.payment_confirmed_at = datetime.now(timezone.utc)
     else:
-        record.actual_usd_paid = None
-        record.actual_zig_paid = None
-        record.payment_confirmed_at = None
+        locked_calc.actual_usd_paid = None
+        locked_calc.actual_zig_paid = None
+        locked_calc.payment_confirmed_at = None
 
     await db.commit()
     await db.refresh(payment)
@@ -432,9 +508,18 @@ async def record_payment(
 
 
 async def void_calculation(db: AsyncSession, record: QpdCalculation) -> QpdCalculation:
-    record.status = "voided"
+    locked_res = await db.execute(
+        select(QpdCalculation).where(QpdCalculation.id == record.id).with_for_update()
+    )
+    locked_calc = locked_res.scalar_one()
+    if locked_calc.status != "active":
+        raise CalculationVoidConflictError(
+            f"Calculation is already {locked_calc.status} and cannot be voided."
+        )
+    locked_calc.status = "voided"
+    locked_calc.voided_at = datetime.now(timezone.utc)
     await db.commit()
-    return await get_calculation(db, record.business_id, record.id)  # type: ignore[return-value]
+    return await get_calculation(db, locked_calc.business_id, locked_calc.id)  # type: ignore[return-value]
 
 
 async def delete_calculation(db: AsyncSession, record: QpdCalculation) -> None:
@@ -461,10 +546,14 @@ async def confirm_actual_payment(
     the underlying QpdPayment ledger by inserting any positive delta or
     reversal needed to reach the confirmed totals.
     """
-    if record.status != "active":
+    locked_res = await db.execute(
+        select(QpdCalculation).where(QpdCalculation.id == record.id).with_for_update()
+    )
+    locked_calc = locked_res.scalar_one()
+    if locked_calc.status != "active":
         raise ValueError("Cannot update payments on a superseded or voided calculation.")
 
-    existing_payments = await list_payments(db, record)
+    existing_payments = await list_payments(db, locked_calc)
     current_usd, current_zig = _net_ledger_totals(existing_payments)
     pay_date = data.payment_date or date.today()
     ref = data.reference.strip() if data.reference and data.reference.strip() else "Confirmed payment adjustment"
@@ -480,37 +569,39 @@ async def confirm_actual_payment(
     if abs(delta_usd) >= 0.01:
         db.add(
             QpdPayment(
-                calculation_id=record.id,
-                business_id=record.business_id,
+                calculation_id=locked_calc.id,
+                business_id=locked_calc.business_id,
                 payment_date=pay_date,
                 currency="USD",
                 amount=abs(delta_usd),
                 reference=ref,
                 evidence_reference=evidence_ref,
                 is_reversal=delta_usd < 0,
+                is_date_inferred=False,
                 created_by=user_id,
             )
         )
     if abs(delta_zig) >= 0.01:
         db.add(
             QpdPayment(
-                calculation_id=record.id,
-                business_id=record.business_id,
+                calculation_id=locked_calc.id,
+                business_id=locked_calc.business_id,
                 payment_date=pay_date,
                 currency="ZIG",
                 amount=abs(delta_zig),
                 reference=ref,
                 evidence_reference=evidence_ref,
                 is_reversal=delta_zig < 0,
+                is_date_inferred=False,
                 created_by=user_id,
             )
         )
 
-    record.actual_usd_paid = round(float(data.actual_usd_paid), 2)
-    record.actual_zig_paid = round(float(data.actual_zig_paid), 2)
-    record.payment_confirmed_at = datetime.now(timezone.utc)
+    locked_calc.actual_usd_paid = round(float(data.actual_usd_paid), 2)
+    locked_calc.actual_zig_paid = round(float(data.actual_zig_paid), 2)
+    locked_calc.payment_confirmed_at = datetime.now(timezone.utc)
     await db.commit()
-    return await get_calculation(db, record.business_id, record.id)  # type: ignore[return-value]
+    return await get_calculation(db, locked_calc.business_id, locked_calc.id)  # type: ignore[return-value]
 
 
 # --- Step 2 of the TaRMS-guide compliance layer: per-quarter audit trail ---

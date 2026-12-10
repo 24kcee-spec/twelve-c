@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Uuid, func
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Uuid, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -65,6 +65,7 @@ class QpdCalculation(Base):
     superseded_by_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("qpd_calculations.id", ondelete="SET NULL"), nullable=True
     )
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -73,4 +74,16 @@ class QpdCalculation(Base):
         back_populates="calculation",
         cascade="all, delete-orphan",
         order_by="QpdPayment.payment_date.asc(), QpdPayment.created_at.asc()",
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_qpd_calculations_one_active_per_quarter",
+            "business_id",
+            "tax_year",
+            "quarter",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+            sqlite_where=text("status = 'active'"),
+        ),
     )

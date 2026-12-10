@@ -1,4 +1,5 @@
-import { Pool } from "pg";
+import crypto from "crypto";
+import { Pool, PoolClient } from "pg";
 import { CalculationStatus, PluginId, SpecialQpdCase, TaxpayerCategory } from "@/lib/types";
 import {
   StoredAsset,
@@ -176,14 +177,40 @@ export async function ensurePgSchema(): Promise<boolean> {
           payment_confirmed_at TEXT,
           status TEXT NOT NULL DEFAULT 'active',
           superseded_by_id TEXT,
+          voided_at TEXT,
           created_at TEXT NOT NULL
         );
 
         ALTER TABLE app_qpd_calculations ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
         ALTER TABLE app_qpd_calculations ADD COLUMN IF NOT EXISTS superseded_by_id TEXT;
+        ALTER TABLE app_qpd_calculations ADD COLUMN IF NOT EXISTS voided_at TEXT;
+
+        WITH ranked_active AS (
+          SELECT
+            id,
+            FIRST_VALUE(id) OVER (
+              PARTITION BY business_id, tax_year, quarter
+              ORDER BY created_at DESC, id DESC
+            ) AS winner_id,
+            ROW_NUMBER() OVER (
+              PARTITION BY business_id, tax_year, quarter
+              ORDER BY created_at DESC, id DESC
+            ) AS rn
+          FROM app_qpd_calculations
+          WHERE status = 'active'
+        )
+        UPDATE app_qpd_calculations c
+        SET status = 'superseded',
+            superseded_by_id = COALESCE(c.superseded_by_id, r.winner_id)
+        FROM ranked_active r
+        WHERE c.id = r.id AND r.rn > 1;
 
         CREATE INDEX IF NOT EXISTS ix_app_qpd_biz_yr_qtr_created
           ON app_qpd_calculations (business_id, tax_year, quarter, created_at);
+
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_app_qpd_one_active_per_quarter
+          ON app_qpd_calculations (business_id, tax_year, quarter)
+          WHERE status = 'active';
 
         CREATE TABLE IF NOT EXISTS app_qpd_payments (
           id TEXT PRIMARY KEY,
@@ -195,18 +222,28 @@ export async function ensurePgSchema(): Promise<boolean> {
           reference TEXT,
           evidence_reference TEXT,
           is_reversal BOOLEAN NOT NULL DEFAULT FALSE,
+          idempotency_key TEXT,
+          source_payment_id TEXT REFERENCES app_qpd_payments(id) ON DELETE SET NULL,
+          is_date_inferred BOOLEAN NOT NULL DEFAULT FALSE,
           created_by TEXT,
           created_at TEXT NOT NULL
         );
+
+        ALTER TABLE app_qpd_payments ADD COLUMN IF NOT EXISTS idempotency_key TEXT;
+        ALTER TABLE app_qpd_payments ADD COLUMN IF NOT EXISTS source_payment_id TEXT REFERENCES app_qpd_payments(id) ON DELETE SET NULL;
+        ALTER TABLE app_qpd_payments ADD COLUMN IF NOT EXISTS is_date_inferred BOOLEAN NOT NULL DEFAULT FALSE;
 
         CREATE INDEX IF NOT EXISTS ix_app_qpd_payments_calc
           ON app_qpd_payments (calculation_id);
         CREATE INDEX IF NOT EXISTS ix_app_qpd_payments_biz_date
           ON app_qpd_payments (business_id, payment_date);
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_app_qpd_payments_calc_idempotency
+          ON app_qpd_payments (calculation_id, idempotency_key)
+          WHERE idempotency_key IS NOT NULL;
 
         INSERT INTO app_qpd_payments (
           id, calculation_id, business_id, payment_date, currency, amount,
-          reference, evidence_reference, is_reversal, created_by, created_at
+          reference, evidence_reference, is_reversal, is_date_inferred, created_by, created_at
         )
         SELECT
           c.id || '-usd-migrated',
@@ -218,6 +255,7 @@ export async function ensurePgSchema(): Promise<boolean> {
           'Migrated confirmed payment',
           NULL,
           FALSE,
+          TRUE,
           NULL,
           COALESCE(c.payment_confirmed_at, c.created_at)
         FROM app_qpd_calculations c
@@ -230,7 +268,7 @@ export async function ensurePgSchema(): Promise<boolean> {
 
         INSERT INTO app_qpd_payments (
           id, calculation_id, business_id, payment_date, currency, amount,
-          reference, evidence_reference, is_reversal, created_by, created_at
+          reference, evidence_reference, is_reversal, is_date_inferred, created_by, created_at
         )
         SELECT
           c.id || '-zig-migrated',
@@ -242,6 +280,7 @@ export async function ensurePgSchema(): Promise<boolean> {
           'Migrated confirmed payment',
           NULL,
           FALSE,
+          TRUE,
           NULL,
           COALESCE(c.payment_confirmed_at, c.created_at)
         FROM app_qpd_calculations c
@@ -251,6 +290,20 @@ export async function ensurePgSchema(): Promise<boolean> {
             SELECT 1 FROM app_qpd_payments p WHERE p.calculation_id = c.id AND p.currency = 'ZIG'
           )
         ON CONFLICT (id) DO NOTHING;
+
+        UPDATE app_qpd_payments
+        SET is_date_inferred = TRUE
+        WHERE reference IN ('Migrated confirmed payment', 'Carried forward from superseded calculation')
+          AND is_date_inferred = FALSE;
+
+        CREATE TABLE IF NOT EXISTS app_tinyfish_usage (
+          id TEXT PRIMARY KEY,
+          scope_key TEXT NOT NULL,
+          created_at_ms BIGINT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_app_tinyfish_usage_scope_time
+          ON app_tinyfish_usage (scope_key, created_at_ms);
 
         CREATE TABLE IF NOT EXISTS app_capital_assets (
           id TEXT PRIMARY KEY,
@@ -369,6 +422,9 @@ function mapPaymentRow(r: Record<string, unknown>): StoredPayment {
     reference: r.reference ? String(r.reference) : null,
     evidence_reference: r.evidence_reference ? String(r.evidence_reference) : null,
     is_reversal: Boolean(r.is_reversal),
+    idempotency_key: r.idempotency_key ? String(r.idempotency_key) : null,
+    source_payment_id: r.source_payment_id ? String(r.source_payment_id) : null,
+    is_date_inferred: Boolean(r.is_date_inferred),
     created_by: r.created_by ? String(r.created_by) : null,
     created_at: String(r.created_at),
   };
@@ -391,9 +447,26 @@ function mapCalcRow(r: Record<string, unknown>, payments: StoredPayment[] = []):
     payment_confirmed_at: r.payment_confirmed_at ? String(r.payment_confirmed_at) : null,
     status,
     superseded_by_id: r.superseded_by_id ? String(r.superseded_by_id) : null,
+    voided_at: r.voided_at ? String(r.voided_at) : null,
     payments,
     created_at: String(r.created_at),
   };
+}
+
+export async function withPgTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  await ensurePgSchema();
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function pgGetUserById(id: string): Promise<StoredUser | null> {
@@ -590,15 +663,51 @@ export async function pgDeleteBusiness(userId: string, businessId: string): Prom
   await getPool().query("DELETE FROM app_businesses WHERE id = $1 AND user_id = $2", [businessId, userId]);
 }
 
-export async function pgListCalculations(businessId: string): Promise<StoredCalculation[]> {
+function calcNetLedgerTotals(payments: StoredPayment[]): { usd: number; zig: number } {
+  let usd = 0;
+  let zig = 0;
+  for (const p of payments) {
+    const signed = p.is_reversal ? -p.amount : p.amount;
+    if (p.currency === "USD") usd += signed;
+    else if (p.currency === "ZIG") zig += signed;
+  }
+  return {
+    usd: Math.round(usd * 100) / 100,
+    zig: Math.round(zig * 100) / 100,
+  };
+}
+
+export async function pgListCalculations(
+  businessId: string,
+  filter?: { status?: CalculationStatus | "all"; taxYear?: number; limit?: number; offset?: number }
+): Promise<StoredCalculation[]> {
   await ensurePgSchema();
-  const res = await getPool().query(
-    "SELECT * FROM app_qpd_calculations WHERE business_id = $1 ORDER BY tax_year DESC, created_at DESC",
-    [businessId]
-  );
+  const conditions = ["business_id = $1"];
+  const params: unknown[] = [businessId];
+  let idx = 2;
+  if (filter?.status && filter.status !== "all") {
+    conditions.push(`status = $${idx++}`);
+    params.push(filter.status);
+  }
+  if (filter?.taxYear !== undefined) {
+    conditions.push(`tax_year = $${idx++}`);
+    params.push(filter.taxYear);
+  }
+  let sql = `SELECT * FROM app_qpd_calculations WHERE ${conditions.join(" AND ")} ORDER BY tax_year DESC, created_at DESC, id DESC`;
+  if (filter?.limit !== undefined) {
+    sql += ` LIMIT $${idx++}`;
+    params.push(filter.limit);
+  }
+  if (filter?.offset !== undefined && filter.offset > 0) {
+    sql += ` OFFSET $${idx++}`;
+    params.push(filter.offset);
+  }
+  const res = await getPool().query(sql, params);
+  if (res.rows.length === 0) return [];
+  const calcIds = res.rows.map((r) => String(r.id));
   const payRes = await getPool().query(
-    "SELECT * FROM app_qpd_payments WHERE business_id = $1 ORDER BY payment_date ASC, created_at ASC",
-    [businessId]
+    "SELECT * FROM app_qpd_payments WHERE calculation_id = ANY($1::text[]) ORDER BY payment_date ASC, created_at ASC",
+    [calcIds]
   );
   const paymentsByCalc = new Map<string, StoredPayment[]>();
   for (const row of payRes.rows) {
@@ -629,15 +738,161 @@ export async function pgInsertCalculation(c: StoredCalculation): Promise<void> {
   await getPool().query(
     `INSERT INTO app_qpd_calculations (
       id, business_id, tax_year, quarter_label, quarter, input_json, result_json,
-      actual_usd_paid, actual_zig_paid, payment_confirmed_at, status, superseded_by_id, created_at
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      actual_usd_paid, actual_zig_paid, payment_confirmed_at, status, superseded_by_id, voided_at, created_at
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
     [
       c.id, c.business_id, c.tax_year, c.quarter_label, c.quarter,
       JSON.stringify(c.input_json), JSON.stringify(c.result_json),
       c.actual_usd_paid, c.actual_zig_paid, c.payment_confirmed_at,
-      c.status ?? "active", c.superseded_by_id ?? null, c.created_at,
+      c.status ?? "active", c.superseded_by_id ?? null, c.voided_at ?? null, c.created_at,
     ]
   );
+}
+
+export async function pgCreateCalculationAndSupersedeAtomic(
+  record: StoredCalculation,
+  carryConfirmedPayment: boolean,
+  actingUserId: string
+): Promise<StoredCalculation> {
+  return withPgTransaction(async (client) => {
+    // Lock business row to serialize concurrent revisions on the same quarter.
+    await client.query("SELECT id FROM app_businesses WHERE id = $1 FOR UPDATE", [record.business_id]);
+
+    const priorRes = await client.query(
+      `SELECT * FROM app_qpd_calculations
+       WHERE business_id = $1 AND tax_year = $2 AND quarter = $3 AND status = 'active'
+       ORDER BY created_at DESC, id DESC
+       FOR UPDATE`,
+      [record.business_id, record.tax_year, record.quarter]
+    );
+    const priorRows = priorRes.rows;
+    const latestPriorRow = priorRows[0] ?? null;
+
+    const carriedPayments: StoredPayment[] = [];
+    let carriedUsdPaid: number | null = record.actual_usd_paid;
+    let carriedZigPaid: number | null = record.actual_zig_paid;
+    let carriedConfirmedAt: string | null = record.payment_confirmed_at;
+
+    if (carryConfirmedPayment && latestPriorRow) {
+      const priorPayRes = await client.query(
+        "SELECT * FROM app_qpd_payments WHERE calculation_id = $1 ORDER BY payment_date ASC, created_at ASC",
+        [String(latestPriorRow.id)]
+      );
+      const priorPayments = priorPayRes.rows.map(mapPaymentRow);
+      if (priorPayments.length > 0) {
+        for (const oldP of priorPayments) {
+          carriedPayments.push({
+            ...oldP,
+            id: crypto.randomUUID(),
+            calculation_id: record.id,
+            idempotency_key: null,
+            source_payment_id: oldP.source_payment_id ?? oldP.id,
+            is_date_inferred: Boolean(oldP.is_date_inferred),
+            created_at: record.created_at,
+          });
+        }
+        const net = calcNetLedgerTotals(carriedPayments);
+        if (net.usd > 0 || net.zig > 0) {
+          carriedUsdPaid = Math.max(0, net.usd);
+          carriedZigPaid = Math.max(0, net.zig);
+          carriedConfirmedAt = latestPriorRow.payment_confirmed_at
+            ? String(latestPriorRow.payment_confirmed_at)
+            : record.created_at;
+        }
+      } else if (latestPriorRow.payment_confirmed_at) {
+        const usdAmt = Number(latestPriorRow.actual_usd_paid ?? 0);
+        const zigAmt = Number(latestPriorRow.actual_zig_paid ?? 0);
+        carriedUsdPaid = usdAmt;
+        carriedZigPaid = zigAmt;
+        carriedConfirmedAt = String(latestPriorRow.payment_confirmed_at);
+        const payDate = carriedConfirmedAt.slice(0, 10);
+        if (usdAmt > 0) {
+          carriedPayments.push({
+            id: crypto.randomUUID(),
+            calculation_id: record.id,
+            business_id: record.business_id,
+            payment_date: payDate,
+            currency: "USD",
+            amount: usdAmt,
+            reference: "Carried forward from superseded calculation",
+            evidence_reference: null,
+            is_reversal: false,
+            idempotency_key: null,
+            source_payment_id: null,
+            is_date_inferred: true,
+            created_by: actingUserId,
+            created_at: record.created_at,
+          });
+        }
+        if (zigAmt > 0) {
+          carriedPayments.push({
+            id: crypto.randomUUID(),
+            calculation_id: record.id,
+            business_id: record.business_id,
+            payment_date: payDate,
+            currency: "ZIG",
+            amount: zigAmt,
+            reference: "Carried forward from superseded calculation",
+            evidence_reference: null,
+            is_reversal: false,
+            idempotency_key: null,
+            source_payment_id: null,
+            is_date_inferred: true,
+            created_by: actingUserId,
+            created_at: record.created_at,
+          });
+        }
+      }
+    }
+
+    // Supersede BEFORE inserting the new active row so uq_app_qpd_one_active_per_quarter holds.
+    if (priorRows.length > 0) {
+      await client.query(
+        `UPDATE app_qpd_calculations
+         SET status = 'superseded', superseded_by_id = $4
+         WHERE business_id = $1 AND tax_year = $2 AND quarter = $3 AND status = 'active'`,
+        [record.business_id, record.tax_year, record.quarter, record.id]
+      );
+    }
+
+    await client.query(
+      `INSERT INTO app_qpd_calculations (
+        id, business_id, tax_year, quarter_label, quarter, input_json, result_json,
+        actual_usd_paid, actual_zig_paid, payment_confirmed_at, status, superseded_by_id, voided_at, created_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'active',NULL,NULL,$11)`,
+      [
+        record.id, record.business_id, record.tax_year, record.quarter_label, record.quarter,
+        JSON.stringify(record.input_json), JSON.stringify(record.result_json),
+        carriedUsdPaid, carriedZigPaid, carriedConfirmedAt, record.created_at,
+      ]
+    );
+
+    for (const p of carriedPayments) {
+      await client.query(
+        `INSERT INTO app_qpd_payments (
+          id, calculation_id, business_id, payment_date, currency, amount,
+          reference, evidence_reference, is_reversal, idempotency_key, source_payment_id, is_date_inferred, created_by, created_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [
+          p.id, p.calculation_id, p.business_id, p.payment_date, p.currency, p.amount,
+          p.reference ?? null, p.evidence_reference ?? null, p.is_reversal,
+          p.idempotency_key ?? null, p.source_payment_id ?? null, Boolean(p.is_date_inferred),
+          p.created_by ?? null, p.created_at,
+        ]
+      );
+    }
+
+    return {
+      ...record,
+      actual_usd_paid: carriedUsdPaid,
+      actual_zig_paid: carriedZigPaid,
+      payment_confirmed_at: carriedConfirmedAt,
+      status: "active",
+      superseded_by_id: null,
+      voided_at: null,
+      payments: carriedPayments,
+    };
+  });
 }
 
 export async function pgSupersedeQuarterCalculations(
@@ -656,12 +911,49 @@ export async function pgSupersedeQuarterCalculations(
 }
 
 export async function pgVoidCalculation(businessId: string, calcId: string): Promise<StoredCalculation | null> {
-  await ensurePgSchema();
-  await getPool().query(
-    `UPDATE app_qpd_calculations SET status = 'voided' WHERE id = $1 AND business_id = $2`,
-    [calcId, businessId]
-  );
-  return pgGetCalculation(businessId, calcId);
+  const result = await pgVoidCalculationAtomic(businessId, calcId);
+  if (result.kind === "not_found") return null;
+  if (result.kind === "conflict") {
+    throw new Error(`Calculation is already ${result.status} and cannot be voided.`);
+  }
+  return result.calculation;
+}
+
+export async function pgVoidCalculationAtomic(
+  businessId: string,
+  calcId: string
+): Promise<
+  | { kind: "not_found" }
+  | { kind: "conflict"; status: CalculationStatus }
+  | { kind: "ok"; calculation: StoredCalculation }
+> {
+  return withPgTransaction(async (client) => {
+    const res = await client.query(
+      "SELECT * FROM app_qpd_calculations WHERE id = $1 AND business_id = $2 FOR UPDATE",
+      [calcId, businessId]
+    );
+    if (!res.rows[0]) return { kind: "not_found" };
+    const existingStatus = String(res.rows[0].status || "active") as CalculationStatus;
+    if (existingStatus !== "active") {
+      return { kind: "conflict", status: existingStatus };
+    }
+    const voidedAt = new Date().toISOString();
+    const upd = await client.query(
+      `UPDATE app_qpd_calculations
+       SET status = 'voided', voided_at = $3
+       WHERE id = $1 AND business_id = $2
+       RETURNING *`,
+      [calcId, businessId, voidedAt]
+    );
+    const payRes = await client.query(
+      "SELECT * FROM app_qpd_payments WHERE calculation_id = $1 ORDER BY payment_date ASC, created_at ASC",
+      [calcId]
+    );
+    return {
+      kind: "ok",
+      calculation: mapCalcRow(upd.rows[0], payRes.rows.map(mapPaymentRow)),
+    };
+  });
 }
 
 export async function pgListPayments(calcId: string): Promise<StoredPayment[]> {
@@ -678,13 +970,103 @@ export async function pgInsertPayment(p: StoredPayment): Promise<void> {
   await getPool().query(
     `INSERT INTO app_qpd_payments (
       id, calculation_id, business_id, payment_date, currency, amount,
-      reference, evidence_reference, is_reversal, created_by, created_at
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      reference, evidence_reference, is_reversal, idempotency_key, source_payment_id, is_date_inferred, created_by, created_at
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
     [
       p.id, p.calculation_id, p.business_id, p.payment_date, p.currency, p.amount,
-      p.reference ?? null, p.evidence_reference ?? null, p.is_reversal, p.created_by ?? null, p.created_at,
+      p.reference ?? null, p.evidence_reference ?? null, p.is_reversal,
+      p.idempotency_key ?? null, p.source_payment_id ?? null, Boolean(p.is_date_inferred),
+      p.created_by ?? null, p.created_at,
     ]
   );
+}
+
+export async function pgRecordPaymentAtomic(
+  businessId: string,
+  calcId: string,
+  payment: StoredPayment
+): Promise<
+  | { kind: "not_found" }
+  | { kind: "conflict"; detail: string }
+  | { kind: "validation_error"; detail: string }
+  | { kind: "duplicate"; payment: StoredPayment }
+  | { kind: "created"; payment: StoredPayment; calculation: StoredCalculation }
+> {
+  return withPgTransaction(async (client) => {
+    const calcRes = await client.query(
+      "SELECT * FROM app_qpd_calculations WHERE id = $1 AND business_id = $2 FOR UPDATE",
+      [calcId, businessId]
+    );
+    if (!calcRes.rows[0]) return { kind: "not_found" };
+
+    if (payment.idempotency_key) {
+      const dupRes = await client.query(
+        "SELECT * FROM app_qpd_payments WHERE calculation_id = $1 AND idempotency_key = $2 LIMIT 1",
+        [calcId, payment.idempotency_key]
+      );
+      if (dupRes.rows[0]) {
+        return { kind: "duplicate", payment: mapPaymentRow(dupRes.rows[0]) };
+      }
+    }
+
+    const status = String(calcRes.rows[0].status || "active");
+    if (status !== "active") {
+      return {
+        kind: "conflict",
+        detail: "Cannot record payments against a superseded or voided calculation.",
+      };
+    }
+
+    const payRes = await client.query(
+      "SELECT * FROM app_qpd_payments WHERE calculation_id = $1 ORDER BY payment_date ASC, created_at ASC",
+      [calcId]
+    );
+    const existingPayments = payRes.rows.map(mapPaymentRow);
+    const currentNet = calcNetLedgerTotals(existingPayments);
+    if (payment.is_reversal) {
+      const available = payment.currency === "USD" ? currentNet.usd : currentNet.zig;
+      if (payment.amount > available + 0.005) {
+        return {
+          kind: "validation_error",
+          detail: `Reversal amount (${payment.amount.toFixed(2)} ${payment.currency}) exceeds recorded payments (${available.toFixed(2)} ${payment.currency}).`,
+        };
+      }
+    }
+
+    await client.query(
+      `INSERT INTO app_qpd_payments (
+        id, calculation_id, business_id, payment_date, currency, amount,
+        reference, evidence_reference, is_reversal, idempotency_key, source_payment_id, is_date_inferred, created_by, created_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      [
+        payment.id, payment.calculation_id, payment.business_id, payment.payment_date, payment.currency, payment.amount,
+        payment.reference ?? null, payment.evidence_reference ?? null, payment.is_reversal,
+        payment.idempotency_key ?? null, payment.source_payment_id ?? null, Boolean(payment.is_date_inferred),
+        payment.created_by ?? null, payment.created_at,
+      ]
+    );
+
+    const nextPayments = [...existingPayments, payment];
+    const net = calcNetLedgerTotals(nextPayments);
+    const hasNet = net.usd > 0 || net.zig > 0;
+    const usdVal = hasNet ? Math.max(0, net.usd) : null;
+    const zigVal = hasNet ? Math.max(0, net.zig) : null;
+    const confirmedAt = hasNet ? new Date().toISOString() : null;
+
+    const updRes = await client.query(
+      `UPDATE app_qpd_calculations
+       SET actual_usd_paid = $1, actual_zig_paid = $2, payment_confirmed_at = $3
+       WHERE id = $4 AND business_id = $5
+       RETURNING *`,
+      [usdVal, zigVal, confirmedAt, calcId, businessId]
+    );
+
+    return {
+      kind: "created",
+      payment,
+      calculation: mapCalcRow(updRes.rows[0], nextPayments),
+    };
+  });
 }
 
 export async function pgConfirmCalculationPayment(
@@ -704,6 +1086,133 @@ export async function pgConfirmCalculationPayment(
   );
   if (!res.rows[0]) return null;
   return pgGetCalculation(businessId, calcId);
+}
+
+export async function pgConfirmCalculationPaymentAtomic(
+  businessId: string,
+  calcId: string,
+  usd: number,
+  zig: number,
+  confirmedAt: string,
+  meta: { paymentDate?: string; reference?: string | null; evidenceReference?: string | null; userId?: string }
+): Promise<
+  | { kind: "not_found" }
+  | { kind: "conflict"; detail: string }
+  | { kind: "ok"; calculation: StoredCalculation }
+> {
+  return withPgTransaction(async (client) => {
+    const calcRes = await client.query(
+      "SELECT * FROM app_qpd_calculations WHERE id = $1 AND business_id = $2 FOR UPDATE",
+      [calcId, businessId]
+    );
+    if (!calcRes.rows[0]) return { kind: "not_found" };
+    if (String(calcRes.rows[0].status || "active") !== "active") {
+      return { kind: "conflict", detail: "Cannot update payments on a superseded or voided calculation." };
+    }
+
+    const payRes = await client.query(
+      "SELECT * FROM app_qpd_payments WHERE calculation_id = $1 ORDER BY payment_date ASC, created_at ASC",
+      [calcId]
+    );
+    const existingPayments = payRes.rows.map(mapPaymentRow);
+    const currentNet = calcNetLedgerTotals(existingPayments);
+    const deltaUsd = Math.round((usd - currentNet.usd) * 100) / 100;
+    const deltaZig = Math.round((zig - currentNet.zig) * 100) / 100;
+    const payDate = meta.paymentDate || new Date().toISOString().slice(0, 10);
+    const ref = meta.reference?.trim() || "Confirmed payment adjustment";
+    const evidenceRef = meta.evidenceReference?.trim() || null;
+    const nowIso = new Date().toISOString();
+
+    const synthetic: StoredPayment[] = [];
+    if (Math.abs(deltaUsd) >= 0.01) {
+      synthetic.push({
+        id: crypto.randomUUID(),
+        calculation_id: calcId,
+        business_id: businessId,
+        payment_date: payDate,
+        currency: "USD",
+        amount: Math.abs(deltaUsd),
+        reference: ref,
+        evidence_reference: evidenceRef,
+        is_reversal: deltaUsd < 0,
+        idempotency_key: null,
+        source_payment_id: null,
+        is_date_inferred: false,
+        created_by: meta.userId ?? null,
+        created_at: nowIso,
+      });
+    }
+    if (Math.abs(deltaZig) >= 0.01) {
+      synthetic.push({
+        id: crypto.randomUUID(),
+        calculation_id: calcId,
+        business_id: businessId,
+        payment_date: payDate,
+        currency: "ZIG",
+        amount: Math.abs(deltaZig),
+        reference: ref,
+        evidence_reference: evidenceRef,
+        is_reversal: deltaZig < 0,
+        idempotency_key: null,
+        source_payment_id: null,
+        is_date_inferred: false,
+        created_by: meta.userId ?? null,
+        created_at: nowIso,
+      });
+    }
+
+    for (const p of synthetic) {
+      await client.query(
+        `INSERT INTO app_qpd_payments (
+          id, calculation_id, business_id, payment_date, currency, amount,
+          reference, evidence_reference, is_reversal, idempotency_key, source_payment_id, is_date_inferred, created_by, created_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [
+          p.id, p.calculation_id, p.business_id, p.payment_date, p.currency, p.amount,
+          p.reference ?? null, p.evidence_reference ?? null, p.is_reversal,
+          null, null, false, p.created_by ?? null, p.created_at,
+        ]
+      );
+    }
+
+    const updRes = await client.query(
+      `UPDATE app_qpd_calculations
+       SET actual_usd_paid = $1, actual_zig_paid = $2, payment_confirmed_at = $3
+       WHERE id = $4 AND business_id = $5
+       RETURNING *`,
+      [usd, zig, confirmedAt, calcId, businessId]
+    );
+    return {
+      kind: "ok",
+      calculation: mapCalcRow(updRes.rows[0], [...existingPayments, ...synthetic]),
+    };
+  });
+}
+
+export async function pgEnforceTinyFishQuota(
+  scopeKey: string,
+  windowMs: number,
+  maxRuns: number
+): Promise<boolean> {
+  return withPgTransaction(async (client) => {
+    const nowMs = Date.now();
+    const cutoffMs = nowMs - windowMs;
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`tinyfish:${scopeKey}`]);
+    await client.query("DELETE FROM app_tinyfish_usage WHERE created_at_ms < $1", [cutoffMs]);
+    const countRes = await client.query(
+      "SELECT COUNT(*)::int AS cnt FROM app_tinyfish_usage WHERE scope_key = $1 AND created_at_ms >= $2",
+      [scopeKey, cutoffMs]
+    );
+    const count = Number(countRes.rows[0]?.cnt ?? 0);
+    if (count >= maxRuns) {
+      return false;
+    }
+    await client.query(
+      "INSERT INTO app_tinyfish_usage (id, scope_key, created_at_ms) VALUES ($1, $2, $3)",
+      [crypto.randomUUID(), scopeKey, nowMs]
+    );
+    return true;
+  });
 }
 
 export async function pgDeleteCalculation(businessId: string, calcId: string): Promise<void> {

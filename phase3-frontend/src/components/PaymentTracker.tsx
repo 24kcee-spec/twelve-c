@@ -63,6 +63,7 @@ export function PaymentTracker({
   const [entryEvidence, setEntryEvidence] = useState<string>("");
   const [addingEntry, setAddingEntry] = useState(false);
   const [reversingId, setReversingId] = useState<string | null>(null);
+  const [pendingIdempotencyKey, setPendingIdempotencyKey] = useState<string | null>(null);
 
   useEffect(() => {
     const next = getConfirmedPaidAmounts(calculation);
@@ -70,6 +71,7 @@ export function PaymentTracker({
     setZigInput(isNotice58 ? "0" : next.confirmed ? String(next.zig) : "");
     setShowSecondaryUsd(next.confirmed && next.usd > 0.005);
     setEntryCurrency(zigOnlyQuarter ? "ZIG" : "USD");
+    setPendingIdempotencyKey(null);
     if ((calculation.payments?.length ?? 0) > 0) setLedgerOpen(true);
   }, [calculation, isNotice58, zigOnlyQuarter]);
 
@@ -162,6 +164,14 @@ export function PaymentTracker({
       setError("Enter a valid payment date (YYYY-MM-DD).");
       return;
     }
+    const idempotencyKey =
+      pendingIdempotencyKey ??
+      (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `pay-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+    if (!pendingIdempotencyKey) {
+      setPendingIdempotencyKey(idempotencyKey);
+    }
     setAddingEntry(true);
     try {
       const { calculation: updated } = await api.addPayment(calculation.business_id, calculation.id, {
@@ -171,10 +181,12 @@ export function PaymentTracker({
         reference: entryRef.trim() || null,
         evidence_reference: entryEvidence.trim() || null,
         is_reversal: false,
+        idempotency_key: idempotencyKey,
       });
       setEntryAmount("");
       setEntryRef("");
       setEntryEvidence("");
+      setPendingIdempotencyKey(null);
       setSaved(true);
       onCalculationUpdated?.(updated);
     } catch (err) {
@@ -197,6 +209,7 @@ export function PaymentTracker({
         reference: payment.reference ? `Reversal: ${payment.reference}` : "Payment reversal",
         evidence_reference: payment.evidence_reference ?? null,
         is_reversal: true,
+        idempotency_key: `rev-${payment.id}`,
       });
       setSaved(true);
       onCalculationUpdated?.(updated);
@@ -271,7 +284,9 @@ export function PaymentTracker({
               )}
               {!isActive && (
                 <span className="rounded border border-line bg-surface-2 px-2 py-0.5 font-mono text-[10px] font-medium text-ink-faint">
-                  {calculation.status === "voided" ? "Voided · read only" : "Superseded · read only"}
+                  {calculation.status === "voided"
+                    ? `Voided${calculation.voided_at ? ` ${calculation.voided_at.slice(0, 10)}` : ""} · read only`
+                    : "Superseded · read only"}
                 </span>
               )}
             </div>
@@ -395,6 +410,11 @@ export function PaymentTracker({
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-ink-faint">{p.payment_date}</span>
+                        {p.is_date_inferred && (
+                          <span className="rounded border border-line bg-paper px-1.5 py-0.5 font-mono text-[10px] text-ink-faint">
+                            Inferred date
+                          </span>
+                        )}
                         <span
                           className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                             p.is_reversal
@@ -448,7 +468,10 @@ export function PaymentTracker({
                   label="Payment date"
                   type="date"
                   value={entryDate}
-                  onChange={(e) => setEntryDate(e.target.value)}
+                  onChange={(e) => {
+                    setEntryDate(e.target.value);
+                    setPendingIdempotencyKey(null);
+                  }}
                 />
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-ink-soft">
@@ -458,7 +481,10 @@ export function PaymentTracker({
                     aria-label="Payment currency"
                     value={isNotice58 ? "USD" : entryCurrency}
                     disabled={isNotice58}
-                    onChange={(e) => setEntryCurrency(e.target.value === "ZIG" ? "ZIG" : "USD")}
+                    onChange={(e) => {
+                      setEntryCurrency(e.target.value === "ZIG" ? "ZIG" : "USD");
+                      setPendingIdempotencyKey(null);
+                    }}
                     className="w-full rounded-md border border-line bg-paper px-2.5 py-2 text-sm text-ink focus:border-usd focus:outline-none"
                   >
                     <option value="USD">USD</option>
@@ -472,7 +498,10 @@ export function PaymentTracker({
                   min={0.01}
                   placeholder="0.00"
                   value={entryAmount}
-                  onChange={(e) => setEntryAmount(e.target.value)}
+                  onChange={(e) => {
+                    setEntryAmount(e.target.value);
+                    setPendingIdempotencyKey(null);
+                  }}
                   className="tabular-nums"
                 />
                 <Field
@@ -480,7 +509,10 @@ export function PaymentTracker({
                   type="text"
                   placeholder="PRN-2026-..."
                   value={entryRef}
-                  onChange={(e) => setEntryRef(e.target.value)}
+                  onChange={(e) => {
+                    setEntryRef(e.target.value);
+                    setPendingIdempotencyKey(null);
+                  }}
                 />
                 <div className="flex gap-2">
                   <Button
