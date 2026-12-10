@@ -416,13 +416,13 @@ async def list_payments(db: AsyncSession, record: QpdCalculation) -> list[QpdPay
     return list(result.scalars())
 
 
-async def record_payment(
+async def record_payment_with_status(
     db: AsyncSession,
     record: QpdCalculation,
     data: QpdPaymentCreate,
     user_id: uuid.UUID | None = None,
     idempotency_key: str | None = None,
-) -> QpdPayment:
+) -> tuple[QpdPayment, bool]:
     effective_key = (idempotency_key or data.idempotency_key or "").strip() or None
     if effective_key is not None and len(effective_key) > 128:
         raise ValueError("Idempotency key cannot exceed 128 characters.")
@@ -442,7 +442,7 @@ async def record_payment(
         )
         found = existing_by_key.scalar_one_or_none()
         if found is not None:
-            return found
+            return found, False
 
     if locked_calc.status != "active":
         raise ValueError("Cannot record payments against a superseded or voided calculation.")
@@ -488,7 +488,7 @@ async def record_payment(
             )
             found = retry_res.scalar_one_or_none()
             if found is not None:
-                return found
+                return found, False
         raise
 
     updated_payments = [*existing_payments, payment]
@@ -504,6 +504,23 @@ async def record_payment(
 
     await db.commit()
     await db.refresh(payment)
+    return payment, True
+
+
+async def record_payment(
+    db: AsyncSession,
+    record: QpdCalculation,
+    data: QpdPaymentCreate,
+    user_id: uuid.UUID | None = None,
+    idempotency_key: str | None = None,
+) -> QpdPayment:
+    payment, _ = await record_payment_with_status(
+        db,
+        record,
+        data,
+        user_id=user_id,
+        idempotency_key=idempotency_key,
+    )
     return payment
 
 

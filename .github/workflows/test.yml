@@ -114,9 +114,9 @@ jobs:
       - name: Run advisory-locked Alembic upgrade against PostgreSQL 16
         env:
           DATABASE_URL: postgresql://twelvec:twelvec_ci_password@localhost:5432/twelvec_test
-          DATABASE_URL_SYNC: postgresql+psycopg://twelvec:twelvec_ci_password@localhost:5432/twelvec_test
+          DATABASE_URL_SYNC: postgresql://twelvec:twelvec_ci_password@localhost:5432/twelvec_test
           JWT_SECRET_KEY: ci-test-jwt-secret-key-at-least-32-chars
-          MFA_ENCRYPTION_KEY: bG9jYWxjaXRlc3RtZmFlbmNyeXB0aW9ua2V5MTIzNDU2Nzg=
+          MFA_ENCRYPTION_KEY: Bj_h746HDaPsDM5sPHYrz0Sxg26g4b7cR1PCo3zLFSU=
           ENVIRONMENT: production
         run: |
           python scripts/run_migrations.py
@@ -135,12 +135,12 @@ jobs:
               bid = str(uuid.uuid4())
               c1 = str(uuid.uuid4())
               c2 = str(uuid.uuid4())
-              conn.execute(text("INSERT INTO users (id, email, is_active, is_verified, is_study_guest, mfa_enabled, verification_attempts, reset_attempts) VALUES (:id, :email, true, true, false, false, 0, 0)"), {"id": uid, "email": "pgci@example.com"})
+              conn.execute(text("INSERT INTO users (id, email, is_active, is_verified, mfa_enabled, verification_attempts, reset_attempts) VALUES (:id, :email, true, true, false, 0, 0)"), {"id": uid, "email": "pgci@example.com"})
               conn.execute(text("INSERT INTO businesses (id, owner_id, name, default_exchange_rate, default_tax_rate, default_aids_levy_rate, taxpayer_category, special_qpd_case, registered_with_zimra) VALUES (:id, :oid, 'PG CI Biz', 26.8, 0.25, 0.03, 'company_or_trust', 'standard', true)"), {"id": bid, "oid": uid})
-              conn.execute(text("INSERT INTO qpd_calculations (id, business_id, tax_year, quarter_label, quarter, input_json, result_json, status) VALUES (:id, :bid, 2026, 'Q1', 1, '{}'::jsonb, '{}'::jsonb, 'active')"), {"id": c1, "bid": bid})
+              conn.execute(text("INSERT INTO qpd_calculations (id, business_id, tax_year, quarter_label, quarter, input_json, result_json, status) VALUES (:id, :bid, 2026, 'Q1', 1, CAST('{}' AS jsonb), CAST('{}' AS jsonb), 'active')"), {"id": c1, "bid": bid})
               try:
                   with conn.begin_nested():
-                      conn.execute(text("INSERT INTO qpd_calculations (id, business_id, tax_year, quarter_label, quarter, input_json, result_json, status) VALUES (:id, :bid, 2026, 'Q1', 1, '{}'::jsonb, '{}'::jsonb, 'active')"), {"id": c2, "bid": bid})
+                      conn.execute(text("INSERT INTO qpd_calculations (id, business_id, tax_year, quarter_label, quarter, input_json, result_json, status) VALUES (:id, :bid, 2026, 'Q1', 1, CAST('{}' AS jsonb), CAST('{}' AS jsonb), 'active')"), {"id": c2, "bid": bid})
                   raise AssertionError("Duplicate active quarter insert unexpectedly succeeded")
               except IntegrityError:
                   pass

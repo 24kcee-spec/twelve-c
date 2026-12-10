@@ -4,7 +4,7 @@ import uuid
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
@@ -96,6 +96,7 @@ async def add_calculation_payment(
     business_id: uuid.UUID,
     calculation_id: uuid.UUID,
     payload: QpdPaymentCreate,
+    response: Response,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -105,9 +106,11 @@ async def add_calculation_payment(
     if record is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Calculation not found")
     try:
-        return await qpd_crud.record_payment(
+        payment, created = await qpd_crud.record_payment_with_status(
             db, record, payload, user_id=user.id, idempotency_key=idempotency_key
         )
+        response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+        return payment
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
