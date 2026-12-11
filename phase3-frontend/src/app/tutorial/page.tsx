@@ -159,25 +159,23 @@ export default function TutorialPage() {
           <div className="rounded-xl border border-line bg-surface p-4 shadow-card sm:p-5">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <Eyebrow>Video guide · 3 minutes</Eyebrow>
+                <Eyebrow>Video guide · 6 minutes 36 seconds</Eyebrow>
                 <h2 className="mt-2 font-display text-xl text-ink">
                   Watch Twelve C in action
                 </h2>
                 <p className="mt-1 max-w-2xl text-sm leading-relaxed text-ink-soft">
-                  Follow a practical walkthrough of a fictional business, from
-                  entering its figures to reviewing the QPD calculation and
-                  recording a payment.
+                  Start with a narrated explanation of the fictional QPD example, then watch the actual Twelve C Study Mode workflow, including the calculation, quarterly schedule and payment ledger.
                 </p>
               </div>
               <span className="inline-flex w-fit items-center rounded-full border border-line px-2.5 py-1 font-mono text-xs text-ink-faint">
-                03:00
+                06:36
               </span>
             </div>
 
             <div className="mt-4 aspect-video overflow-hidden rounded-lg bg-black">
               <iframe
                 title="Twelve C — Practical QPD Walkthrough"
-                src="https://share.descript.com/embed/MGtKlNO7I5B"
+                src="https://share.descript.com/embed/RNpq35twyF5"
                 className="h-full w-full border-0"
                 loading="lazy"
                 allow="autoplay; fullscreen; picture-in-picture"
@@ -193,7 +191,7 @@ export default function TutorialPage() {
                 make payments to ZIMRA.
               </p>
               <a
-                href="https://share.descript.com/view/MGtKlNO7I5B"
+                href="https://share.descript.com/view/RNpq35twyF5"
                 target="_blank"
                 rel="noreferrer"
                 className="shrink-0 text-xs font-medium text-usd underline-offset-4 hover:underline"
