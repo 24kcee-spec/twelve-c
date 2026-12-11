@@ -7,6 +7,7 @@ import { InPageNavigation } from "@/components/InPageNavigation";
 export const metadata = { title: "Documentation | Twelve C" };
 
 const SECTIONS = [
+  { id: "watch", label: "Video walkthrough" },
   { id: "who", label: "Who must pay" },
   { id: "inputs", label: "What you enter" },
   { id: "method", label: "How it's calculated" },
@@ -153,6 +154,55 @@ export default function TutorialPage() {
         </p>
 
         <InPageNavigation sections={SECTIONS} />
+
+        <section id="watch" className="mt-8 scroll-mt-28">
+          <div className="rounded-xl border border-line bg-surface p-4 shadow-card sm:p-5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <Eyebrow>Video guide · 3 minutes</Eyebrow>
+                <h2 className="mt-2 font-display text-xl text-ink">
+                  Watch Twelve C in action
+                </h2>
+                <p className="mt-1 max-w-2xl text-sm leading-relaxed text-ink-soft">
+                  Follow a practical walkthrough of a fictional business, from
+                  entering its figures to reviewing the QPD calculation and
+                  recording a payment.
+                </p>
+              </div>
+              <span className="inline-flex w-fit items-center rounded-full border border-line px-2.5 py-1 font-mono text-xs text-ink-faint">
+                03:00
+              </span>
+            </div>
+
+            <div className="mt-4 aspect-video overflow-hidden rounded-lg bg-black">
+              <iframe
+                title="Twelve C — Practical QPD Walkthrough"
+                src="https://share.descript.com/embed/MGtKlNO7I5B"
+                className="h-full w-full border-0"
+                loading="lazy"
+                allow="autoplay; fullscreen; picture-in-picture"
+                allowFullScreen
+              />
+            </div>
+
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p className="max-w-2xl text-xs leading-relaxed text-ink-faint">
+                This walkthrough uses fictional information for demonstration.
+                Confirm the rules and deadlines for the relevant tax year before
+                relying on a calculation. Twelve C does not submit returns or
+                make payments to ZIMRA.
+              </p>
+              <a
+                href="https://share.descript.com/view/MGtKlNO7I5B"
+                target="_blank"
+                rel="noreferrer"
+                className="shrink-0 text-xs font-medium text-usd underline-offset-4 hover:underline"
+              >
+                Open video separately
+              </a>
+            </div>
+          </div>
+        </section>
 
         <section id="who" className="mt-12 scroll-mt-28">
           <SectionHeading n="01" title="Who must pay QPDs" />
