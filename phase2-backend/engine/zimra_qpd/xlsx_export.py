@@ -716,7 +716,7 @@ def _working_papers_sheet(
         ws,
         f"B{r_notes}",
         "Working paper \u2014 not an official ZIMRA ITF12C form. Every cell above is a live Excel formula reading from the Inputs sheet. "
-        "USD and ZiG legs are always worked separately (Section 37AA). Section 13C claims require supporting evidence review. Not affiliated with ZIMRA / TaRMS.",
+        "Currency treatment follows the selected tax-year QPD rules and relevant ZIMRA notices; USD and ZiG outputs are shown on separate lines. Section 13C claims require supporting evidence review. Not affiliated with ZIMRA / TaRMS.",
         font=_FONT_LABEL_FAINT,
     )
     ws[f"B{r_notes}"].alignment = Alignment(wrap_text=True, vertical="top")

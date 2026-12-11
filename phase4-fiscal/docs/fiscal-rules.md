@@ -93,9 +93,8 @@ the guide.
 
 ## 6. Currency handling
 
-- USD and ZiG (ZWG) are **never netted or offset against each other** — same
-  no-cross-currency-offsetting principle as Twelve C's own QPD Section 37AA
-  rule. Every counter, every compliance check, every total is kept per-currency.
+- FDMS fiscal-day counters are maintained per currency as required by the fiscal-device specification; USD and ZiG counter balances are not combined within a fiscal day.
+- This is a device-counter requirement, not the QPD tax calculation rule. Twelve C's QPD calculation follows the applicable year-specific ZIMRA QPD notices and the relevant currency-payment provisions in section 4A of the Finance Act [Chapter 23:04], as amended. Under the 2026 standard QPD rules, the 50:50 basis applies only where the foreign-currency share exceeds 50%; at 50% or less, the Currency of Trade basis applies.
 - Standard VAT rate in current ZIMRA guidance: **15.5%** (per-tax-type;
   confirm current value via `getConfig`'s `applicableTaxes` at integration
   time — don't hardcode). This is a **different tax** from Twelve C's own
@@ -149,7 +148,7 @@ This is a different regulatory system from Twelve C's QPD engine:
 | Tax type | Income tax (provisional) | VAT, per-transaction |
 | Cadence | Quarterly | Real-time, per receipt |
 | Rate | 25.75% (25% corp + 3% AIDS levy) | 15.5% VAT (verify current) |
-| Currency rule | USD/ZiG never netted (Section 37AA) | USD/ZiG never netted (same principle, different section) |
+| Currency treatment | 2026 QPD notices: 50:50 basis only above 50% foreign-currency share; otherwise Currency of Trade (Finance Act section 4A, as amended) | FDMS counters maintained separately by currency under the fiscal-device specification |
 
 Both systems independently enforce no-cross-currency-netting — that's a
 genuine ZIMRA-wide pattern, not a coincidence, and worth keeping consistent

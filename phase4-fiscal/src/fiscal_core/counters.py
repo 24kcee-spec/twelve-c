@@ -16,7 +16,7 @@ THE RULES (spec section 6, read in full)
     counters decrease with no special-casing. "Discount" lines are already netted into the
     receiptTaxes amounts ("after discount", spec section 6), so only receiptTaxes and
     receiptPayments are read here.
-  * Counters are per currency. USD and ZiG are NEVER netted (same rule as Section 37AA in QPD).
+  * Counters are per currency. USD and ZiG totals are not combined inside FDMS fiscal-day counters; this is a device-counter requirement, distinct from the year-specific QPD tax treatment.
   * Zero-value counters are omitted when closing the day (spec 4.11); they are still tracked here
     because a later receipt can move them again.
   * Counters reset every fiscal day: a FiscalDayCounters instance is for ONE day.

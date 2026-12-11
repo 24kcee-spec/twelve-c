@@ -49,7 +49,7 @@ const METHOD_STEPS = [
   {
     n: "01",
     title: "Paragraph 1A (50:50 basis) vs Paragraph 1B (Currency of Trade)",
-    body: "Twelve C computes your USD vs ZiG sales ratio under ZIMRA Public Notices 17, 36 & 58 of 2026 and Finance Act Section 37AA.",
+    body: "Twelve C applies the currency-treatment rules in the relevant ZIMRA QPD notices and section 4A of the Finance Act [Chapter 23:04], as amended. For the 2026 rules, the 50:50 basis applies only when the foreign-currency share exceeds 50%; at 50% or less, the Currency of Trade basis applies.",
     why: "If USD turnover is strictly greater than 50% (Par. 1A), prior-year assessed losses b/f are subtracted from the pre-split taxable base first, then taxable profit is assessed on a 50% USD / 50% ZiG basis. If USD turnover is 50% or less (Par. 1B), USD and ZiG revenues and allowable expenses remain in their independent Currency of Trade with zero cross-currency expense pooling.",
   },
   {

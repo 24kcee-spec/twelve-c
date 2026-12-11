@@ -26,7 +26,8 @@ export default function DisclaimerPage() {
         <p>
           The calculations produced by Twelve C are estimates based on our
           understanding of the ZIMRA QPD rules, Public Notices 17, 36 &amp; 58
-          of 2026, Section 37AA of the Finance Act, and the currently configured
+          of 2026, the relevant currency-payment provisions in section 4A of the
+          Finance Act [Chapter 23:04], as amended, and the currently configured
           tax and AIDS levy rates at the time of calculation. Tax law, rates,
           and ZIMRA's own interpretation of the rules can change without notice.
         </p>
