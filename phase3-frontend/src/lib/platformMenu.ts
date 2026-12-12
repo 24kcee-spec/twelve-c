@@ -40,7 +40,7 @@ export function getPlatformMenuSections(options: {
           label: "QPD calculator",
           description: currentBusinessName
             ? `New quarterly run for ${currentBusinessName}`
-            : "USD & ZiG computation, W1–W4 & ITF12C",
+            : "USD & ZiG computation, W1–W4 and TaRMS preparation figures",
           href: currentBusinessId ? `/dashboard/${currentBusinessId}/new` : "/dashboard",
         },
         {
@@ -78,7 +78,7 @@ export function getPlatformMenuSections(options: {
         {
           id: "calculator-overview",
           label: "QPD calculator & working papers",
-          description: "USD & ZiG computation, W1–W4 & ITF12C output",
+          description: "USD & ZiG computation, W1–W4 and reviewable QPD working papers",
           href: "/tutorial#walkthrough",
         },
         {

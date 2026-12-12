@@ -16,22 +16,22 @@ const FEATURES: { title: string; body: string }[] = [
   },
   {
     title: "USD and ZiG, side by side",
-    body: "Enter sales and expenses in either currency and see both balances at once, so a mixed-currency business never has to convert by hand before it can file.",
+    body: "Enter sales and expenses in the currency in which they arose. Twelve C applies the configured tax-year rule and presents the resulting USD and ZiG figures for review before you use them in the official ZIMRA process.",
   },
   {
     title: "Capital allowances built in",
-    body: "Add assets to a register once and their wear-and-tear and SIA allowances feed straight into the estimate — no separate spreadsheet to keep in sync.",
+    body: "Keep a capital-asset register and calculate SIA for qualifying assets where the election applies. Non-SIA wear-and-tear is not automatically calculated; enter only an amount supported by the applicable rules or your tax adviser.",
   },
   {
     title: "A schedule you can hand to your accountant",
-    body: "Every calculation produces TaRMS ITF12C copy sheets, live Excel working papers, and a clean PDF summary, while confirmed payments carry forward into the next quarter.",
+    body: "Each calculation can produce reviewable Excel and PDF working papers. Record payments and reversals in a dated ledger so the next quarter can use the latest confirmed totals.",
   },
 ];
 
 const STEPS = [
   { n: "01", title: "Add a business", body: "Your entity's exchange rate, corporate tax rate, and AIDS levy rate — set once, editable per calculation." },
   { n: "02", title: "Enter this quarter", body: "USD and ZiG sales and expenses. Twelve C works out the cumulative instalment ZIMRA expects." },
-  { n: "03", title: "Confirm and file", body: "Copy into TaRMS ITF12C or export Excel/PDF working papers, pay ZIMRA, then confirm what actually went through." },
+  { n: "03", title: "Complete the official process", body: "After checking the working papers, enter the required figures in the applicable ZIMRA TaRMS QPD process, make payment through official channels, then record the amount actually remitted in Twelve C." },
 ];
 
 function LandingFooter() {
@@ -53,7 +53,7 @@ function LandingFooter() {
             Terms
           </Link>
         </div>
-        <span>Named for the ITF12C form it replaces.</span>
+        <span>Independent QPD preparation and review tool - not a ZIMRA form or portal.</span>
       </div>
     </footer>
   );
@@ -96,9 +96,7 @@ export default function LandingPage() {
               </span>
             </h1>
             <p className="mt-5 max-w-md text-base leading-relaxed text-ink-soft">
-              Twelve C calculates your ZIMRA Quarterly Payment Date instalments the way
-              the law actually requires — cumulative, not flat — across USD and ZiG,
-              so you can file with confidence instead of guesswork.
+              Twelve C is a pre-submission accounting support tool for Zimbabwean QPD work. Prepare and review your estimate, inspect the USD and ZiG treatment, and keep payment records before completing the official ZIMRA process.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-4">
               <Link href="/register">

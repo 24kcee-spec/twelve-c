@@ -193,7 +193,7 @@ export function buildTarmsFilingSheet(
       isNotice58: true,
       rows,
       checklist: [
-        `File QPD${result.quarter} declaration on TaRMS by ${returnDueDate} and settle ${money(result.net_payable_usd, "USD")} by ${paymentDueDate}.`,
+        `Review and submit the QPD${result.quarter} return through the official ZIMRA TaRMS process by ${returnDueDate}; make the required payment through an official ZIMRA channel by ${paymentDueDate}. Twelve C does not submit or remit funds.`,
         "Confirm ZIMRA registration status before each due date: applying for or obtaining ZIMRA registration before the due date moves the business onto standard self-assessment QPD rules.",
         "Independent calculation aid (Twelve C) — not affiliated with ZIMRA or TaRMS. Verify all figures on the official TaRMS portal before submitting or paying.",
       ],
@@ -423,8 +423,8 @@ export function buildTarmsFilingSheet(
   );
 
   const checklist = [
-    `Submit ITF12C / QPD${result.quarter} return on the TaRMS Self-Service Portal by ${returnDueDate} (5 days before payment due date).`,
-    `Remit ${money(result.net_payable_usd, "USD")} and ${money(result.net_payable_zig, "ZIG")} under the matching TaRMS tax-head currency accounts by ${paymentDueDate}.`,
+    `Review the QPD${result.quarter} figures and complete the applicable return step through the official ZIMRA TaRMS process by ${returnDueDate}. Twelve C does not submit the return.`,
+    `Use the official ZIMRA payment process for the amounts shown by ${paymentDueDate}; after remitting, record the actual date, currency, amount and reference in the Twelve C payment ledger.`,
   ];
   if (wht.totalUsd > 0 || wht.totalZig > 0) {
     checklist.push(

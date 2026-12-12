@@ -41,7 +41,7 @@ test("buildTarmsFilingSheet maps Par 1A 50:50 result into copy-ready TaRMS porta
   assert.equal(byId.get("net-payable")?.zigCopyValue, result.net_payable_zig.toFixed(2));
 
   const summary = formatTarmsClipboardSummary(sheet);
-  assert.match(summary, /ITF12C|TaRMS QPD2 \(2026\)/);
+  assert.match(summary, /ZIMRA TaRMS QPD2 \(2026\)/);
   assert.match(summary, /Return Due: 20 June 2026 \| Payment Due: 25 June 2026/);
   assert.match(summary, /\[WHT\] Less creditable withholding tax/);
 });

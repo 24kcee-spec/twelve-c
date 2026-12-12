@@ -376,7 +376,7 @@ export function ResultsPanel({
     { id: "breakdown", code: "W1", label: "Tax computation" },
     { id: "split", code: "W2", label: "Currency split" },
     { id: "schedule", code: "W3", label: "QPD schedule" },
-    { id: "tarms", code: "W4", label: "TaRMS figures" },
+    { id: "tarms", code: "W4", label: "TaRMS preparation" },
   ];
 
   return (
@@ -1052,9 +1052,10 @@ export function ResultsPanel({
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-[11px] font-semibold tracking-wide text-brass">
-                    ITF12C · {tarmsSheet.quarterLabel} {taxYear}
+                    QPD preparation figures · {tarmsSheet.quarterLabel} {taxYear}
                   </div>
                   <p className="mt-1 text-xs text-ink-soft">{tarmsSheet.assessmentBasisLabel}</p>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-faint">Review these figures and transfer them to the applicable official ZIMRA QPD process yourself. This is not an official ZIMRA form and Twelve C does not submit or pay on your behalf.</p>
                   <p className="mt-0.5 font-mono text-[11px] text-ink-faint">
                     Return due {tarmsSheet.returnDueDate} · Payment due {tarmsSheet.paymentDueDate}
                     {tarmsSheet.exchangeRate ? ` · Rate ${tarmsSheet.exchangeRate} ZiG/USD` : ""}

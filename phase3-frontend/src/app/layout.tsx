@@ -36,7 +36,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://twelve-c.vercel.app"),
   title: "Twelve C | ZIMRA provisional tax, calculated properly",
   description:
-    "Calculate, file, and track your ZIMRA Quarterly Payment Date provisional tax across USD and ZIG in one place, named for the ITF12C form it replaces.",
+    "Prepare and review Zimbabwean Quarterly Payment Date provisional-tax estimates across USD and ZiG, record payments and produce working papers before completing the official ZIMRA process.",
   openGraph: {
     title: "Twelve C | ZIMRA provisional tax, calculated properly",
     description:

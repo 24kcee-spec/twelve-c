@@ -13,6 +13,7 @@ export const metadata = {
 
 const SECTIONS = [
   { id: "walkthrough", label: "Walkthrough" },
+  { id: "workflow", label: "Where Twelve C fits" },
   { id: "who", label: "Who must pay" },
   { id: "inputs", label: "What you enter" },
   { id: "method", label: "How it's calculated" },
@@ -36,7 +37,7 @@ const INPUTS = [
   {
     n: "03",
     title: "Deductions, add-backs & capital assets",
-    detail: "Cost of sales, salaries, other expenses, plus TaRMS tax computation adjustments (depreciation, entertainment, donations, recoupments, assessed losses b/f) and wear-and-tear.",
+    detail: "Cost of sales, salaries and other expenses, plus tax adjustments such as depreciation add-backs, exempt income, recoupments and assessed losses. SIA is calculated for qualifying elected assets; non-SIA wear-and-tear is entered manually using a supported amount.",
   },
   {
     n: "04",
@@ -86,7 +87,7 @@ const QPD_SCHEDULE = [
 
 // Figures below match the verified fixture in phase1-engine's test suite
 // (USD sales 12,000 / salaries 3,000 / other expenses 8,900 / rate 26.8),
-// checked cell-for-cell against the source ITF12C workbook. Do not edit
+// checked against the source tax-computation workbook used to build the QPD engine. ITF 12C is the annual Income Tax Self-Assessment Return, not the quarterly provisional-tax remittance form. Do not edit
 // these without re-verifying against that fixture.
 const EXAMPLE_ROWS = [
   { label: "USD sales (annual estimate)", usd: "12,000.00" },
@@ -153,15 +154,44 @@ export default function TutorialPage() {
           How Twelve C calculates your QPD
         </h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-soft">
-          A reference for how the numbers are derived — inputs, method, the
-          statutory dates, and a fully worked example checked against
-          ZIMRA&apos;s own ITF12C figures.
+          A reference for how Twelve C prepares QPD estimates, explains the currency basis, and produces working papers for review before the official ZIMRA process.
         </p>
 
         <InPageNavigation sections={SECTIONS} />
 
         <section id="walkthrough" className="mt-8 scroll-mt-28">
           <WalkthroughPlayer />
+        </section>
+
+        <section id="workflow" className="mt-12 scroll-mt-28">
+          <SectionHeading n="00" title="Where Twelve C fits in the accounting process" />
+          <p className="mt-3 max-w-3xl text-sm leading-relaxed text-ink-soft">
+            Twelve C is designed to sit between the business&apos;s accounting records and the official ZIMRA QPD process. It is a preparation and review workspace, not a replacement for source records, TaRMS or ZIMRA payment channels.
+          </p>
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Card>
+              <h3 className="text-sm font-semibold text-ink">1. Assemble source information</h3>
+              <p className="mt-1 text-xs leading-relaxed text-ink-soft">Use the business&apos;s sales, expense, payroll and tax-supporting records. Enter amounts in the currency in which they arose and retain the underlying evidence outside Twelve C.</p>
+            </Card>
+            <Card>
+              <h3 className="text-sm font-semibold text-ink">2. Prepare and review in Twelve C</h3>
+              <p className="mt-1 text-xs leading-relaxed text-ink-soft">Run the QPD estimate, inspect the tax computation, currency treatment, cumulative schedule and saved working papers. Revise the estimate when the underlying information changes.</p>
+            </Card>
+            <Card>
+              <h3 className="text-sm font-semibold text-ink">3. Complete the official ZIMRA process</h3>
+              <p className="mt-1 text-xs leading-relaxed text-ink-soft">A responsible person checks the result and completes the applicable return and payment steps through ZIMRA&apos;s official channels. Twelve C does not connect to TaRMS to submit a return or initiate a payment.</p>
+            </Card>
+            <Card>
+              <h3 className="text-sm font-semibold text-ink">4. Record and reconcile what was paid</h3>
+              <p className="mt-1 text-xs leading-relaxed text-ink-soft">After a remittance, enter the actual date, currency, amount and available reference in the payment ledger. These are user-entered records, not bank-feed matches or independent ZIMRA confirmations.</p>
+            </Card>
+          </div>
+          <div className="mt-4 rounded-lg border border-line bg-surface p-4">
+            <h3 className="text-sm font-semibold text-ink">Do not confuse the ZIMRA forms</h3>
+            <p className="mt-1 text-sm leading-relaxed text-ink-soft">
+              ZIMRA identifies ITF 12B as the provisional-tax payment remittance form. ITF 12C is the annual Income Tax Self-Assessment Return. Twelve C is the name of this independent application; it is neither official form and does not replace either one.
+            </p>
+          </div>
         </section>
 
         <section id="who" className="mt-12 scroll-mt-28">
