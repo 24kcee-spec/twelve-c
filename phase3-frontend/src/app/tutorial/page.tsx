@@ -96,7 +96,7 @@ const EXAMPLE_ROWS = [
   { label: "Exchange rate", usd: "26.8 ZiG / USD" },
 ];
 const EXAMPLE_RESULTS = [
-  { label: "Original sales mix (before tax-basis adjustment)", usd: "100% USD", zig: "0% ZiG", note: "The USD share exceeds 50%, so Paragraph 1A applies the 50:50 calculation basis reflected in the adjusted-income and deduction rows below." },
+  { label: "Original sales mix (before tax-basis adjustment)", usd: "100% USD", zig: "0% ZiG" },
   { label: "Adjusted income", usd: "6,000.00", zig: "160,800.00" },
   { label: "Adjusted deductions", usd: "5,950.00", zig: "159,460.00" },
   { label: "Taxable profit", usd: "50.00", zig: "1,340.00" },
