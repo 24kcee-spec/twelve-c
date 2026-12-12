@@ -95,7 +95,7 @@ const EXAMPLE_ROWS = [
   { label: "Other expenses", usd: "8,900.00" },
   { label: "Exchange rate", usd: "26.8 ZiG / USD" },
 ];
-const EXAMPLE_RESULTS = [
+const EXAMPLE_RESULTS: { label: string; usd: string; zig: string; note?: string }[] = [
   { label: "Original sales mix (before tax-basis adjustment)", usd: "100% USD", zig: "0% ZiG" },
   { label: "Adjusted income", usd: "6,000.00", zig: "160,800.00" },
   { label: "Adjusted deductions", usd: "5,950.00", zig: "159,460.00" },
