@@ -7,9 +7,8 @@ import { PlatformMenu } from "@/components/PlatformMenu";
 import { useAuth } from "@/lib/auth-context";
 
 /**
- * Shared bank-tier top navigation for public pages (landing, documentation,
- * tax guide, and legal documents): Brand + single unified Features & guides
- * dropdown on the left, primary session action on the right.
+ * Minimal bank-tier header for public pages: Brand on the left,
+ * primary session action + initials/menu dropdown on the right.
  */
 export function PublicHeader() {
   const pathname = usePathname();
@@ -23,27 +22,18 @@ export function PublicHeader() {
   }
 
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-surface/95 backdrop-blur">
+    <header className="sticky top-0 z-50 border-b border-line bg-surface/95 backdrop-blur">
       <div className="h-[3px] bg-gradient-to-r from-seal via-[#9EC494] to-seal" />
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
-          <Link
-            href={user ? "/dashboard" : "/"}
-            aria-label={user ? "Twelve C dashboard" : "Twelve C home"}
-            className="shrink-0 whitespace-nowrap"
-          >
-            <Logo />
-          </Link>
-          <span aria-hidden="true" className="h-5 w-px shrink-0 bg-line" />
-          <PlatformMenu
-            pathname={pathname}
-            user={user}
-            onLogout={user ? onLogout : undefined}
-            showFooterAuth
-          />
-        </div>
+        <Link
+          href={user ? "/dashboard" : "/"}
+          aria-label={user ? "Twelve C dashboard" : "Twelve C home"}
+          className="shrink-0 whitespace-nowrap"
+        >
+          <Logo />
+        </Link>
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
           {user ? (
             <Link
               href="/dashboard"
@@ -67,6 +57,12 @@ export function PublicHeader() {
               </Link>
             </>
           )}
+
+          <PlatformMenu
+            pathname={pathname}
+            user={user}
+            onLogout={user ? onLogout : undefined}
+          />
         </div>
       </div>
     </header>

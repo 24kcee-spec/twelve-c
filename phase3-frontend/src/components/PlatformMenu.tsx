@@ -7,6 +7,11 @@ import { Theme, useTheme } from "@/lib/theme-context";
 import { Business, UserOut } from "@/lib/types";
 import { getPlatformMenuSections, isPlatformMenuItemActive } from "@/lib/platformMenu";
 
+function initialsFromEmail(email: string): string {
+  const name = email.split("@")[0] ?? email;
+  return name.slice(0, 2).toUpperCase();
+}
+
 function MenuAppearanceToggle() {
   const { theme, setTheme } = useTheme();
   const options: { value: Theme; label: string }[] = [
@@ -43,20 +48,23 @@ function MenuAppearanceToggle() {
   );
 }
 
+/**
+ * Unified bank-tier account & platform menu anchored to the user's initials
+ * avatar (e.g. "ST" in Study Mode or email initials when signed in), or a
+ * compact menu trigger on public pages when signed out.
+ */
 export function PlatformMenu({
   pathname,
   user,
   businesses,
   currentBusinessId,
   onLogout,
-  showFooterAuth = false,
 }: {
   pathname: string | null;
   user: UserOut | null;
   businesses?: Business[] | null;
   currentBusinessId?: string | null;
   onLogout?: () => void;
-  showFooterAuth?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -65,6 +73,7 @@ export function PlatformMenu({
 
   const isStudyGuest = user?.is_study_guest === true;
   const currentBusiness = businesses?.find((b) => b.id === currentBusinessId) ?? null;
+  const avatarLabel = isStudyGuest ? "ST" : user ? initialsFromEmail(user.email) : "";
 
   const { capabilities, guides, legal } = getPlatformMenuSections({
     isSignedIn: Boolean(user),
@@ -107,31 +116,72 @@ export function PlatformMenu({
 
   return (
     <div ref={containerRef} className="relative">
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-label="Features and guides"
-        aria-haspopup="true"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-sm font-medium transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-seal/40 ${
-          open
-            ? "border-seal bg-seal-soft text-ink"
-            : "border-line bg-paper/60 text-ink hover:border-ink/30 hover:bg-surface-2"
-        }`}
-      >
-        <span>
-          Features<span className="hidden sm:inline"> &amp; guides</span>
-        </span>
-        <ChevronDown open={open} />
-      </button>
+      {user ? (
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-label={
+            isStudyGuest
+              ? "Study session and Twelve C menu"
+              : `Account and Twelve C menu (${user.email})`
+          }
+          aria-haspopup="true"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((prev) => !prev)}
+          className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border bg-surface pl-1 pr-2.5 transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-seal/40 ${
+            open
+              ? "border-seal bg-seal-soft/40"
+              : "border-line hover:border-seal/60"
+          }`}
+        >
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-paper">
+            {avatarLabel}
+          </span>
+          <span className="text-ink-soft">
+            <ChevronDown open={open} />
+          </span>
+        </button>
+      ) : (
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-label="Open Twelve C menu"
+          aria-haspopup="true"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((prev) => !prev)}
+          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-seal/40 ${
+            open
+              ? "border-seal bg-seal-soft text-ink"
+              : "border-line bg-surface text-ink-soft hover:border-ink/30 hover:bg-surface-2 hover:text-ink"
+          }`}
+        >
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            {open ? (
+              <path
+                d="m5 5 10 10M15 5 5 15"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              />
+            ) : (
+              <path
+                d="M3.5 5.5h13M3.5 10h13M3.5 14.5h9"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              />
+            )}
+          </svg>
+        </button>
+      )}
 
       {open && (
         <>
           <button
             type="button"
-            aria-label="Close features menu"
+            aria-label="Close Twelve C menu"
             onClick={closeMenu}
             className="fixed inset-0 top-16 z-40 bg-ink/25 backdrop-blur-[1px] sm:hidden"
           />
@@ -139,11 +189,40 @@ export function PlatformMenu({
           <div
             id={panelId}
             role="region"
-            aria-label="Twelve C features and navigation"
-            className="fade-in-up fixed inset-x-3 top-[4.5rem] z-50 max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-xl border border-line bg-surface shadow-card-raised sm:absolute sm:inset-x-auto sm:left-0 sm:top-full sm:mt-2.5 sm:max-h-[82vh] sm:w-[min(calc(100vw-2rem),44rem)]"
+            aria-label="Twelve C features and account menu"
+            className="fade-in-up fixed inset-x-3 top-[4.5rem] z-50 max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-xl border border-line bg-surface shadow-card-raised sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2.5 sm:max-h-[84vh] sm:w-[min(calc(100vw-2rem),43rem)]"
           >
+            {user && (
+              <div className="flex items-center justify-between gap-3 border-b border-line bg-paper/60 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-seal font-mono text-xs font-semibold text-paper">
+                    {avatarLabel}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-ink">
+                      {isStudyGuest ? "Anonymous research session" : user.email}
+                    </p>
+                    <p className="truncate text-xs text-ink-faint">
+                      {isStudyGuest
+                        ? "Research study mode · entries saved to Twelve C API"
+                        : "Signed in"}
+                    </p>
+                  </div>
+                </div>
+                {!isStudyGuest && (
+                  <Link
+                    href="/account"
+                    onClick={closeMenu}
+                    className="shrink-0 whitespace-nowrap rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-soft transition hover:border-seal hover:text-ink"
+                  >
+                    Account &amp; security
+                  </Link>
+                )}
+              </div>
+            )}
+
             {businesses && businesses.length > 0 && (
-              <div className="border-b border-line bg-paper/50 px-4 py-3 sm:hidden">
+              <div className="border-b border-line bg-paper/40 px-4 py-3 sm:hidden">
                 <p className="mb-2 text-xs font-semibold text-ink-faint">
                   Switch business
                 </p>
@@ -176,7 +255,10 @@ export function PlatformMenu({
                 </p>
                 <div className="space-y-0.5">
                   {capabilities.map((item) => {
-                    const active = isPlatformMenuItemActive(pathname, item.href);
+                    const active =
+                      item.href === "/dashboard"
+                        ? item.id === "dashboard" && pathname === "/dashboard"
+                        : isPlatformMenuItemActive(pathname, item.href);
                     return (
                       <Link
                         key={item.id}
@@ -282,52 +364,39 @@ export function PlatformMenu({
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface-2/70 px-4 py-2.5">
               <MenuAppearanceToggle />
 
-              {showFooterAuth && (
-                <div className="flex items-center gap-3 text-xs font-medium">
-                  {user ? (
-                    <>
-                      {!isStudyGuest && (
-                        <Link
-                          href="/account"
-                          onClick={closeMenu}
-                          className="text-ink-soft transition hover:text-ink"
-                        >
-                          Account &amp; security
-                        </Link>
-                      )}
-                      {onLogout && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            closeMenu();
-                            onLogout();
-                          }}
-                          className="text-danger transition hover:underline"
-                        >
-                          {isStudyGuest ? "End study session" : "Log out"}
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <Link
-                        href="/login"
-                        onClick={closeMenu}
-                        className="text-ink-soft transition hover:text-ink"
-                      >
-                        Log in
-                      </Link>
-                      <Link
-                        href="/register"
-                        onClick={closeMenu}
-                        className="font-semibold text-usd transition hover:underline"
-                      >
-                        Get started
-                      </Link>
-                    </>
-                  )}
-                </div>
-              )}
+              <div className="flex items-center gap-3 text-xs font-medium">
+                {user ? (
+                  onLogout && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeMenu();
+                        onLogout();
+                      }}
+                      className="rounded-md px-2 py-1 text-danger transition hover:bg-danger-soft"
+                    >
+                      {isStudyGuest ? "End research session" : "Log out"}
+                    </button>
+                  )
+                ) : (
+                  <>
+                    <Link
+                      href="/login"
+                      onClick={closeMenu}
+                      className="text-ink-soft transition hover:text-ink"
+                    >
+                      Log in
+                    </Link>
+                    <Link
+                      href="/register"
+                      onClick={closeMenu}
+                      className="font-semibold text-usd transition hover:underline"
+                    >
+                      Get started
+                    </Link>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </>
