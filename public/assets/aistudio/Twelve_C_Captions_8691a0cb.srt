@@ -1,0 +1,123 @@
+1
+00:00:00,050 --> 00:00:01,668
+Welcome to Twelve C.
+
+2
+00:00:01,768 --> 00:00:08,108
+This is a practical explainer of quarterly provisional tax estimation and payment reconciliation in Zimbabwe.
+
+3
+00:00:08,208 --> 00:00:15,408
+We will follow one fictional business through the main steps, from source figures to a recorded payment.
+
+4
+00:00:15,958 --> 00:00:21,936
+We begin in Study Mode, using a fictional company called Mthunzi Office Supplies.
+
+5
+00:00:22,036 --> 00:00:32,691
+For this exercise, the profile is classified as a company or trust, uses standard self-assessment treatment, and is marked as registered with ZIMRA.
+
+6
+00:00:32,791 --> 00:00:39,705
+The illustrative exchange-rate assumption is twenty-six point eight zero ZiG for one United States dollar.
+
+7
+00:00:40,255 --> 00:00:42,857
+Next, enter the annual source figures.
+
+8
+00:00:42,957 --> 00:00:48,709
+Sales are forty thousand United States dollars and one million seventy-two thousand ZiG.
+
+9
+00:00:48,809 --> 00:00:55,912
+Cost of sales is sixteen thousand dollars and four hundred and twenty-eight thousand eight hundred ZiG.
+
+10
+00:00:56,012 --> 00:01:02,214
+Salaries are four thousand dollars and one hundred and seven thousand two hundred ZiG.
+
+11
+00:01:02,314 --> 00:01:06,266
+Other deductions and credits are zero in this example.
+
+12
+00:01:06,816 --> 00:01:17,476
+After converting the ZiG sales at the stated assumption, the USD sales stream and the ZiG sales stream each represent forty thousand dollars.
+
+13
+00:01:17,576 --> 00:01:21,686
+The United States dollar share is therefore fifty percent.
+
+14
+00:01:21,786 --> 00:01:28,236
+At this boundary, the example follows the currency-of-trade treatment configured for the twenty-twenty-six exercise.
+
+15
+00:01:28,336 --> 00:01:34,318
+Always check the current law and ZIMRA notices before relying on a result.
+
+16
+00:01:34,868 --> 00:01:44,660
+The illustrative taxable profit is twenty thousand dollars on the USD leg and five hundred and thirty-six thousand ZiG on the ZiG leg.
+
+17
+00:01:44,760 --> 00:01:54,122
+At the assumed company tax rate of twenty-five percent, income tax is five thousand dollars and one hundred and thirty-four thousand ZiG.
+
+18
+00:01:54,222 --> 00:02:01,434
+The three percent AIDS Levy is one hundred and fifty dollars and four thousand and twenty ZiG.
+
+19
+00:02:01,534 --> 00:02:10,036
+The annual estimates are five thousand one hundred and fifty dollars, and one hundred and thirty-eight thousand and twenty ZiG.
+
+20
+00:02:10,136 --> 00:02:14,336
+These are separate currency amounts, not one amount expressed twice.
+
+21
+00:02:14,886 --> 00:02:19,879
+The quarterly instalments are ten, twenty-five, thirty and thirty-five percent.
+
+22
+00:02:19,979 --> 00:02:25,480
+The cumulative targets are ten, thirty-five, sixty-five and one hundred percent.
+
+23
+00:02:25,580 --> 00:02:43,303
+At quarter three, the cumulative target is sixty-five percent: three thousand three hundred and forty-seven dollars and fifty cents on the USD leg, and eighty-nine thousand seven hundred and thirteen ZiG on the ZiG leg.
+
+24
+00:02:43,853 --> 00:02:53,957
+Now record a fictional payment of one thousand United States dollars, using the reference STUDY dash P R N dash zero zero one.
+
+25
+00:02:54,057 --> 00:03:02,386
+The USD balance against the quarter-three cumulative target becomes two thousand three hundred and forty-seven dollars and fifty cents.
+
+26
+00:03:02,486 --> 00:03:09,485
+The ZiG balance remains separately tracked because no ZiG payment has been recorded in this example.
+
+27
+00:03:10,035 --> 00:03:14,113
+Twelve C supports estimation, review and payment record-keeping.
+
+28
+00:03:14,213 --> 00:03:20,903
+It does not submit tax returns, initiate payments or transfer money to ZIMRA.
+
+29
+00:03:21,003 --> 00:03:29,783
+The user remains responsible for checking source records and the applicable legislation, exchange rates and official deadlines.
+
+30
+00:03:29,883 --> 00:03:34,484
+This is a fictional twenty-twenty-six exercise, not tax advice.
+
+31
+00:03:34,584 --> 00:03:36,573
+Thank you for watching.

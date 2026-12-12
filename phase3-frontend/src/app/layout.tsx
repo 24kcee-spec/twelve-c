@@ -5,6 +5,7 @@ import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
 import { ThemeProvider } from "@/lib/theme-context";
 import { AuthScript } from "@/components/AuthScript";
+import { WalkthroughPromoPopup } from "@/components/WalkthroughPromoPopup";
 
 const fraunces = Fraunces({
   subsets: ["latin"],
@@ -79,6 +80,7 @@ export default function RootLayout({
           <AuthProvider>
             <AuthScript />
             {children}
+            <WalkthroughPromoPopup />
           </AuthProvider>
         </ThemeProvider>
       </body>

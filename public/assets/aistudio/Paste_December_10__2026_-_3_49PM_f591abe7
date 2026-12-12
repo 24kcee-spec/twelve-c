@@ -1,0 +1,822 @@
+Bro, I've gone through Gemini's proposal against the NUST guidelines, checked the relevant ZIMRA material and inspected the current Twelve C code.
+
+My verdict: Gemini produced a proposal that looks academically sophisticated, but I would not submit it as written. It has some important legal inaccuracies, makes claims about the application that are not yet justified, and makes the research unnecessarily difficult.
+
+I agree with you about the independent reviewers. We should not design a project that depends on finding two qualified tax specialists willing to review and sign off twelve scenarios. This is an individual undergraduate project, not a funded research programme.
+
+I've therefore rewritten it into a more manageable proposal.
+1. Where Gemini made mistakes
+These are the issues I would correct before anything else.
+A. The ITF 12C and ITF 12B confusion
+Important legal error
+Gemini describes QPD provisional tax as being declared through Form ITF 12C.
+
+That is incorrect.
+- ITF 12B is the remittance form for provisional tax payments made at each QPD.
+- ITF 12C is the Income Tax Self-Assessment Return.
+ZIMRA explicitly distinguishes the two. zimra.co.zw+1
+
+
+This matters because your application is called Twelve C. We must make it clear in the dissertation that Twelve C is your own accounting information system, not the official ZIMRA ITF 12C form.
+B. He attributes the 50:50 rule to the wrong legislation
+Gemini refers to section 37AA of the Income Tax Act as the source of the 50:50 currency rule.
+
+The problem is that section 37AA concerns separate returns where income from trade or investment is earned in foreign currency.
+
+The relevant foreign-currency tax-payment framework is in section 4A of the Finance Act [Chapter 23:04], as amended. ZIMRA's 2026 QPD notices explain the practical treatment:
+- Estimated total income more than 50% in foreign currency: apply the 50:50 basis.
+- Estimated total income 50% or less in foreign currency: account for tax in the currency of trade.
+zimra.co.zw+4
+This correction is included in the revised proposal.
+C. He mixes quarterly instalments with cumulative targets
+The actual quarterly instalment percentages are:
+Quarter	Instalment percentage	Cumulative target
+Q1	10%	10%
+Q2	25%	35%
+Q3	30%	65%
+Q4	35%	100%
+The cumulative percentages are targets reached by each quarter, not the individual instalment percentages. ZIMRA's QPD guidance explains how payments already made are deducted when determining the amount due. zimra.co.zw+1
+
+D. He makes the project too legally complicated
+Look at everything he has put into the proposed project:
+- Section 13C sports credits.
+- Section 80 withholding tax.
+- Directors' fees.
+- Multiple special taxpayer categories.
+- Presumptive-tax migration.
+- Tax credits and carry-forward mechanisms.
+- Multiple payment reversals.
+- Calculation revisions and supersession.
+That is too much for one research project.
+
+You need to demonstrate that Twelve C addresses a defined accounting problem. You do not need to investigate every complicated feature in your tax engine.
+
+I would concentrate on ordinary SME QPD estimation, currency treatment, instalment calculations, recording payments and working papers.
+E. He overstates what Twelve C has already achieved
+This is particularly important.
+
+Gemini calls the payment system immutable, append-only and fully controlled. But the code still copies payment records between calculation revisions, and the carry-forward and voiding behaviour requires further testing.
+
+The application also needs to be careful about how it describes payment history.
+
+We should not claim that Twelve C has eliminated payment-reconciliation weaknesses until the relevant workflows have been properly tested.
+F. He misdescribes Study Mode
+I inspected the actual Study Mode page.
+
+It does not require a normal email and password registration, which is useful. However, the page says that business records, calculations and payments are saved through the Twelve C API.
+
+Therefore, I would not describe it as a temporary, isolated, non-production sandbox or promise that everything disappears automatically.
+
+We will instruct participants to use fictional data only.
+G. He makes the research unnecessarily difficult
+I would remove these requirements:
+Gemini's proposal	What I recommend
+Two external tax specialists must sign off calculations	You prepare and document your own calculations against legislation and ZIMRA guidance
+12 benchmark scenarios	Six carefully selected scenarios
+30–50 respondents	Target approximately 20–25 eligible respondents, depending on access
+Several theoretical frameworks	One main evaluation framework
+Complex statistical analysis	Frequencies, percentages, SUS scores and thematic analysis
+Tests of revisions, voiding and multiple credits	Simple QPD calculation and payment exercise
+No video walkthrough	One standard 5–7-minute video for every participant
+The important distinction is that your manual comparisons will be researcher-prepared comparisons, not independent professional certification. We must be honest about that limitation.
+H. He left out your video idea
+Gemini specifically says no walkthrough video.
+
+I disagree. Your original idea is useful.
+
+Every participant should receive the same short video explaining how to use Twelve C, complete the same fictional exercise and then answer the same Google Form.
+
+There is one methodological distinction: because they watched the video first, the research measures usability and usefulness after brief guidance. It does not measure whether someone can discover the entire application without help.
+I. Some literature claims need better evidence
+Gemini's draft includes several references and makes claims about TaRMS, revenue collection and SME practices. We should not automatically trust every citation Gemini has produced.
+
+For example, the Nhundu and Matamande study concerns online tax systems and SME tax compliance in Harare. It does not prove that Twelve C's particular QPD calculations are accurate or that Bulawayo SMEs are making the exact errors described. iiste.org
+
+
+We should use previous research to establish the background and then investigate our specific problem ourselves.
+2. The proposal I have rebuilt
+Revised draft prepared
+Design and Evaluation of Twelve C as an Accounting Information System for Supporting Quarterly Provisional Tax Estimation and Payment Reconciliation among Selected SMEs in Bulawayo, Zimbabwe
+NUST · Faculty of Commerce · Department of Accounting · CAC 4006
+What is inside
+- Corrected QPD legal and form references.
+- Four research objectives and four matching questions.
+- A focused accounting problem statement.
+- A manageable literature review and conceptual framework.
+- A practical mixed-methods research design.
+- Six researcher-prepared calculation comparisons.
+- A 20–25 respondent target, subject to access.
+- A standard video and fictional Study Mode exercise.
+- A short Google Forms questionnaire plan.
+- Scope, limitations, expected contribution, workplan and budget.
+  
+  10-page Word document · Editable
+  Ready for supervisor review
+  
+  Download the revised NUST research proposal⁠
+It follows the structure in your uploaded NUST guidelines, including the problem statement, literature review, objectives, methodology, significance, expected outcomes, references, workplan and summary. The guidelines say proposals should generally be around five to ten pages and require originality, problem-solving and a feasible plan. GUIDELINES FOR RESEARCH PROPOSAL docx (2)(1).pptx
+ GUIDELINES FOR RESEARCH PROPOSAL docx (2)(1).pptx
+
+3. The research we are actually going to conduct
+This is the straightforward process I recommend:
+Twelve C research process
+1. Prepare six calculation cases
+   
+   You calculate the figures separately using the relevant tax rules and record the results.
+2. Compare with Twelve C
+   
+   Enter the same information into the application and record any differences.
+3. Produce one practical tutorial video
+   
+   A five-to-seven-minute demonstration using a fictional business.
+4. Share the exercise with selected respondents
+   
+   They watch the video, open Study Mode, follow the example and use the same figures.
+5. Collect responses using Google Forms
+   
+   Ask about their existing QPD processes, experience with the demonstration, usability, clarity and usefulness.
+6. Analyse and write up the findings
+   
+   Use comparison tables, percentages, SUS scores, charts and relevant written comments.
+No paid reviewers, no complicated statistical modelling and no reliance on real client records.
+4. One issue I want us to investigate before recording
+There is a small but important consistency issue in the current application.
+
+ZIMRA's 2026 notices refer to estimated total income when describing the 50% foreign-currency threshold. However, the existing Twelve C tutorial describes the threshold as USD turnover.
+
+The calculation engine uses a raw-income measure involving sales, exempt income and recoupments. We should make sure the user-facing explanation accurately describes the calculation and the applicable statutory rule before recording the tutorial.
+
+Relevant application files: Tutorial page and calculation engine.
+
+Also, because fieldwork may take place in 2027, we must check whether new tax legislation or ZIMRA QPD notices change the applicable rules before collecting data.
+5. My final recommendation
+I prefer this revised direction over Gemini's proposal.
+
+Gemini tried to demonstrate how complicated Twelve C is. We need to demonstrate why Twelve C is valuable as an accounting solution and whether it performs that role adequately.
+
+That is what makes this an Accounting Research and Innovation Project.
+
+The research proposal is our starting document, not the completed dissertation. We will write the findings and conclusions from actual calculations and questionnaire responses rather than inventing results in advance.
+
+Next, let's build the actual Google Form and the one-page participant exercise, using the proposal as our fixed research plan.
+Twelve_C_NUST_Accounting_Research_Proposal_Draft.docxWord
+good next
+Next I’m preparing the fieldwork pack: the exact Google Forms questions and answer options, the participant instructions, the fictional QPD exercise, and a simple scoring/analysis sheet. I’ll keep it within the agreed design—no external sign-off requirement and no unnecessary statistical tests—and make sure the exercise only asks participants to use functions that actually exist in Twelve C.
+Built study materials
+Read document skill and available files
+Refined study scenario and designed questionnaire content
+Structured the form
+Prepared participant study materials and finalized deliverables
+Created questionnaire, scoring, and fieldwork assessment packs while inspecting app, dashboard, and payment workflows
+finish wat you where doing
+Worked for 8m 42s
+Prepared fieldwork materials and designed the participant pack
+Prepared and scored QPD exercises, Google Forms, and fieldwork tools
+Read document and spreadsheet guides
+Finalized exercise deliverables and specified delivery format
+Checked pending deliverables
+Reviewed tax dashboard workflow and created QPD research materials
+Finalized and packaged fieldwork materials and deliverables
+Searched the web
+Designed fieldwork materials
+Created QPD fieldwork documents, workbook, and page montage previews
+from artifact_tool import Workbook, SpreadsheetFile
+from datetime import datetime
+
+wb = Workbook.create()
+
+# ---------- Read Me ----------
+readme = wb.worksheets.add("Read Me")
+readme.merge_cells("A1:F1")
+readme.get_range("A1").values = [["TWELVE C | CAC 4006 RESEARCH FIELDWORK WORKBOOK"]]
+readme.get_range("A1:F1").format = {
+    "fill": "#18324B",
+    "font": {"bold": True, "color": "#FFFFFF", "size": 16},
+    "horizontal_alignment": "center",
+    "vertical_alignment": "center",
+}
+readme.get_range("A1:F1").format.row_height = 32
+
+readme.get_range("A3:B10").values = [
+    ["Purpose", "Enter anonymous Google Forms responses and researcher-prepared system-check results."],
+    ["Respondent IDs", "Use R01, R02, R03… Do not enter names, email addresses, TINs or client identifiers."],
+    ["Response coding", "Enter Likert answers as numbers 1–5. Enter task completion as Yes or No."],
+    ["Comprehension coding", "Enter 1 for the correct answer and 0 for an incorrect answer."],
+    ["SUS score", "Automatically calculated using standard SUS scoring, producing a score from 0 to 100."],
+    ["Interpretation", "SUS is a usability measure, not a percentage of approval or an academic mark."],
+    ["Sample", "Target approximately 20–25 eligible respondents; describe findings cautiously because sampling is purposive."],
+    ["Benchmark checks", "Researcher-prepared comparisons only. Do not describe them as independent professional certification."],
+]
+readme.get_range("A3:A10").format = {"fill": "#EAF0F4", "font": {"bold": True, "color": "#18324B"}}
+readme.get_range("A3:B10").format.wrap_text = True
+readme.get_range("A:A").format.column_width = 22
+readme.get_range("B:B").format.column_width = 100
+readme.get_range("A3:B10").format.row_height = 33
+
+readme.get_range("A12:F12").merge()
+readme.get_range("A12").values = [["SUS SCORING REMINDER"]]
+readme.get_range("A12:F12").format = {"fill": "#236477", "font": {"bold": True, "color": "#FFFFFF"}}
+readme.get_range("A13:F15").merge()
+readme.get_range("A13").values = [[
+    "For odd SUS items (1, 3, 5, 7, 9), subtract 1 from the participant response. "
+    "For even items (2, 4, 6, 8, 10), subtract the response from 5. Add the adjusted values "
+    "and multiply by 2.5. A complete response should produce a score between 0 and 100."
+]]
+readme.get_range("A13:F15").format.wrap_text = True
+readme.get_range("A13:F15").format.vertical_alignment = "center"
+readme.get_range("A13:F15").format.row_height = 25
+
+# ---------- Responses ----------
+resp = wb.worksheets.add("Responses")
+headers = [
+    "Respondent ID","Role","Years Experience","Qualification","QPD Preparation Method","Currency Profile",
+    "Difficulty: Income Estimate","Difficulty: Currency Treatment","Difficulty: Quarterly Schedule",
+    "Difficulty: Payment Tracking","Difficulty: Estimate Revisions","Difficulty: Working Papers",
+    "Task: Study Session","Task: Create Business","Task: Enter Figures","Task: Run QPD",
+    "Task: Understand Currency","Task: Review Schedule","Task: Record Payment","Task: Review Report",
+    "Q15 Correct (1/0)","Q16 Correct (1/0)","Q17 Correct (1/0)","Q18 Correct (1/0)",
+    "SUS 1","SUS 2","SUS 3","SUS 4","SUS 5","SUS 6","SUS 7","SUS 8","SUS 9","SUS 10",
+    "AQ1","AQ2","AQ3","AQ4","AQ5","AQ6",
+    "SUS Score","Comprehension /4","Tasks Completed /8","AQ Mean",
+    "Most Useful Feature","Most Confusing Step","Suggested Improvement"
+]
+resp.get_range_by_indexes(0,0,1,len(headers)).values = [headers]
+resp.get_range("A1:AT1").format = {
+    "fill": "#18324B",
+    "font": {"bold": True, "color": "#FFFFFF", "size": 9},
+    "wrap_text": True,
+    "horizontal_alignment": "center",
+    "vertical_alignment": "center",
+}
+resp.get_range("A1:AT1").format.row_height = 48
+resp.freeze_panes.freeze_rows(1)
+
+# Add formulas for up to 50 respondents.
+for row in range(2,52):
+    # SUS: P? Check exact columns:
+    # A:T are general tasks, U:X comprehension, Y:AH SUS, AI:AN AQ, AO:AR derived, AS:AU comments? 
+    # Build formulas based on 1-indexed col letters:
+    resp.get_range(f"AO{row}").formulas = [[
+        f'=IF(COUNT(Y{row}:AH{row})<10,"",((Y{row}-1)+(5-Z{row})+(AA{row}-1)+(5-AB{row})+(AC{row}-1)+(5-AD{row})+(AE{row}-1)+(5-AF{row})+(AG{row}-1)+(5-AH{row}))*2.5)'
+    ]]
+    resp.get_range(f"AP{row}").formulas = [[f'=IF(COUNT(U{row}:X{row})<4,"",SUM(U{row}:X{row}))']]
+    resp.get_range(f"AQ{row}").formulas = [[f'=IF(COUNTA(M{row}:T{row})=0,"",COUNTIF(M{row}:T{row},"Yes"))']]
+    resp.get_range(f"AR{row}").formulas = [[f'=IF(COUNT(AI{row}:AN{row})<6,"",AVERAGE(AI{row}:AN{row}))']]
+
+# widths and formats
+widths = {
+    "A":14,"B":26,"C":15,"D":27,"E":27,"F":18,
+    "G":20,"H":22,"I":22,"J":20,"K":20,"L":20,
+    "M":17,"N":17,"O":17,"P":16,"Q":19,"R":17,"S":17,"T":17,
+    "U":15,"V":15,"W":15,"X":15,
+    "Y":9,"Z":9,"AA":9,"AB":9,"AC":9,"AD":9,"AE":9,"AF":9,"AG":9,"AH":9,
+    "AI":9,"AJ":9,"AK":9,"AL":9,"AM":9,"AN":9,
+    "AO":13,"AP":16,"AQ":15,"AR":12,"AS":32,"AT":32
+}
+for col,w in widths.items():
+    resp.get_range(f"{col}:{col}").format.column_width = w
+resp.get_range("A2:AT51").format.wrap_text = True
+resp.get_range("AO2:AR51").format = {"fill": "#EAF5F3", "font": {"bold": True, "color": "#18324B"}}
+resp.get_range("Y2:AN51").format.horizontal_alignment = "center"
+
+# Data validations
+for col, vals in {
+    "B": ["SME accountant / finance employee","Bookkeeper / accounting clerk","Tax practitioner / accountant","SME owner / manager","Other"],
+    "C": ["Less than 1 year","1–3 years","4–6 years","7–10 years","More than 10 years","Prefer not to say"],
+    "D": ["Professional accounting qualification","Bachelor's / honours degree","Diploma / certificate","Other","Prefer not to say"],
+    "E": ["Spreadsheet","Accounting software / ERP","External practitioner","Manual records","Combination","Not sure"],
+    "F": ["Mainly USD","Mainly ZiG","Both USD and ZiG","Not sure"],
+    "M": ["Yes","No"],"N": ["Yes","No"],"O": ["Yes","No"],"P": ["Yes","No"],
+    "Q": ["Yes","No"],"R": ["Yes","No"],"S": ["Yes","No"],"T": ["Yes","No"],
+}.items():
+    resp.get_range(f"{col}2:{col}51").data_validation = {"rule":{"type":"list","values":vals}}
+for col in ["G","H","I","J","K","L","Y","Z","AA","AB","AC","AD","AE","AF","AG","AH","AI","AJ","AK","AL","AM","AN"]:
+    resp.get_range(f"{col}2:{col}51").data_validation = {"rule":{"type":"whole","operator":"between","formula1":1,"formula2":5}}
+for col in ["U","V","W","X"]:
+    resp.get_range(f"{col}2:{col}51").data_validation = {"rule":{"type":"list","values":[0,1]}}
+
+# ---------- Analysis ----------
+analysis = wb.worksheets.add("Analysis")
+analysis.merge_cells("A1:D1")
+analysis.get_range("A1").values = [["SUMMARY OF QUESTIONNAIRE RESULTS"]]
+analysis.get_range("A1:D1").format = {"fill":"#18324B","font":{"bold":True,"color":"#FFFFFF","size":15},"horizontal_alignment":"center"}
+analysis.get_range("A1:D1").format.row_height = 30
+analysis.get_range("A3:B9").values = [
+    ["Indicator","Result"],
+    ["Valid respondents entered",""],
+    ["Mean SUS score",""],
+    ["Median SUS score",""],
+    ["Lowest SUS score",""],
+    ["Highest SUS score",""],
+    ["Mean accounting-information rating",""],
+]
+analysis.get_range("A3:B3").format = {"fill":"#236477","font":{"bold":True,"color":"#FFFFFF"}}
+analysis.get_range("B4").formulas = [["=COUNTA(Responses!A2:A51)"]]
+analysis.get_range("B5").formulas = [['=IFERROR(AVERAGE(Responses!AO2:AO51),"")']]
+analysis.get_range("B6").formulas = [['=IFERROR(MEDIAN(Responses!AO2:AO51),"")']]
+analysis.get_range("B7").formulas = [['=IFERROR(MIN(Responses!AO2:AO51),"")']]
+analysis.get_range("B8").formulas = [['=IFERROR(MAX(Responses!AO2:AO51),"")']]
+analysis.get_range("B9").formulas = [['=IFERROR(AVERAGE(Responses!AR2:AR51),"")']]
+
+analysis.get_range("A11:C11").values = [["Task completion","Number completed","% of respondents"]]
+analysis.get_range("A11:C11").format = {"fill":"#236477","font":{"bold":True,"color":"#FFFFFF"}}
+task_names = [
+    ("Study Mode session","M"),
+    ("Create business profile","N"),
+    ("Enter figures","O"),
+    ("Run QPD calculation","P"),
+    ("Understand currency explanation","Q"),
+    ("Review QPD schedule","R"),
+    ("Record fictional payment","S"),
+    ("Review working paper/report","T"),
+]
+analysis.get_range("A12:A19").values = [[x[0]] for x in task_names]
+for i,(_,col) in enumerate(task_names, start=12):
+    analysis.get_range(f"B{i}").formulas = [[f'=COUNTIF(Responses!{col}2:{col}51,"Yes")']]
+    analysis.get_range(f"C{i}").formulas = [[f'=IF($B$4=0,"",B{i}/$B$4)']]
+
+analysis.get_range("A21:C21").values = [["Comprehension question","Correct responses","% correct"]]
+analysis.get_range("A21:C21").format = {"fill":"#236477","font":{"bold":True,"color":"#FFFFFF"}}
+comp_names = [("Q15 Currency treatment","U"),("Q16 QPD 3 cumulative target","V"),("Q17 Payment already made","W"),("Q18 Twelve C/ZIMRA submission","X")]
+analysis.get_range("A22:A25").values = [[x[0]] for x in comp_names]
+for i,(_,col) in enumerate(comp_names,start=22):
+    analysis.get_range(f"B{i}").formulas = [[f'=SUM(Responses!{col}2:{col}51)']]
+    analysis.get_range(f"C{i}").formulas = [[f'=IF($B$4=0,"",B{i}/$B$4)']]
+
+analysis.get_range("A27:C27").values = [["Accounting information rating","Mean rating","% Agree / Strongly agree"]]
+analysis.get_range("A27:C27").format = {"fill":"#236477","font":{"bold":True,"color":"#FFFFFF"}}
+aq_names = [("AQ1 Currency explanation","AI"),("AQ2 Result clarity","AJ"),("AQ3 QPD schedule clarity","AK"),("AQ4 Payment distinction","AL"),("AQ5 Working paper usefulness","AM"),("AQ6 Overall usefulness","AN")]
+analysis.get_range("A28:A33").values = [[x[0]] for x in aq_names]
+for i,(_,col) in enumerate(aq_names,start=28):
+    analysis.get_range(f"B{i}").formulas = [[f'=IFERROR(AVERAGE(Responses!{col}2:{col}51),"")']]
+    analysis.get_range(f"C{i}").formulas = [[f'=IFERROR(COUNTIF(Responses!{col}2:{col}51,">=4")/$B$4,"")']]
+
+analysis.get_range("A35:D38").merge()
+analysis.get_range("A35").values = [[
+    "Interpretation note: Report the number of respondents alongside every percentage. The purposive sample is not statistically representative. SUS measures perceived usability; participant ratings do not establish statutory tax accuracy. Use the separate Case Checks sheet for researcher-prepared calculation comparisons."
+]]
+analysis.get_range("A35:D38").format = {"fill":"#F3F6F8","wrap_text":True,"vertical_alignment":"center"}
+analysis.get_range("A:A").format.column_width = 38
+analysis.get_range("B:B").format.column_width = 22
+analysis.get_range("C:C").format.column_width = 25
+analysis.get_range("D:D").format.column_width = 18
+analysis.get_range("C12:C19").format.number_format = "0%"
+analysis.get_range("C22:C25").format.number_format = "0%"
+analysis.get_range("C28:C33").format.number_format = "0%"
+analysis.get_range("B5:B9").format.number_format = "0.0"
+
+# ---------- Case Checks ----------
+cases = wb.worksheets.add("Case Checks")
+cases.merge_cells("A1:J1")
+cases.get_range("A1").values = [["RESEARCHER-PREPARED TWELVE C SYSTEM CHECKS"]]
+cases.get_range("A1:J1").format = {"fill":"#18324B","font":{"bold":True,"color":"#FFFFFF","size":14},"horizontal_alignment":"center"}
+cases.get_range("A1:J1").format.row_height = 30
+cases.get_range("A3:J3").values = [[
+    "ID","Check / inputs summary","Expected treatment","Twelve C treatment","Treatment match?",
+    "Expected key result","Twelve C key result","Variance / difference","Observed status","Research notes"
+]]
+cases.get_range("A3:J3").format = {"fill":"#236477","font":{"bold":True,"color":"#FFFFFF"},"wrap_text":True,"horizontal_alignment":"center"}
+case_rows = [
+    ["C1","Boundary case: USD sales 40,000; ZiG sales 1,072,000; rate 26.80; USD expenses 20,000; ZiG expenses 536,000; 2026 QPD3.","Currency of trade (exactly 50% USD)","","","QPD3 cumulative: USD 3,347.50; ZiG 89,713.00","","","Not tested","Main participant scenario; no previous confirmed payments or credits."],
+    ["C2","Above 50%: USD sales 60,000; ZiG sales 536,000; rate 26.80; USD expenses 20,000; ZiG expenses 536,000.","50:50 basis (>50% USD)","","","Annual total: USD 5,150.00; ZiG 138,020.00","","","Not tested","Check the treatment explanation and both currency legs."],
+    ["C3","Below 50%: USD sales 20,000; ZiG sales 1,072,000; rate 26.80; USD expenses 8,000; ZiG expenses 536,000.","Currency of trade (<50% USD)","","","Annual total: USD 3,090.00; ZiG 138,020.00","","","Not tested","Check the two currencies remain separate."],
+    ["C4","Quarter schedule using C1 figures; run QPD1, QPD2, QPD3 and QPD4.","Cumulative targets 10%, 35%, 65%, 100%","","","Q1 515 / 13,802; Q2 1,802.50 / 48,307; Q3 3,347.50 / 89,713; Q4 5,150 / 138,020","","","Not tested","Amounts shown as USD / ZiG cumulative targets."],
+    ["C5","Payment record using C1 case: dated USD payment 1,000; reference STUDY-PRN-001.","Payment listed separately from calculated obligation","","","Remaining QPD3 USD balance: 2,347.50","","","Not tested","Use fictional reference only; do not use any real PRN."],
+    ["C6","Zero-income case: USD sales 0; ZiG sales 0; no credits or payments.","No taxable profit / no tax due","","","Tax due: USD 0.00; ZiG 0.00","","","Not tested","Confirm zero-income logic does not produce a positive tax result."],
+]
+cases.get_range("A4:J9").values = case_rows
+cases.get_range("A4:J9").format.wrap_text = True
+cases.get_range("A4:J9").format.row_height = 64
+cases.get_range("I4:I9").data_validation = {"rule":{"type":"list","values":["Not tested","Pass","Difference found","Not applicable"]}}
+cases.get_range("E4:E9").data_validation = {"rule":{"type":"list","values":["Yes","No","Not checked"]}}
+for c,w in {"A":8,"B":46,"C":28,"D":28,"E":16,"F":37,"G":32,"H":20,"I":20,"J":42}.items():
+    cases.get_range(f"{c}:{c}").format.column_width = w
+cases.freeze_panes.freeze_rows(3)
+
+# ---------- Form Codebook ----------
+code = wb.worksheets.add("Codebook")
+code.get_range("A1:C1").values = [["Form item / field","Coding","Analysis use"]]
+code.get_range("A1:C1").format = {"fill":"#18324B","font":{"bold":True,"color":"#FFFFFF"}}
+code_rows = [
+    ["Q10 difficulty grid","1=Never; 2=Rarely; 3=Sometimes; 4=Often; 5=Very often","Describe recurring QPD pain points; higher means more frequent difficulty."],
+    ["Task completion","Yes / No","Count task completion rates; do not score as a tax knowledge test."],
+    ["Q15–Q18 comprehension","1=correct; 0=incorrect","Report percentage correct for each item; total is descriptive only."],
+    ["SUS items 1,3,5,7,9","Response 1–5; adjusted value = response minus 1","Positive SUS statements."],
+    ["SUS items 2,4,6,8,10","Response 1–5; adjusted value = 5 minus response","Negative SUS statements."],
+    ["SUS Score","Sum of adjusted 10 items × 2.5","Range 0–100."],
+    ["AQ1–AQ6","1=Strongly disagree … 5=Strongly agree","Report distributions, means and percentage selecting 4 or 5."],
+    ["Open-ended responses","Keep text as written; remove any accidental identifying details before analysis","Group into themes such as clarity, usefulness, control support, difficulty and suggested improvements."],
+    ["Missing answers","Leave blank; do not change blank to 0","Report valid n for each item where there are missing responses."],
+]
+code.get_range(f"A2:C{1+len(code_rows)}").values = code_rows
+code.get_range(f"A2:C{1+len(code_rows)}").format.wrap_text = True
+code.get_range("A:A").format.column_width = 28
+code.get_range("B:B").format.column_width = 48
+code.get_range("C:C").format.column_width = 70
+
+# General style all sheets
+for sh in [readme, resp, analysis, cases, code]:
+    sh.get_range("A1:AT60").format.font = {"name":"Aptos","size":9,"color":"#26323C"}
+
+# Ensure headers remain styled after general font set on main rows
+resp.get_range("A1:AT1").format = {"fill":"#18324B","font":{"bold":True,"color":"#FFFFFF","size":9},"wrap_text":True,"horizontal_alignment":"center","vertical_alignment":"center"}
+analysis.get_range("A1:D1").format = {"fill":"#18324B","font":{"bold":True,"color":"#FFFFFF","size":15},"horizontal_alignment":"center"}
+cases.get_range("A1:J1").format = {"fill":"#18324B","font":{"bold":True,"color":"#FFFFFF","size":14},"horizontal_alignment":"center"}
+cases.get_range("A3:J3").format = {"fill":"#236477","font":{"bold":True,"color":"#FFFFFF"},"wrap_text":True,"horizontal_alignment":"center"}
+code.get_range("A1:C1").format = {"fill":"#18324B","font":{"bold":True,"color":"#FFFFFF"}}
+
+# Inspect key ranges
+print(wb.inspect({"kind":"table","range":"Responses!A1:AR4","include":"values,formulas","table_max_rows":4,"table_max_cols":44}).ndjson[:6000])
+print(wb.inspect({"kind":"table","range":"Analysis!A3:C33","include":"values,formulas","table_max_rows":32,"table_max_cols":3}).ndjson[:5000])
+print(wb.inspect({"kind":"table","range":"Case Checks!A3:J9","include":"values,formulas","table_max_rows":8,"table_max_cols":10}).ndjson[:5000])
+
+STDOUT/STDERR
+{"kind":"table","sheet":"Responses","address":"A1:AR4","rows":4,"cols":44,"values":[["Respondent ID","Role","Years Experience","Qualification","QPD Preparation Method","Currency Profile","Difficulty: Income Estimate","Difficulty: Currency Treatment","Difficulty: Quarterly Schedule","Difficulty: Payment Tracking","Difficulty: Estimate Revisions","Difficulty: Working Papers","Task: Study Session","Task: Create Business","Task: Enter Figures","Task: Run QPD","Task: Understand Currency","Task: Review Schedule","Task: Record Payment","Task: Review Report","Q15 Correct (1/0)","Q16 Correct (1/0)","Q17 Correct (1/0)","Q18 Correct (1/0)","SUS 1","SUS 2","SUS 3","SUS 4","SUS 5","SUS 6","SUS 7","SUS 8","SUS 9","SUS 10","AQ1","AQ2","AQ3","AQ4","AQ5","AQ6","SUS Score","Comprehension /4","Tasks Completed /8","AQ Mean"],[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"","","",""],[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"","","",""],[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"","","",""]]}
+{"kind":"table","sheet":"Analysis","address":"A3:C33","rows":31,"cols":3,"values":[["Indicator","Result",null],["Valid respondents entered",0,null],["Mean SUS score","",null],["Median SUS score","",null],["Lowest SUS score",0,null],["Highest SUS score",0,null],["Mean accounting-information rating","",null],[null,null,null],["Task completion","Number completed","% of respondents"],["Study Mode session",0,""],["Create business profile",0,""],["Enter figures",0,""],["Run QPD calculation",0,""],["Understand currency explanation",0,""],["Review QPD schedule",0,""],["Record fictional payment",0,""],["Review working paper/report",0,""],[null,null,null],["Comprehension question","Correct responses","% correct"],["Q15 Currency treatment",0,""],["Q16 QPD 3 cumulative target",0,""],["Q17 Payment already made",0,""],["Q18 Twelve C/ZIMRA submission",0,""],[null,null,null],["Accounting information rating","Mean rating","% Agree / Strongly agree"],["AQ1 Currency explanation","",""],["AQ2 Result clarity","",""],["AQ3 QPD schedule clarity","",""],["AQ4 Payment distinction","",""],["AQ5 Working paper usefulness","",""],["AQ6 Overall usefulness","",""]]}
+{"kind":"table","sheet":"Case Checks","address":"A3:J9","rows":7,"cols":10,"values":[["ID","Check / inputs summary","Expected treatment","Twelve C treatment","Treatment match?","Expected key result","Twelve C key result","Variance / difference","Observed status","Research notes"],["C1","Boundary case: USD sales 40,000; ZiG sales 1,072,000; rate 26.80; USD expenses 20,000; ZiG expenses 536,000; 2026 QPD3.","Currency of trade (exactly 50% USD)","","","QPD3 cumulative: USD 3,347.50; ZiG 89,713.00","","","Not tested","Main participant scenario; no previous confirmed payments or credits."],["C2","Above 50%: USD sales 60,000; ZiG sales 536,000; rate 26.80; USD expenses 20,000; ZiG expenses 536,000.","50:50 basis (>50% USD)","","","Annual total: USD 5,150.00; ZiG 138,020.00","","","Not tested","Check the treatment explanation and both currency legs."],["C3","Below 50%: USD sales 20,000; ZiG sales 1,072,000; rate 26.80; USD expenses 8,000; ZiG expenses 536,000.","Currency of trade (<50% USD)","","","Annual total: USD 3,090.00; ZiG 138,020.00","","","Not tested","Check the two currencies remain separate."],["C4","Quarter schedule using C1 figures; run QPD1, QPD2, QPD3 and QPD4.","Cumulative targets 10%, 35%, 65%, 100%","","","Q1 515 / 13,802; Q2 1,802.50 / 48,307; Q3 3,347.50 / 89,713; Q4 5,150 / 138,020","","","Not tested","Amounts shown as USD / ZiG cumulative targets."],["C5","Payment record using C1 case: dated USD payment 1,000; reference STUDY-PRN-001.","Payment listed separately from calculated obligation","","","Remaining QPD3 USD balance: 2,347.50","","","Not tested","Use fictional reference only; do not use any real PRN."],["C6","Zero-income case: USD sales 0; ZiG sales 0; no credits or payments.","No taxable profit / no tax due","","","Tax due: USD 0.00; ZiG 0.00","","","Not tested","Confirm zero-income logic does not produce a positive tax result."]]}
+
+len(headers), list(enumerate(headers, start=1))[-10:]
+
+Result
+(47,
+ [(38, 'AQ4'),
+  (39, 'AQ5'),
+  (40, 'AQ6'),
+  (41, 'SUS Score'),
+  (42, 'Comprehension /4'),
+  (43, 'Tasks Completed /8'),
+  (44, 'AQ Mean'),
+  (45, 'Most Useful Feature'),
+  (46, 'Most Confusing Step'),
+  (47, 'Suggested Improvement')])
+# Patch the workbook before export: complete the three qualitative columns and avoid zero-valued summary statistics on an empty dataset.
+resp.get_range("A1:AU1").format = {
+    "fill": "#18324B",
+    "font": {"bold": True, "color": "#FFFFFF", "size": 9},
+    "wrap_text": True,
+    "horizontal_alignment": "center",
+    "vertical_alignment": "center",
+}
+resp.get_range("A2:AU51").format.wrap_text = True
+resp.get_range("AU:AU").format.column_width = 32
+
+for row in range(2,52):
+    analysis  # keep reference alive; row formulas already seeded
+    analysis.get_range("B7").formulas = [['=IF(COUNT(Responses!AO2:AO51)=0,"",MIN(Responses!AO2:AO51))']]
+    analysis.get_range("B8").formulas = [['=IF(COUNT(Responses!AO2:AO51)=0,"",MAX(Responses!AO2:AO51))']]
+
+# Add explicit helper labels for formula columns and the qualitative response columns.
+resp.get_range("AO1:AU1").values = [[
+    "SUS Score (auto)","Comprehension /4 (auto)","Tasks Completed /8 (auto)","AQ Mean (auto)",
+    "Most Useful Feature","Most Confusing Step","Suggested Improvement"
+]]
+resp.get_range("AO1:AU1").format = {
+    "fill": "#236477",
+    "font": {"bold": True, "color": "#FFFFFF", "size": 9},
+    "wrap_text": True,
+    "horizontal_alignment": "center",
+    "vertical_alignment": "center",
+}
+resp.get_range("AS:AU").format.column_width = 32
+
+# Test formulas with a synthetic complete response, inspect, then clear the test row.
+resp.get_range("A2").values = [["TEST_ONLY"]]
+resp.get_range("M2:T2").values = [["Yes","Yes","Yes","Yes","Yes","Yes","Yes","Yes"]]
+resp.get_range("U2:X2").values = [[1,1,1,1]]
+resp.get_range("Y2:AN2").values = [[5,1,5,1,5,1,5,1,5,1,5,5,5,5,5,5]]
+test = wb.inspect({"kind":"table","range":"Responses!AO1:AR2","include":"values,formulas","table_max_rows":2,"table_max_cols":4})
+print(test.ndjson)
+# Clear synthetic values only. Keep formulas.
+resp.get_range("A2:AN2").clear({"contents": True})
+resp.get_range("AS2:AU2").clear({"contents": True})
+# Export workbook.
+SpreadsheetFile.export_xlsx(wb).save("/mnt/data/Twelve_C_Research_Data_Analysis.xlsx")
+print("saved /mnt/data/Twelve_C_Research_Data_Analysis.xlsx")
+
+STDOUT/STDERR
+{"kind":"table","sheet":"Responses","address":"AO1:AR2","rows":2,"cols":4,"values":[["SUS Score (auto)","Comprehension /4 (auto)","Tasks Completed /8 (auto)","AQ Mean (auto)"],[100,4,8,5]]}
+saved /mnt/data/Twelve_C_Research_Data_Analysis.xlsx
+
+# Final verification: key ranges, formula-error scan, and a visual preview of the analysis sheet.
+print(wb.inspect({
+    "kind":"table",
+    "range":"Responses!AO1:AU4",
+    "include":"values,formulas",
+    "table_max_rows":4,
+    "table_max_cols":7
+}).ndjson)
+print(wb.inspect({
+    "kind":"match",
+    "search_term":"#REF!|#DIV/0!|#VALUE!|#NAME\\?|#N/A",
+    "options":{"use_regex":True,"max_results":100},
+    "summary":"formula error scan"
+}).ndjson)
+preview = wb.render({"sheet_name":"Analysis","range":"A1:C38","scale":1.3})
+preview.save("/mnt/data/analysis_preview.png")
+
+STDOUT/STDERR
+{"kind":"table","sheet":"Responses","address":"AO1:AU4","rows":4,"cols":7,"values":[["SUS Score (auto)","Comprehension /4 (auto)","Tasks Completed /8 (auto)","AQ Mean (auto)","Most Useful Feature","Most Confusing Step","Suggested Improvement"],["","","","",null,null,null],["","","","",null,null,null],["","","","",null,null,null]]}
+{"kind":"notice","message":"Cell search matched 0 entries."}
+
+Created and verified Twelve C research workbook formulas and formatting
+print(wb.inspect({"kind":"table","range":"Analysis!A1:D3","include":"values,formulas","table_max_rows":3,"table_max_cols":4}).ndjson)
+
+STDOUT/STDERR
+{"kind":"table","sheet":"Analysis","address":"A1:D3","rows":3,"cols":4,"values":[["SUMMARY OF QUESTIONNAIRE RESULTS",null,null,null],[null,null,null,null],["Indicator","Result",null,null]]}
+
+# Improve preview contrast with dark text on pale header bands, and make the title visibly distinct.
+analysis.get_range("A1:D1").format = {
+    "fill": "#DCE8EF",
+    "font": {"bold": True, "color": "#18324B", "size": 15},
+    "horizontal_alignment": "center",
+    "vertical_alignment": "center",
+}
+analysis.get_range("A1").values = [["SUMMARY OF QUESTIONNAIRE RESULTS"]]
+analysis.get_range("A1:D1").format.row_height = 30
+for header_range in ["A3:B3","A11:C11","A21:C21","A27:C27"]:
+    wb.worksheets.get_item("Analysis").get_range(header_range).format = {
+        "fill": "#DCE8EF",
+        "font": {"bold": True, "color": "#18324B", "size": 9},
+        "wrap_text": True,
+        "vertical_alignment": "center",
+    }
+resp.get_range("A1:AU1").format = {
+    "fill": "#DCE8EF",
+    "font": {"bold": True, "color": "#18324B", "size": 9},
+    "wrap_text": True,
+    "horizontal_alignment": "center",
+    "vertical_alignment": "center",
+}
+cases.get_range("A1:J1").format = {
+    "fill": "#DCE8EF",
+    "font": {"bold": True, "color": "#18324B", "size": 14},
+    "horizontal_alignment": "center",
+}
+cases.get_range("A3:J3").format = {
+    "fill": "#DCE8EF",
+    "font": {"bold": True, "color": "#18324B"},
+    "wrap_text": True,
+    "horizontal_alignment": "center",
+}
+code.get_range("A1:C1").format = {"fill":"#DCE8EF","font":{"bold":True,"color":"#18324B"}}
+readme.get_range("A1:F1").format = {"fill":"#DCE8EF","font":{"bold":True,"color":"#18324B","size":16},"horizontal_alignment":"center","vertical_alignment":"center"}
+readme.get_range("A12:F12").format = {"fill":"#DCE8EF","font":{"bold":True,"color":"#18324B"}}
+SpreadsheetFile.export_xlsx(wb).save("/mnt/data/Twelve_C_Research_Data_Analysis.xlsx")
+preview = wb.render({"sheet_name":"Analysis","range":"A1:C38","scale":1.3})
+preview.save("/mnt/data/analysis_preview.png")
+
+Improved questionnaire workbook styling and fixed spreadsheet title visibility
+analysis.unmerge_cells("A1:D1")
+analysis.get_range("A1").values = [["SUMMARY OF QUESTIONNAIRE RESULTS"]]
+analysis.get_range("A1:D1").format = {
+    "fill": "#DCE8EF",
+    "font": {"bold": True, "color": "#18324B", "size": 15},
+    "horizontal_alignment": "left",
+    "vertical_alignment": "center",
+}
+analysis.get_range("A1:D1").format.row_height = 30
+SpreadsheetFile.export_xlsx(wb).save("/mnt/data/Twelve_C_Research_Data_Analysis.xlsx")
+preview = wb.render({"sheet_name":"Analysis","range":"A1:C38","scale":1.3})
+preview.save("/mnt/data/analysis_preview.png")
+
+Updated worksheet title formatting
+Updated fieldwork pack numbering and verified DOCX page montage images
+Done, bro. We've now got the Twelve C research fieldwork pack, built around the simpler accounting-focused research design we agreed on.
+1. Your documents
+Fieldwork pack
+Complete
+12-page editable Word document
+
+Contains the exact Google Forms questions, participant information and consent, eligibility screening, SUS questionnaire, fictional case exercise, researcher scoring guide and six system checks.
+
+Download the Word fieldwork pack⁠
+
+View the PDF version⁠
+Research data and analysis workbook
+Formulas tested
+Five worksheets: Read Me, Responses, Analysis, Case Checks and Codebook.
+
+Automatically calculates SUS scores, task-completion percentages, comprehension scores and accounting-information ratings.
+
+Download the Excel workbook⁠
+2. The exact research process
+1. Recruit approximately 20–25 eligible respondents in Bulawayo.
+2. They complete the consent and background questions.
+3. They watch the same Twelve C tutorial video.
+4. They complete the fictional Mthunzi Office Supplies QPD exercise in Study Mode.
+5. They complete the Google Forms evaluation.
+6. You analyse the responses and compare Twelve C's calculation outputs with your own prepared workings.
+No compulsory outside reviewers. No paid research services. No complicated statistical modelling.
+3. Important before we distribute it
+Three things need to happen first.
+
+First: Build the actual Google Form from the Word document. The document is ready for copying into Google Forms, but I haven't created a live form inside your Google account.
+
+Second: Run the fictional case in Study Mode yourself. The expected figures are calculated from the stated assumptions and Twelve C's 2026 calculation logic, but I have not executed a live end-to-end calculation in the deployed application. Check that the displayed outputs agree before participants use it.
+
+Third: The example uses the 2026 tax-year rules and an assumed exchange rate of 26.80 purely for demonstration. ZIMRA confirms the 2026 QPD percentages and the distinction between ITF 12B and ITF 12C. zimra.co.zw+3
+ Before fieldwork in 2027, check the new applicable notices and whether Twelve C supports that tax year. Do not present the example exchange rate as an official rate.
+
+Also obtain the required departmental approval before inviting respondents.
+My recommendation for the next stage: Let's prepare the official 5–7-minute Twelve C video narration and recording script, using exactly the same Mthunzi Office Supplies figures in the questionnaire. That way the video, practical exercise and research findings all connect.
+Twelve_C_CAC4006_Fieldwork_Pack.docxWordTwelve_C_CAC4006_Fieldwork_Pack.pdfPDFTwelve_C_Research_Data_Analysis.xlsxExcel
+lets create the video using tiny fish, and the audio must also be done by ai or u or any that works, and it will be using a navigation exactly like tiny fish
+Worked for 6m 15s
+Yes. The video should show the real Twelve C interface being operated step by step—like a TinyFish browser session—with a natural AI voice explaining each action. I’m checking which browser-navigation and media tools are actually available so I can build this around the real app rather than give you a script that doesn't match the screens.
+Assessed video creation options
+Searched AI video and text-to-speech tools
+Planned production tools, recording, and walkthrough construction
+Checked TinyFish wallet and found AI video and TTS tools
+Suggested HeyGen and Descript plugins
+Finalized exact inputs
+Listed mounted fieldwork files and extracted pack content
+I’ve recovered the exact case from our fieldwork pack, so I’ll keep the video and questionnaire consistent: Mthunzi Office Supplies (Pvt) Ltd — STUDY, 2026, QPD 3, exchange-rate assumption 26.80, with the equal 50:50 currency-income boundary case. The calculated reference totals are USD 5,150 and ZiG 138,020, with QPD 3 cumulative amounts of USD 3,347.50 and ZiG 89,713 before any payment is recorded. I’m going to use those same figures in the live navigation.
+Opened Run Web Automation
+Started web automation
+The live TinyFish session has started with the fish cursor. It is now following the exact Mthunzi case in the anonymous study area. I’m checking each screen/result against the figures from the fieldwork pack before treating this as the recording run.
+Prepared the walkthrough
+Waited for and continued the web automation task
+Bro, we have completed the first proper live walkthrough using TinyFish. And importantly, it used the fish cursor to navigate the actual Twelve C application, not a mock-up.
+TinyFish navigation test
+Completed
+33 steps
+259 seconds · Anonymous Study Mode · Fictional business
+
+Open the TinyFish walkthrough
+Results successfully verified
+Item	Result
+Annual USD tax + AIDS levy	$5,150
+Annual ZiG tax + AIDS levy	ZiG 138,020
+QPD 3 USD amount	$3,347.50
+QPD 3 ZiG amount	ZiG 89,713
+Fictional USD payment recorded	$1,000
+Remaining USD balance	$2,347.50
+Matched the fieldwork example
+1. How we're going to produce the video
+I recommend this exact setup:
+TinyFish — actual navigation
+
+The fish cursor moves through the real application, enters information, opens calculations and records the fictional payment.
+HeyGen — AI narrator
+
+Generates a natural professional voiceover from our script. No need for you to record your own voice.
+Descript — final editing
+
+Combines the screen recording and narration, adds subtitles, trims pauses and produces the finished video.
+OBS Studio — screen capture
+
+Captures the actual TinyFish navigation so we have real application footage rather than an AI-generated imitation.
+One distinction: the successful TinyFish run is a verified navigation session, not yet an exported MP4 recording. We'll capture the next run with OBS while TinyFish operates the application.
+2. The video structure
+I recommend approximately six minutes, with a professional but natural Southern African English narrator.
+Twelve C — Complete Practical Walkthrough
+nastrum.com
+Time	Scene
+00:00–00:30	Twelve C introduction
+00:30–01:00	Entering Study Mode
+01:00–01:40	Creating Mthunzi Office Supplies
+01:40–02:50	Entering income and expenses
+02:50–04:00	Running and understanding the QPD calculation
+04:00–04:50	Reviewing the 65% QPD schedule
+04:50–05:30	Recording the fictional payment
+05:30–06:00	Working papers and conclusion
+3. The AI narration script
+I've drafted the narration to follow the actual navigation and the tested figures. This is the voiceover text—not a claim that the audio has already been generated.
+Twelve C — Complete Practical Walkthrough
+Voice direction: Professional, warm, confident Southern African English. Moderate pace. Clear pronunciation of accounting and tax terms. No exaggerated advertising tone. No background music competing with the narration.
+Scene 1 — Introduction
+Welcome to Twelve C.
+
+Twelve C is an accounting information system designed to support the preparation and monitoring of Quarterly Payment Date tax obligations in Zimbabwe.
+
+In this demonstration, we will use a fictional company to show how to create a business profile, enter financial information, calculate provisional tax and record a payment.
+
+Please note that all figures used in this demonstration are fictional. Twelve C provides calculation and working-paper support; it does not submit tax returns or make payments to ZIMRA.
+Scene 2 — Entering Study Mode
+We begin by opening Twelve C.
+
+For this demonstration, we will use the Research Study Mode. This allows us to access the application without creating a normal registered user account.
+
+We can now open the dashboard and begin working with our fictional business.
+Scene 3 — Creating the business
+Our fictional business is Mthunzi Office Supplies Proprietary Limited.
+
+We select the ordinary company classification, standard QPD treatment and confirm that the business is registered with, or has applied for registration with, ZIMRA.
+
+For demonstration purposes, we set the exchange rate to 26.80 Zimbabwe Gold per United States dollar.
+
+We can now proceed to the QPD calculation.
+Scene 4 — Entering financial information
+Our example uses the 2026 tax year and the third quarterly payment date.
+
+The company has estimated annual sales of forty thousand United States dollars and one million seventy-two thousand Zimbabwe Gold.
+
+Its cost of sales amounts to sixteen thousand United States dollars and four hundred twenty-eight thousand eight hundred Zimbabwe Gold.
+
+Salaries amount to four thousand United States dollars and one hundred seven thousand two hundred Zimbabwe Gold.
+
+There are no additional expenses, assessed losses or tax credits in this example.
+
+The information is entered in the currency in which it was earned or incurred.
+Scene 5 — Understanding the calculation
+Once the information has been entered, we calculate the QPD obligation.
+
+The United States dollar sales represent exactly fifty percent of the total estimated income when both currencies are expressed using the demonstration exchange rate.
+
+Under the 2026 example's currency-treatment rule, the fifty-percent-or-less case uses the currency-of-trade treatment.
+
+The company therefore has taxable profit of twenty thousand United States dollars and five hundred thirty-six thousand Zimbabwe Gold.
+
+At the standard twenty-five percent company tax rate, income tax amounts to five thousand United States dollars and one hundred thirty-four thousand Zimbabwe Gold.
+
+The three percent AIDS levy adds one hundred and fifty United States dollars and four thousand and twenty Zimbabwe Gold.
+
+This produces estimated annual tax, inclusive of the AIDS levy, of five thousand one hundred and fifty United States dollars and one hundred thirty-eight thousand and twenty Zimbabwe Gold.
+Scene 6 — Understanding the QPD schedule
+Next, we examine the quarterly payment schedule.
+
+The standard 2026 instalments are ten percent, twenty-five percent, thirty percent and thirty-five percent.
+
+These produce cumulative targets of ten percent, thirty-five percent, sixty-five percent and one hundred percent.
+
+For the third quarter, the cumulative target is sixty-five percent.
+
+Before recording any previous payments, the third-quarter amounts in our example are three thousand three hundred and forty-seven dollars and fifty cents, and eighty-nine thousand seven hundred and thirteen Zimbabwe Gold.
+
+This is the calculated obligation for the example, not evidence that a payment has been made.
+Scene 7 — Recording a payment
+We now move to payment tracking.
+
+For demonstration purposes, we record a fictional payment of one thousand United States dollars.
+
+We enter the payment date and the fictional reference STUDY-PRN-001.
+
+The payment is displayed in the payment ledger, allowing the user to distinguish the amount recorded as paid from the amount calculated as due.
+
+After recording the one thousand dollar payment, the remaining United States dollar balance is two thousand three hundred and forty-seven dollars and fifty cents.
+
+This illustrates how payment records support the reconciliation of QPD obligations.
+Scene 8 — Conclusion
+We have now completed our practical example using Twelve C.
+
+We created a business profile, entered financial information, calculated the provisional tax obligation, reviewed the quarterly schedule and recorded a fictional payment.
+
+Twelve C is intended to support more structured tax calculations, payment monitoring and the preparation of supporting accounting working papers.
+
+Always verify applicable legislation and ZIMRA requirements before using calculated amounts for actual tax compliance.
+
+Thank you for watching. Welcome to Twelve C.
+4. What I need from you now
+The video-production tools need to be connected before I can generate the AI voice and assemble the actual recording.
+Connect these two tools
+- HeyGen — AI voiceover generation.
+- Descript — editing, subtitles and final video export.
+The connection suggestions should be visible above. Open each one and complete its connection.
+Once they are connected, we'll generate the narration first, then run TinyFish again with the fish cursor while OBS records the actual navigation.
+
+The target is one polished 1080p Twelve C tutorial with real application footage, AI narration, subtitles and the exact same figures used in your NUST research exercise.
+i have connected the heygen and descript now cook
+Worked for 10m 55s
+I’ll turn the walkthrough into a narrated training video: first I’m checking the connected HeyGen and Descript actions, then I’ll generate the narration and assemble it with the real Twelve C screen recording. One important point: the TinyFish session we ran was verified, but it was not an MP4 screen recording, so I’ll check what source media is available before claiming the video is finished.
+Assessed video creation and built a rough version
+Checked HeyGen plugin availability and connection status
+Checked for available source recording files
+Descript is connected and available. The connection check is still reporting HeyGen as not installed, even though you’ve completed the connection steps, so its voice tools aren’t available in this session yet. I’m proceeding with Descript’s own AI editing/narration route rather than pretending HeyGen has generated anything. I also confirmed there is no screen-recording file attached here; the earlier TinyFish run itself cannot be imported as an MP4.
+Structured the narration
+Created Descript project and awaited media import
+The Descript project is now created. I’m building the narration track around the verified Mthunzi Office Supplies study example, including the 50% currency split, QPD 3 cumulative target, and the fictional USD 1,000 payment. I’m keeping the real TinyFish navigation as the visual source rather than making up screens.
+Waited for job completion
+The Descript editor is now working on the narration draft. Its first status is still “Loading skill”, so I’m waiting on that same editing job rather than creating duplicate projects.
+Waited for Descript job completion
+The editing request is still running, but Descript has not advanced past its “Loading skill” status in the last checks. I’m giving that same job a longer wait; I won’t start another overlapping edit that could duplicate or corrupt the project.
+Waited for Descript job and scene layout completion
+Descript hit an account limit: the AI editor stopped with “Insufficient AI credits” after partially changing the project. I’m checking exactly what was saved so I can distinguish a usable draft from an incomplete one.
+Inspected project compositions and audio changes
+sum([20.64,20.4,26.16,24.48,29.76,32.64,29.28,34.32,33.44,30.08])
+
+Result
+281.2
+Calculated total narration duration
+Exported video composition transcript
+Opened Descript
+Published Descript video composition and waited for completion
+Clarifying the draft
+Searched the web
+Bro, we've got a video exported. Descript successfully created and published a 4-minute-41-second narrated draft for Twelve C.
+MP4 export successful
+Twelve C — Practical QPD Walkthrough
+04:41
+Narrated video composition · 10 audio segments · 1080p export requested
+  Watch video Open editable Descript project
+Download MP4
+
+Download link expires 11 December 2026, approximately 15:12 Harare time.
+What is included: the narration covers Study Mode, business setup, entering the sample figures, the QPD calculation, instalment schedule, fictional payment and final reconciliation. The transcript is saved in Descript.
+
+What is not finished: the video does not yet contain the actual live Twelve C navigation with the TinyFish fish cursor. We have a narrated visual draft, not the full screen-recorded demonstration. The TinyFish run we completed earlier was a browser session, not a recording.
+
+Descript also ran out of AI credits while editing, although it saved enough material to publish this draft. Its native audio segments were generated; HeyGen was not available to the connected tools during this session.
+
+My recommendation: keep this as the narration draft. The next production step is to capture a fresh TinyFish run with OBS, then insert that real footage into this Descript project. That's how we get the exact fish-cursor walkthrough you originally asked for, rather than pretending generated visuals are the actual application.
+
+Context window full

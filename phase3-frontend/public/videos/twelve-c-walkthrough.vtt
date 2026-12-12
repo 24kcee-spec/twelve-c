@@ -1,0 +1,116 @@
+WEBVTT
+
+1
+00:00:00.150 --> 00:00:05.550
+TWELVE C  ·  CAC 4006 PRACTICAL WALKTHROUGH
+Fictional 2026 QPD Estimation & Payment Reconciliation Guide (Tasks 1-8)
+
+2
+00:00:05.550 --> 00:00:13.730
+TASK 1 OF 8  ·  OPEN STUDY MODE
+Open https://twelve-c.vercel.app/study to start an anonymous research session
+
+3
+00:00:13.730 --> 00:00:21.250
+TASK 2 OF 8  ·  ADD FICTIONAL BUSINESS
+Add business: Mthunzi Office Supplies (Pvt) Ltd — STUDY (fictional data only)
+
+4
+00:00:21.250 --> 00:00:31.250
+TASK 2 OF 8  ·  TAXPAYER PROFILE & DEFAULT RATE
+Confirm Company (25%). Standard QPD. ZIMRA Registered = Yes. Rate = 26.80 ZiG/USD
+
+5
+00:00:31.250 --> 00:00:34.330
+TASK 2 OF 8  ·  SAVE BUSINESS PROFILE
+Click Add business to save the fictional company to your Study Mode dashboard
+
+6
+00:00:34.330 --> 00:00:40.850
+TASK 3 OF 8  ·  CREATE NEW QPD CALCULATION
+Open New QPD · Select Tax Year 2026 and Quarter QPD 3 (Rate: 26.80 ZiG/USD)
+
+7
+00:00:40.850 --> 00:00:46.850
+TASK 4 OF 8  ·  ENTER ANNUALISED SALES
+Enter annualised Sales: USD 40.000.00 | ZiG 1.072.000.00
+
+8
+00:00:46.850 --> 00:00:51.650
+TASK 4 OF 8  ·  ENTER COST OF SALES
+Enter annualised Cost of sales: USD 16.000.00 | ZiG 428.800.00
+
+9
+00:00:51.650 --> 00:00:55.550
+TASK 4 OF 8  ·  ENTER SALARIES
+Enter annualised Salaries: USD 4.000.00 | ZiG 107.200.00
+
+10
+00:00:55.550 --> 00:00:59.010
+TASK 4 OF 8  ·  ZERO ADJUSTMENTS & CREDITS
+Keep Other expenses. Capital allowances. Assessed losses & Credits at 0.00
+
+11
+00:00:59.010 --> 00:01:07.350
+TASK 5 OF 8  ·  RUN QPD CALCULATION
+Click Calculate QPD — ZiG 1.072.000 / 26.80 = USD 40.000.00 equivalent
+
+12
+00:01:07.350 --> 00:01:17.510
+TASK 5 OF 8  ·  CURRENCY TREATMENT (50% BOUNDARY)
+50.0% USD share (50% or less) -> Currency of Trade: USD & ZiG legs stay separate
+
+13
+00:01:17.510 --> 00:01:29.050
+TASK 5 OF 8  ·  W1 TAXABLE PROFIT
+Separate taxable profit: USD 20.000.00 | ZiG 536.000.00 (no cross-netting)
+
+14
+00:01:29.050 --> 00:01:37.050
+TASK 5 OF 8  ·  INCOME TAX AT 25%
+Company income tax (25%): USD 5.000.00 | ZiG 134.000.00
+
+15
+00:01:37.050 --> 00:01:44.050
+TASK 5 OF 8  ·  AIDS LEVY AT 3%
+AIDS levy (3% of income tax): USD 150.00 | ZiG 4.020.00
+
+16
+00:01:44.050 --> 00:01:51.010
+TASK 5 OF 8  ·  TOTAL ESTIMATED ANNUAL TAX
+Annual tax incl. AIDS levy: USD 5.150.00 | ZiG 138.020.00
+
+17
+00:01:51.010 --> 00:02:03.250
+TASK 5 OF 8  ·  W3 QUARTERLY SCHEDULE
+Instalments: 10%. 25%. 30%. 35% | Cumulative targets: 10%. 35%. 65%. 100%
+
+18
+00:02:03.250 --> 00:02:13.010
+TASK 5 OF 8  ·  QPD 3 CUMULATIVE TARGET (65%)
+QPD 3 cumulative target before payments: USD 3.347.50 | ZiG 89.713.00
+
+19
+00:02:13.010 --> 00:02:25.250
+TASK 6 OF 8  ·  RECORD FICTIONAL PAYMENT
+Open Payment Ledger · Date: 25 Sep 2026 · USD 1.000.00 · Ref: STUDY-PRN-001
+
+20
+00:02:25.250 --> 00:02:35.510
+TASK 7 OF 8  ·  VERIFY LEDGER & REMAINING BALANCE
+Paid: USD 1.000.00 · Remaining QPD 3 balance: USD 2.347.50 | ZiG 89.713.00
+
+21
+00:02:35.510 --> 00:02:49.500
+TASK 7 OF 8  ·  W4 TaRMS WORKING PAPER & SCOPE
+Review W4 working paper — Twelve C prepares estimates only (does not file or pay ZIMRA)
+
+22
+00:02:49.500 --> 00:02:54.500
+TASK 7 OF 8  ·  RECONCILIATION & HISTORY TRAIL
+Inspect Reconciliation & History tabs — calculated target vs recorded payment
+
+23
+00:02:54.500 --> 00:02:59.950
+TASK 8 OF 8  ·  COMPLETE THE EVALUATION
+Return to the Google Form now and answer all evaluation questions (fictional case)
