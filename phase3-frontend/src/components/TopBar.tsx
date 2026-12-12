@@ -1,18 +1,13 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { useTheme, Theme } from "@/lib/theme-context";
 import { api } from "@/lib/api";
 import { cacheKeys, readCache, subscribeCacheKey } from "@/lib/workspaceCache";
-import {
-  extractBusinessId,
-  isDashboardArea,
-  isRouteActive,
-  normalizeBusinessView,
-} from "@/lib/navigation";
+import { extractBusinessId } from "@/lib/navigation";
 import { Business } from "@/lib/types";
 import {
   ChevronDown,
@@ -22,7 +17,7 @@ import {
   DropdownLabel,
   Logo,
 } from "@/components/ui";
-import { NavigationDrawer, NavigationMenuButton } from "@/components/NavigationDrawer";
+import { PlatformMenu } from "@/components/PlatformMenu";
 import { CommandPalette, SearchIcon } from "@/components/CommandPalette";
 
 function initials(email: string): string {
@@ -35,25 +30,6 @@ function GearIcon() {
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="3.2" />
       <path d="M19.4 13.5c.1-.5.1-1 0-1.5l1.6-1.2-1.6-2.8-1.9.6a6.9 6.9 0 0 0-1.3-.75L15.8 5h-3.2l-.4 2.15c-.47.18-.9.43-1.3.75l-1.9-.6-1.6 2.8 1.6 1.2c-.1.5-.1 1 0 1.5l-1.6 1.2 1.6 2.8 1.9-.6c.4.32.83.57 1.3.75L12.6 19h3.2l.4-2.15c.47-.18.9-.43 1.3-.75l1.9.6 1.6-2.8-1.6-1.2Z" />
-    </svg>
-  );
-}
-
-function HelpIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M9.5 9a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 1.7-2.4 3.4" />
-      <circle cx="12" cy="16.5" r="0.6" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-function BookIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 5.5C4 4.7 4.7 4 5.5 4H12v16H5.5A1.5 1.5 0 0 1 4 18.5v-13Z" />
-      <path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H12v16h6.5a1.5 1.5 0 0 0 1.5-1.5v-13Z" />
     </svg>
   );
 }
@@ -174,24 +150,12 @@ function LogoutIcon() {
   );
 }
 
-function desktopTopNavClass(active: boolean) {
-  return `inline-flex h-16 items-center whitespace-nowrap border-b-2 px-1 text-sm font-medium transition-colors duration-150 ${
-    active
-      ? "border-seal text-ink"
-      : "border-transparent text-ink-soft hover:border-line hover:text-ink"
-  }`;
-}
-
 function TopBarInner() {
   const { user, logout } = useAuth();
   const isStudyGuest = user?.is_study_guest === true;
   const router = useRouter();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const activeBusinessView = normalizeBusinessView(searchParams.get("view"));
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   const [businesses, setBusinesses] = useState<Business[] | null>(
     () => api.peekBusinesses() ?? null
@@ -237,28 +201,27 @@ function TopBarInner() {
   }
 
   useEffect(() => {
-    setDrawerOpen(false);
     setPaletteOpen(false);
-  }, [pathname, searchParams]);
+  }, [pathname]);
 
   return (
     <>
       <header className="sticky top-0 z-40 border-x-0 border-t-0 border-b border-line bg-surface/95 backdrop-blur">
         <div className="h-[3px] bg-gradient-to-r from-seal via-[#9EC494] to-seal" />
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <div className="flex h-16 items-center justify-between gap-4 lg:gap-8">
-            <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-16 items-center justify-between gap-3 sm:gap-6">
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
               <Link href="/dashboard" aria-label="Twelve C dashboard" className="shrink-0 whitespace-nowrap">
                 <Logo />
               </Link>
-              <span aria-hidden="true" className="hidden h-5 w-px bg-line sm:block" />
+              <span aria-hidden="true" className="h-5 w-px shrink-0 bg-line" />
               <div className="hidden min-w-0 sm:block">
                 <Dropdown
                   align="left"
                   ariaLabel="Switch business"
                   trigger={({ open }) => (
                     <span
-                      className={`flex h-9 max-w-[14rem] items-center gap-1.5 rounded-md border px-2.5 text-sm transition duration-150 ${
+                      className={`flex h-10 max-w-[14rem] items-center gap-1.5 rounded-md border px-2.5 text-sm transition duration-150 ${
                         open
                           ? "border-seal bg-paper/70 text-ink"
                           : "border-transparent text-ink-soft hover:border-line hover:bg-paper/50 hover:text-ink"
@@ -297,44 +260,14 @@ function TopBarInner() {
                   <DropdownItem href="/dashboard">All businesses</DropdownItem>
                 </Dropdown>
               </div>
+              <PlatformMenu
+                pathname={pathname}
+                user={user}
+                businesses={businesses}
+                currentBusinessId={currentBusinessId}
+                onLogout={onLogout}
+              />
             </div>
-
-            <nav aria-label="Primary navigation" className="hidden items-center gap-6 lg:flex">
-              <Link
-                href="/dashboard"
-                aria-current={pathname === "/dashboard" ? "page" : undefined}
-                className={desktopTopNavClass(isDashboardArea(pathname))}
-              >
-                Dashboard
-              </Link>
-              <Dropdown
-                align="left"
-                ariaLabel="Help and guidance"
-                trigger={({ open }) => {
-                  const active = open || isRouteActive(pathname, "/tutorial") || isRouteActive(pathname, "/learn");
-                  return (
-                    <span className={`${desktopTopNavClass(active)} gap-1.5`}>
-                      Help &amp; guides
-                      <ChevronDown open={open} />
-                    </span>
-                  );
-                }}
-              >
-                <DropdownLabel>Guides &amp; reference</DropdownLabel>
-                <DropdownItem href="/tutorial">
-                  <span className="flex items-center gap-2.5">
-                    <HelpIcon />
-                    How Twelve C works
-                  </span>
-                </DropdownItem>
-                <DropdownItem href="/learn">
-                  <span className="flex items-center gap-2.5">
-                    <BookIcon />
-                    Zimbabwe tax guide
-                  </span>
-                </DropdownItem>
-              </Dropdown>
-            </nav>
 
             <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
               <button
@@ -349,13 +282,6 @@ function TopBarInner() {
                   Ctrl/⌘ K
                 </kbd>
               </button>
-
-              <NavigationMenuButton
-                buttonRef={menuButtonRef}
-                open={drawerOpen}
-                controlsId="workspace-navigation-drawer"
-                onClick={() => setDrawerOpen((o) => !o)}
-              />
 
               <Dropdown
                 align="right"
@@ -414,30 +340,13 @@ function TopBarInner() {
         )}
       </header>
 
-      <NavigationDrawer
-        id="workspace-navigation-drawer"
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        returnFocusRef={menuButtonRef}
-        pathname={pathname}
-        user={user}
-        businesses={businesses}
-        currentBusinessId={currentBusinessId}
-        activeBusinessView={activeBusinessView}
-        onLogout={onLogout}
-      />
-
       <CommandPalette
         open={paletteOpen}
-        onOpen={() => {
-          setDrawerOpen(false);
-          setPaletteOpen(true);
-        }}
+        onOpen={() => setPaletteOpen(true)}
         onClose={() => setPaletteOpen(false)}
         businesses={businesses}
         currentBusiness={currentBusiness}
         isStudyGuest={isStudyGuest}
-        disabledShortcuts={drawerOpen}
       />
     </>
   );
