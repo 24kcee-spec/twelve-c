@@ -47,7 +47,7 @@ const INPUTS = [
   {
     n: "05",
     title: "Confirmed payments",
-    detail: "What you actually remitted to ZIMRA each quarter. Carries forward so the next quarter nets against reality, not the estimate.",
+    detail: "Amounts that you enter as already remitted, with dates and available payment references. These user-entered records carry forward into later QPD calculations; they are not matched to a bank feed or independently confirmed by ZIMRA.",
   },
 ];
 
@@ -96,7 +96,7 @@ const EXAMPLE_ROWS = [
   { label: "Exchange rate", usd: "26.8 ZiG / USD" },
 ];
 const EXAMPLE_RESULTS = [
-  { label: "Trade currency split", usd: "100% USD", zig: "0% ZiG", note: "USD > 50% \u2192 Par. 1A 50:50 basis applies" },
+  { label: "Original sales mix (before tax-basis adjustment)", usd: "100% USD", zig: "0% ZiG", note: "The USD share exceeds 50%, so Paragraph 1A applies the 50:50 calculation basis reflected in the adjusted-income and deduction rows below." },
   { label: "Adjusted income", usd: "6,000.00", zig: "160,800.00" },
   { label: "Adjusted deductions", usd: "5,950.00", zig: "159,460.00" },
   { label: "Taxable profit", usd: "50.00", zig: "1,340.00" },
@@ -304,8 +304,7 @@ export default function TutorialPage() {
         <section id="example" className="mt-12 scroll-mt-28">
           <SectionHeading n="05" title="Worked example" />
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-soft">
-            A complete calculation from raw inputs to the final schedule,
-            checked cell-for-cell against the source ITF12C workbook.
+            A worked engine test scenario showing how the source figures flow through the calculation and QPD schedule. It is not an official ZIMRA form or a ZIMRA approval of the application.
           </p>
 
           <div className="letterhead mt-4 rounded-md border border-line bg-surface shadow-card">

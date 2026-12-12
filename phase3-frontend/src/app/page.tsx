@@ -12,7 +12,7 @@ import { PublicHeader } from "@/components/PublicHeader";
 const FEATURES: { title: string; body: string }[] = [
   {
     title: "The cumulative method, not a shortcut",
-    body: "Each instalment is the required percentage of your current best estimate, minus what's confirmed paid so far — the way ZIMRA's Public Notice actually defines QPD, not a flat quarterly split.",
+    body: "Each instalment is the prescribed percentage of the current annual estimate, less amounts recorded as paid by the user. The cumulative schedule is not a flat quarterly split.",
   },
   {
     title: "USD and ZiG, side by side",
@@ -24,7 +24,7 @@ const FEATURES: { title: string; body: string }[] = [
   },
   {
     title: "A schedule you can hand to your accountant",
-    body: "Each calculation can produce reviewable Excel and PDF working papers. Record payments and reversals in a dated ledger so the next quarter can use the latest confirmed totals.",
+    body: "Each calculation can produce reviewable Excel and PDF working papers. Record payments and reversals in a dated ledger so the next quarter can use the latest amounts recorded as paid by the user.",
   },
 ];
 
@@ -90,10 +90,7 @@ export default function LandingPage() {
           <div>
             <Eyebrow>ZIMRA provisional tax, calculated properly</Eyebrow>
             <h1 className="mt-3 font-display text-4xl leading-[1.1] text-ink md:text-5xl">
-              QPD tax,{" "}
-              <span className="text-seal">
-                without the spreadsheet.
-              </span>
+              A clearer working trail before your QPD is submitted.
             </h1>
             <p className="mt-5 max-w-md text-base leading-relaxed text-ink-soft">
               Twelve C is a pre-submission accounting support tool for Zimbabwean QPD work. Prepare and review your estimate, inspect the USD and ZiG treatment, and keep payment records before completing the official ZIMRA process.
@@ -136,7 +133,7 @@ export default function LandingPage() {
           </h2>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-soft">
             Each QPD instalment is a cumulative share of your current estimate for the
-            full tax year, minus whatever you've already confirmed paid. Twelve C
+            full tax year, less the amounts recorded as paid by the user. Twelve C
             recalculates that estimate every quarter as your actual numbers come in.
           </p>
           <div className="mt-8">

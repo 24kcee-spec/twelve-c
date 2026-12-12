@@ -40,7 +40,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Twelve C | ZIMRA provisional tax, calculated properly",
     description:
-      "Calculate, file, and track your ZIMRA Quarterly Payment Date provisional tax across USD and ZIG in one place.",
+      "Prepare and review Zimbabwean Quarterly Payment Date provisional-tax estimates across USD and ZiG, record payments and produce working papers before completing the official ZIMRA process.",
     siteName: "Twelve C",
     locale: "en_ZW",
     type: "website",
@@ -49,7 +49,7 @@ export const metadata: Metadata = {
     card: "summary",
     title: "Twelve C | ZIMRA provisional tax, calculated properly",
     description:
-      "Calculate, file, and track your ZIMRA Quarterly Payment Date provisional tax across USD and ZIG in one place.",
+      "Prepare and review Zimbabwean Quarterly Payment Date provisional-tax estimates across USD and ZiG, record payments and produce working papers before completing the official ZIMRA process.",
   },
 };
 

@@ -291,7 +291,7 @@ export function PaymentTracker({
               )}
             </div>
             <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-ink-faint">
-              Enter only amounts already remitted. Saving records the actual payment and carries the confirmed amount into later QPD calculations.
+              Enter only amounts already remitted. Saving creates a user-entered payment record and carries that recorded amount into later QPD calculations. Twelve C does not verify the remittance with a bank or ZIMRA; retain the PRN or receipt evidence.
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs text-ink-faint">
@@ -392,7 +392,7 @@ export function PaymentTracker({
           </button>
           {payments.length > 0 && (
             <span className="font-mono text-[11px] text-ink-faint">
-              Net confirmed: {money(confirmedState.usd, "USD")}
+              Net recorded: {money(confirmedState.usd, "USD")}
               {!isNotice58 ? ` · ${money(confirmedState.zig, "ZIG")}` : ""}
             </span>
           )}
