@@ -394,6 +394,31 @@ test("payments ledger, atomic revision supersession, delete 409 guard, void, and
     ["businesses", biz.id, "qpd-calculations", q2First.id, "confirm-payment"]
   );
   assert.equal(q2ConfRes.status, 200);
+  const q2Confirmation = (await q2ConfRes.json()) as {
+    actual_usd_paid: number;
+    payments: Array<{ reference: string | null; is_reversal: boolean; amount: number }>;
+  };
+  assert.equal(q2Confirmation.actual_usd_paid, 300);
+  assert.equal(q2Confirmation.payments.length, 1);
+  assert.equal(q2Confirmation.payments[0].reference, "Quick total reconciliation adjustment");
+  assert.equal(q2Confirmation.payments[0].is_reversal, false);
+
+  // Saving the same reconciled total again must not create another ledger entry.
+  const q2ConfRetryRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${q2First.id}/confirm-payment`, "POST", token, {
+      actual_usd_paid: 300,
+      actual_zig_paid: 0,
+    }),
+    ["businesses", biz.id, "qpd-calculations", q2First.id, "confirm-payment"]
+  );
+  assert.equal(q2ConfRetryRes.status, 200);
+  const q2ConfirmationRetry = (await q2ConfRetryRes.json()) as {
+    actual_usd_paid: number;
+    payments: Array<{ reference: string | null; is_reversal: boolean; amount: number }>;
+  };
+  assert.equal(q2ConfirmationRetry.actual_usd_paid, 300);
+  assert.equal(q2ConfirmationRetry.payments.length, 1);
 
   const q2ClearedRes = await callRoute(
     POST,
@@ -421,4 +446,68 @@ test("payments ledger, atomic revision supersession, delete 409 guard, void, and
   assert.equal(q2Cleared.actual_zig_paid, null);
   assert.equal(q2Cleared.payment_confirmed_at, null);
   assert.equal(q2Cleared.payments.length, 0);
+
+  // A confirmed QPD3 remittance must reduce the cumulative amount due at QPD4.
+  const q3Res = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations`, "POST", token, {
+      tax_year: 2026,
+      quarter_label: "Q3",
+      quarter: 3,
+      exchange_rate: 26.8,
+      usd_sales: 100000,
+      zig_sales: 0,
+      usd_expenses: { cost_of_sales: 20000, salaries: 10000, other_expenses: 5000, capital_allowances: 0 },
+      zig_expenses: { cost_of_sales: 0, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+    }),
+    ["businesses", biz.id, "qpd-calculations"]
+  );
+  assert.equal(q3Res.status, 201);
+  const q3 = (await q3Res.json()) as { id: string };
+
+  const q3ConfirmRes = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations/${q3.id}/confirm-payment`, "POST", token, {
+      actual_usd_paid: 125,
+      actual_zig_paid: 0,
+      payment_date: "2026-09-25",
+    }),
+    ["businesses", biz.id, "qpd-calculations", q3.id, "confirm-payment"]
+  );
+  assert.equal(q3ConfirmRes.status, 200);
+  const q3Confirmed = (await q3ConfirmRes.json()) as {
+    actual_usd_paid: number;
+    payments: Array<{ reference: string | null; amount: number }>;
+  };
+  assert.equal(q3Confirmed.actual_usd_paid, 125);
+  assert.equal(q3Confirmed.payments.length, 1);
+  assert.equal(q3Confirmed.payments[0].reference, "Quick total reconciliation adjustment");
+
+  const q4Res = await callRoute(
+    POST,
+    makeReq(`/api/businesses/${biz.id}/qpd-calculations`, "POST", token, {
+      tax_year: 2026,
+      quarter_label: "Q4",
+      quarter: 4,
+      exchange_rate: 26.8,
+      usd_sales: 100000,
+      zig_sales: 0,
+      usd_expenses: { cost_of_sales: 20000, salaries: 10000, other_expenses: 5000, capital_allowances: 0 },
+      zig_expenses: { cost_of_sales: 0, salaries: 0, other_expenses: 0, capital_allowances: 0 },
+    }),
+    ["businesses", biz.id, "qpd-calculations"]
+  );
+  assert.equal(q4Res.status, 201);
+  const q4 = (await q4Res.json()) as {
+    result_json: {
+      previous_paid_usd: number;
+      cumulative_due_usd: number;
+      net_payable_usd: number;
+    };
+  };
+  assert.equal(q4.result_json.previous_paid_usd, 125);
+  assert.equal(
+    q4.result_json.net_payable_usd,
+    Math.max(0, q4.result_json.cumulative_due_usd - 125)
+  );
 });
