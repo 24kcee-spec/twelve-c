@@ -318,3 +318,27 @@ Detailed rule and source mapping is recorded in TWELVE_C_STATUTORY_REGISTER_2026
 - Do not clean old Study Mode test records unless their synthetic-only ownership boundary is proved.
 - Do not add speculative 2027 tax rules.
 
+
+---
+
+## Final execution update — 21 December 2026
+
+### PAY-01 follow-through
+The stale payment relationship correction is now included in the verified application release. The Phase 2 aggregate confirmation endpoint refreshes the payment relationship after commit; regression coverage confirms the response returns the committed adjustment row and repeated entry of the same total does not append a second delta.
+
+### PDF summary feedback
+The quarter-summary PDF helper calls jsPDF.save() synchronously. The previous dashboard button did not expose a success or error message, making it unclear whether the browser had received a download request. The dashboard now catches synchronous generation errors and shows “PDF download requested. Check your browser downloads.” after the save request is issued. This does not detect whether a browser subsequently blocks or cancels the download.
+
+### Production topology confirmed
+The live /api/health payload is the Phase 2 FastAPI health response shape. The Phase 3 standalone health fallback additionally returns a storage field, which is absent from the live proxy response. Combined with the configured NEXT_PUBLIC_API_URL metadata and the route's proxy mapping, this confirms the production core API uses Phase 2 Proxy Mode. The backend target URL was not retrieved.
+
+The Phase 2 shared rate-limit backend remains unverified because the Render-side RATE_LIMIT_STORAGE_URL setting was not available for inspection. The Phase 3 in-memory limiter is not the production core API limiter in the observed Proxy Mode.
+
+### Verified release
+Application-code commit: 1b4539f169ba7f5b0688bafe111965211fe91cd2.
+
+- GitHub Actions run 50759304865: all four jobs passed.
+- Vercel deployment dpl_6J7EnhaQDjaMCxmnU1FHsrf7jKvq: READY, production aliases include twelve-c.vercel.app.
+- Read-only production routes /, /study, /learn, /tutorial, /legal/privacy-policy and /api/health: HTTP 200.
+
+The dashboard PDF click path was verified by source inspection and CI; it was not invoked on an authenticated production account. No live payment, account, Study Mode session or user financial record was modified during the final read-only production check.

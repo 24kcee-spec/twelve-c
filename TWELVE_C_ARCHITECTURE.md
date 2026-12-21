@@ -123,3 +123,15 @@ Vercel project environment-variable metadata was inspected without decrypting or
 
 Phase 2 SlowAPI reads RATE_LIMIT_STORAGE_URL and defaults to memory:// if unset. Vercel metadata does not establish whether that backend setting is configured on the separately hosted service. Do not claim shared Redis/Memcached rate limiting is active until this is confirmed.
 
+
+---
+
+## 5. Confirmed production API execution mode — 21 December 2026
+
+The live GET /api/health response was:
+
+{"status":"ok","rule_version":"2026.2","supported_tax_years":[2025,2026]}
+
+The standalone Phase 3 health fallback returns an additional storage field (postgres, unavailable or memory). That field is absent from the live response. The route handler maps the frontend health path to the Phase 2 FastAPI service root when proxy mode is selected. Together with the Vercel environment metadata showing a configured NEXT_PUBLIC_API_URL entry, this confirms the deployed core API uses Phase 2 Proxy Mode.
+
+The actual backend host/value was not retrieved. The separate Phase 2 service's RATE_LIMIT_STORAGE_URL value was not available for inspection. The code supports shared Redis/Memcached storage, but whether it is active in production remains unverified. The Phase 3 process-local limiter is not the core API limiter in the observed production mode.

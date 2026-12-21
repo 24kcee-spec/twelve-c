@@ -49,3 +49,14 @@ The table above records the original work items. This table is the current worki
 - **PAY-02 (P1/UX):** Users could confuse total reconciliation with itemised payment entry. Clarified in 2813d27; synthetic adjustment labels updated in both execution modes.
 - **PAY-03 (regression guard):** QPD3-to-QPD4 tests were added in 6a3343e and 653a0b3. This protects existing carry-forward logic; it was not a correction to the cumulative algorithm.
 
+
+---
+
+## Final release evidence — 21 December 2026
+
+- **PAY-01:** Fixed in code and backend regression-tested. Immediate quick-total response now refreshes the payment relationship after commit.
+- **PAY-02:** Payment total reconciliation and individual remittance forms have distinct labels and explicit anti-double-entry guidance.
+- **PAY-03:** QPD3-to-QPD4 carry-forward covered in both Phase 2 and standalone test suites; earlier issue was a false positive, not a calculation bug.
+- **EXP-01:** Quarter-summary PDF button provides an accessible status message after calling the existing jsPDF save helper and reports synchronous generation errors.
+- **Production mode:** Confirmed Phase 2 Proxy Mode from the live health response. Shared rate-limit store remains an operational check for the separate backend.
+- **Release:** 1b4539f169ba7f5b0688bafe111965211fe91cd2; GitHub workflow 50759304865 passed all four jobs; Vercel deployment dpl_6J7EnhaQDjaMCxmnU1FHsrf7jKvq READY.

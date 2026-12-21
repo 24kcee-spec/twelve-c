@@ -50,3 +50,19 @@ The privacy-policy wording correction was committed at 0182b68. Its exact workfl
 
 The earlier local browser E2E test-matrix entries are historical and do not substitute for a new browser run against the latest production deployment.
 
+
+---
+
+## 5. Final release — 21 December 2026
+
+| Workflow run | Commit | Phase 1 engine/parity | Phase 2 API | PostgreSQL 16 migrations/constraints | Phase 3 typecheck/tests/lint/build | Overall |
+|---|---|---|---|---|---|---|
+| 50759304865 | 1b4539f | Passed | Passed | Passed | Passed | **Passed** |
+
+The Phase 3 run includes the quarter-summary PDF feedback handler. The code invokes the existing synchronous jsPDF save helper, displays a status message when the browser download request is issued, and sends synchronous generation errors to the dashboard error display.
+
+Vercel deployment dpl_6J7EnhaQDjaMCxmnU1FHsrf7jKvq is READY for the same commit and includes the twelve-c.vercel.app production alias.
+
+Read-only production HTTP checks after this deployment: / 200; /study 200; /learn 200; /tutorial 200; /legal/privacy-policy 200; /api/health 200 with rule version 2026.2 and supported years [2025, 2026].
+
+The PDF button itself was not clicked in an authenticated production session. Its code path passed the frontend TypeScript/unit/lint/build job; actual browser download behaviour should still be checked in the next authenticated product acceptance test.

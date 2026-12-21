@@ -149,3 +149,16 @@ For a NUST BCom Honours Accounting project, Twelve C addresses a genuine practic
 
 Its case will be strengthened by measurable evidence rather than feature count: statutory traceability, reference calculations, QPD reconciliation, usable exports, task completion, error rates, usability scores and candid limitations. It is above an ordinary calculator prototype, but its legal coverage and production-grade verification remain incomplete.
 
+
+---
+
+## 11. Final release verification — 21 December 2026
+
+**Verified application-code SHA:** 1b4539f169ba7f5b0688bafe111965211fe91cd2.
+
+- GitHub Actions run 50759304865 completed successfully: Phase 1 engine/parity, Phase 2 API, PostgreSQL 16 migration/constraints and Phase 3 typecheck/unit tests/lint/production build all passed.
+- Vercel deployment dpl_6J7EnhaQDjaMCxmnU1FHsrf7jKvq is READY, aliases include twelve-c.vercel.app.
+- Public read-only production checks returned HTTP 200 for /, /study, /learn, /tutorial, /legal/privacy-policy and /api/health.
+- The PDF summary dashboard action now reports that a download request was issued and catches synchronous generation errors. The authenticated production click/download itself has not yet been tested.
+
+The live health payload confirms Phase 2 Proxy Mode; the Phase 2 external/shared rate-limit store remains unverified. No user account or production financial data was modified in the final production smoke check.
