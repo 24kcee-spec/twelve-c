@@ -32,7 +32,7 @@ test("signed-in menu resolves entity-specific calculator, reconciliation, and hi
   assert.equal(byId.calculator?.href, "/dashboard/biz-42/new");
   assert.equal(byId.reconciliation?.href, "/dashboard/biz-42?view=reconciliation");
   assert.equal(byId.history?.href, "/dashboard/biz-42?view=history");
-  assert.equal(byId.integrations?.href, "/integrations");
+  assert.equal(byId.integrations, undefined, "connector administration is not part of the user workspace");
   assert.match(byId.calculator?.description ?? "", /Mthunzi Office Supplies/);
 });
 

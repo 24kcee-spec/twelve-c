@@ -63,8 +63,7 @@ export function resolveRefreshOrder(params: {
   const { hint, pathname, hasPresenceCookie } = params;
   const isProtected =
     Boolean(pathname?.startsWith("/dashboard")) ||
-    Boolean(pathname?.startsWith("/account")) ||
-    Boolean(pathname?.startsWith("/integrations"));
+    Boolean(pathname?.startsWith("/account"))
 
   if (hint === "none" && !isProtected) {
     return [];

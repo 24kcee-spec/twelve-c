@@ -61,12 +61,6 @@ export function getPlatformMenuSections(options: {
               },
             ]
           : []),
-        {
-          id: "integrations",
-          label: "Integrations & exports",
-          description: "Accounting sync, Excel workbooks & PDF",
-          href: "/integrations",
-        },
       ]
     : [
         {
