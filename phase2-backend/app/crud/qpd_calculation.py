@@ -618,7 +618,14 @@ async def confirm_actual_payment(
     locked_calc.actual_zig_paid = round(float(data.actual_zig_paid), 2)
     locked_calc.payment_confirmed_at = datetime.now(timezone.utc)
     await db.commit()
-    return await get_calculation(db, locked_calc.business_id, locked_calc.id)  # type: ignore[return-value]
+
+    # The route loaded this calculation (including its payments relationship)
+    # before acquiring the row lock. That collection can remain cached as empty
+    # after the new ledger rows are committed, causing the immediate API
+    # response to show a paid total but an empty ledger until the next request.
+    # Explicitly refresh the relationship before serialising the updated record.
+    await db.refresh(locked_calc, attribute_names=["payments"])
+    return locked_calc
 
 
 # --- Step 2 of the TaRMS-guide compliance layer: per-quarter audit trail ---
