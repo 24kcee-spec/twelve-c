@@ -28,7 +28,7 @@ The supplied baseline was 7865e34dc08823590a9ad96eb728c084ff932f7e, which had a 
 | b156d27 | Fixed the stale Phase 2 payment relationship returned after aggregate confirmation. |
 | 0182b68 | Corrected privacy-policy wording to describe one-way password hashing, not encrypted passwords. |
 
-Vercel deployment dpl_B7DobK9TKbD7fvwt33nkMrC922mf for commit 653a0b3 was READY and had the production alias. Commits b156d27 and 0182b68 are newer than that deployment; their production deployment status must be rechecked before treating these particular changes as live.
+Vercel deployment dpl_2kEdmXSJ4Mff3SMw5cGvjWMDByvP for commit 0182b68 was subsequently reported READY. The documentation-only commit c3dc5a4 was still building when checked. Confirm the latest deployment and public alias before claiming every documentation change is live.
 
 ## 3. Architecture
 
@@ -108,7 +108,7 @@ No browser-visible page error was observed. This did not test an authenticated w
 - Run 50757629984 on 6a3343e: all four jobs passed.
 - Run 50757657172 on 653a0b3: Phase 2 failed one new assertion exposing the stale response relationship; other jobs passed.
 - Run 50758112963 on b156d27: Phase 1, Phase 2 backend and PostgreSQL jobs passed; frontend/build passed at last observed job poll.
-- Run 50758181571 on 0182b68: Phase 1 and PostgreSQL passed; backend and frontend were still in progress at the last recorded poll.
+- Run 50758181571 on 0182b68: **all four jobs passed** — Phase 1 engine/parity, Phase 2 API, PostgreSQL migrations/constraints, and Phase 3 typecheck/tests/lint/build.
 
 See TWELVE_C_TEST_MATRIX.md. Do not label current main head fully CI-green until its exact SHA workflow has completed successfully.
 

@@ -36,11 +36,11 @@ A result applies to its exact commit SHA. A successful run on an earlier commit 
 | 50757629984 | 6a3343e | Passed | Passed | Passed | Passed | Passed |
 | 50757657172 | 653a0b3 | Passed | Failed: one new assertion | Passed | Passed | Failed |
 | 50758112963 | b156d27 | Passed | Passed after response refresh fix | Passed | Passed at last observed job poll | Passed at last observed job poll |
-| 50758181571 | 0182b68 | Passed | In progress at last observed poll | Passed | In progress at last observed poll | Pending at last observed poll |
+| 50758181571 | 0182b68 | Passed | Passed | Passed | Passed | **Passed** |
 
 The failing test on 653a0b3 was useful: it showed that the quick-confirm API response contained an empty payments list after the write. This exposed PAY-01, the stale ORM relationship described in the current-state addendum. The code now explicitly refreshes that relationship after commit. The Phase 2 backend job subsequently passed on b156d27.
 
-The privacy-policy wording correction was committed at 0182b68. Its complete four-job workflow was still running at the last recorded poll. Check the exact current main SHA and its corresponding workflow before calling the whole project green.
+The privacy-policy wording correction was committed at 0182b68. Its exact workflow run (50758181571) subsequently completed successfully across all four jobs. The documentation-only commit created after that run has its own workflow and must be checked separately.
 
 ## 4. What these CI runs prove — and what they do not
 

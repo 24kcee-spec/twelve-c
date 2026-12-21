@@ -105,7 +105,7 @@ A Finance Bill is not an enacted Act. The registry correctly includes 2025 and 2
 4. [ZIMRA Public Notice 58 of 2026 — Fourth QPD 2026](https://www.zimra.co.zw/public-notices?download=4553%3Apublic-notice-58-of-2026-forth-qpd-2026)
 5. [ZIMRA Tax Payment Dates](https://www.zimra.co.zw/domestic-taxes/tax-payment-dates)
 6. [ZIMRA Tax Rates](https://www.zimra.co.zw/domestic-taxes/corporate/tax-rates)
-7. [Finance Act No. 7 of 2025 — published copy](https://www.veritaszim.net/sites/veritas_d/files/Finance%20Act%2C%20Act%20No.%207%20of%202025.pdf)
+7. [Finance Act No. 7 of 2025 — published copy](https://www.zimbabwesituation.com/news/bill-watch-50-2026/Finance%20Act%2C%20Act%20No.%207%20of%202025.pdf)
 8. [Finance Bill H.B. 14 of 2026](https://www.veritaszim.net/sites/veritas_d/files/Finance%20Bill%202026%20%28HB%2014%2C%202026%29.pdf)
 9. [Veritas Bill Watch 50/2026 — pending assent/gazetting status, 14 December 2026](https://www.veritaszim.net/sites/veritas_d/files/)
 
