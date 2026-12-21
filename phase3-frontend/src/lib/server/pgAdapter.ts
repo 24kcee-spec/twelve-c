@@ -1119,7 +1119,7 @@ export async function pgConfirmCalculationPaymentAtomic(
     const deltaUsd = Math.round((usd - currentNet.usd) * 100) / 100;
     const deltaZig = Math.round((zig - currentNet.zig) * 100) / 100;
     const payDate = meta.paymentDate || new Date().toISOString().slice(0, 10);
-    const ref = meta.reference?.trim() || "Confirmed payment adjustment";
+    const ref = meta.reference?.trim() || "Quick total reconciliation adjustment";
     const evidenceRef = meta.evidenceReference?.trim() || null;
     const nowIso = new Date().toISOString();
 
