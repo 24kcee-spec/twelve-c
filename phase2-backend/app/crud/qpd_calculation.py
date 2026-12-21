@@ -573,7 +573,7 @@ async def confirm_actual_payment(
     existing_payments = await list_payments(db, locked_calc)
     current_usd, current_zig = _net_ledger_totals(existing_payments)
     pay_date = data.payment_date or date.today()
-    ref = data.reference.strip() if data.reference and data.reference.strip() else "Confirmed payment adjustment"
+    ref = data.reference.strip() if data.reference and data.reference.strip() else "Quick total reconciliation adjustment"
     evidence_ref = (
         data.evidence_reference.strip()
         if data.evidence_reference and data.evidence_reference.strip()
