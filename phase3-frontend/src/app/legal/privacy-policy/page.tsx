@@ -36,7 +36,7 @@ export default function PrivacyPolicyPage() {
       <LSection title="2. What we collect">
         <LList
           items={[
-            "Account information: name, email address, password (stored encrypted, we never see or store your plain-text password)",
+            "Account information: name, email address, password (stored as a one-way password hash; the Service does not store your plain-text password)",
             "Business information: business name(s) and any details you enter about them",
             "Financial figures you enter: USD/ZiG sales, expenses, exchange rates, and other figures you input to run a QPD calculation",
             "Calculation history: every calculation you run, including the inputs, the rates used, and the results, timestamped, kept as your audit trail",
