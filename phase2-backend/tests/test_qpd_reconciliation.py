@@ -347,3 +347,58 @@ async def test_unconfirmed_latest_revision_does_not_carry_superseded_payment(cli
     breakdown = await get_tax_year_breakdown(db_session, business_id, 2026)
     assert breakdown.quarters_unconfirmed == [1, 2]
     assert breakdown.total_remitted_usd == 0.0
+
+
+async def test_qpd3_confirmed_payment_reduces_qpd4_cumulative_balance(client):
+    """A QPD3 remittance is included once in the QPD4 cumulative reconciliation."""
+    headers = await _auth_headers(client, "qpd4-carry@example.com")
+    created = await client.post("/businesses", headers=headers, json={"name": "QPD4 Carry Forward Co"})
+    business_id = uuid.UUID(created.json()["id"])
+
+    q3 = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json=_calc_payload(3, "Q3"),
+    )
+    assert q3.status_code == 201, q3.text
+    q3_id = q3.json()["id"]
+
+    confirmed = await client.post(
+        f"/businesses/{business_id}/qpd-calculations/{q3_id}/confirm-payment",
+        headers=headers,
+        json={
+            "actual_usd_paid": 125.0,
+            "actual_zig_paid": 0.0,
+            "payment_date": "2026-09-25",
+        },
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    q3_record = confirmed.json()
+    assert q3_record["actual_usd_paid"] == pytest.approx(125.0)
+    assert len(q3_record["payments"]) == 1
+    assert q3_record["payments"][0]["reference"] == "Quick total reconciliation adjustment"
+
+    # Repeating the same aggregate confirmation reconciles to the same total;
+    # it must not append a second adjustment for the same difference.
+    repeated = await client.post(
+        f"/businesses/{business_id}/qpd-calculations/{q3_id}/confirm-payment",
+        headers=headers,
+        json={"actual_usd_paid": 125.0, "actual_zig_paid": 0.0},
+    )
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["actual_usd_paid"] == pytest.approx(125.0)
+    assert len(repeated.json()["payments"]) == 1
+
+    q4 = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json=_calc_payload(4, "Q4"),
+    )
+    assert q4.status_code == 201, q4.text
+    result = q4.json()["result_json"]
+    assert result["previous_paid_usd"] == pytest.approx(125.0)
+    assert result["previous_paid_zig"] == pytest.approx(0.0)
+    assert result["net_payable_usd"] == pytest.approx(
+        max(0.0, result["cumulative_due_usd"] - 125.0)
+    )
+
