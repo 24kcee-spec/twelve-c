@@ -69,6 +69,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
   const [historyStatusFilter, setHistoryStatusFilter] = useState<"all" | "active" | "superseded" | "voided">("all");
   const [historyQuarterFilter, setHistoryQuarterFilter] = useState<number | "all">("all");
   const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const [pdfDownloadMessage, setPdfDownloadMessage] = useState("");
   const [editBusinessOpen, setEditBusinessOpen] = useState(false);
   const [syncingOverviewCarryForward, setSyncingOverviewCarryForward] = useState(false);
   const [overviewSyncError, setOverviewSyncError] = useState("");
@@ -306,6 +307,18 @@ function BusinessContent({ businessId }: { businessId: string }) {
     }
   }
 
+  function handleDownloadOverviewPdf() {
+    if (!business || !selected) return;
+    setError("");
+    setPdfDownloadMessage("");
+    try {
+      downloadTaxSummaryPdf(business, selected);
+      setPdfDownloadMessage("PDF download requested. Check your browser downloads.");
+    } catch (err) {
+      setError(extractApiErrorMessage(err, "Couldn't generate the QPD summary PDF."));
+    }
+  }
+
   async function handleDownloadOverviewExcel() {
     if (!selected) return;
     setDownloadingExcel(true);
@@ -537,7 +550,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
                     <Button
                       variant="secondary"
                       type="button"
-                      onClick={() => downloadTaxSummaryPdf(business, selected)}
+                      onClick={handleDownloadOverviewPdf}
                       aria-label={`Download QPD${selected.quarter} quarter summary as PDF`}
                     >
                       QPD summary (PDF)
@@ -550,6 +563,11 @@ function BusinessContent({ businessId }: { businessId: string }) {
                     >
                       {downloadingExcel ? "Preparing\u2026" : "Annual working papers (Excel)"}
                     </Button>
+                    {pdfDownloadMessage && (
+                      <p role="status" className="basis-full text-xs text-ink-faint">
+                        {pdfDownloadMessage}
+                      </p>
+                    )}
                     {(selected.status ?? "active") === "active" &&
                       (selected.payment_confirmed_at !== null || (selected.payments?.length ?? 0) > 0) ? (
                       confirmingVoidCalcId === selected.id ? (
