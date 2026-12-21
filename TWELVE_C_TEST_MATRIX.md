@@ -22,3 +22,31 @@
 | Phase 2 FastAPI + SQLite async test suite (`test_auth.py`, `test_businesses_and_qpd.py`, `test_payments_and_revisions.py`, `test_qpd_reconciliation.py`, etc.) | `.github/workflows/test.yml` (`phase2-backend`) | `fastapi`, `sqlalchemy`, `aiosqlite`, `alembic` not installed in Node container | Runs automatically on PR/push (`python -m pytest -q phase2-backend/tests`) |
 | Real PostgreSQL Alembic migration (`f1a2b3c4d5e6`) & partial-unique constraint test | `.github/workflows/test.yml` (`postgres-migrations` job, `postgres:16`) | No running Postgres server in Node container | Runs `alembic upgrade head` against `postgres:16` service in CI |
 | Live Neon / Render / Vercel production deploy & smoke test | Neon DB, Render Web Service, Vercel `prj_d7G34kSS7dINeo6WEIVtVm4diREX` | No Git push credentials or Neon/Render/Vercel tokens in container | Operator pushes commit, runs `alembic upgrade head` against Neon, confirms Render deploy, and verifies Vercel production build |
+
+
+---
+
+## 3. Actual remote CI evidence — 21 December 2026
+
+A result applies to its exact commit SHA. A successful run on an earlier commit does not prove a later commit passes.
+
+| Workflow run | Commit | Phase 1 engine/parity | Phase 2 API tests | PostgreSQL 16 migrations | Phase 3 typecheck/tests/lint/build | Overall |
+|---|---|---|---|---|---|---|
+| 50757551296 | 2813d27 | Passed | Passed | Passed | Passed | Passed |
+| 50757629984 | 6a3343e | Passed | Passed | Passed | Passed | Passed |
+| 50757657172 | 653a0b3 | Passed | Failed: one new assertion | Passed | Passed | Failed |
+| 50758112963 | b156d27 | Passed | Passed after response refresh fix | Passed | Passed at last observed job poll | Passed at last observed job poll |
+| 50758181571 | 0182b68 | Passed | In progress at last observed poll | Passed | In progress at last observed poll | Pending at last observed poll |
+
+The failing test on 653a0b3 was useful: it showed that the quick-confirm API response contained an empty payments list after the write. This exposed PAY-01, the stale ORM relationship described in the current-state addendum. The code now explicitly refreshes that relationship after commit. The Phase 2 backend job subsequently passed on b156d27.
+
+The privacy-policy wording correction was committed at 0182b68. Its complete four-job workflow was still running at the last recorded poll. Check the exact current main SHA and its corresponding workflow before calling the whole project green.
+
+## 4. What these CI runs prove — and what they do not
+
+**Proved by the listed runs:** Phase 1 engine/parity, Phase 2 backend tests on the CI fixture, Phase 3 typecheck/unit tests/lint/build, and PostgreSQL 16 migration/constraint checks on runs marked passed.
+
+**Not proved:** full QPD/payment business workflows under real PostgreSQL concurrency; Neon production-data integrity; live provider email delivery; shared production rate-limit storage; cross-account penetration testing; a fresh authenticated browser workflow after the latest commit; or PDF/XLSX outputs from a current production calculation.
+
+The earlier local browser E2E test-matrix entries are historical and do not substitute for a new browser run against the latest production deployment.
+

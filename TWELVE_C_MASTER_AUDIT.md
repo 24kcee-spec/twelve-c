@@ -243,3 +243,78 @@
 - **Required test:** `/health` response & header check.
 - **Dependencies:** None.
 - **Risks of changing it:** Minimal; strictly additive metadata.
+
+
+---
+
+# Current-state validation addendum — 21 December 2026
+
+This addendum supersedes stale classifications where the original findings describe code that has since changed. Historical findings are retained for traceability; they are not automatically a statement of the current defect state.
+
+## Historical findings: present disposition
+
+| Finding | Current disposition | Evidence / remaining caveat |
+|---|---|---|
+| 1 — Active-quarter supersession and uniqueness | Implemented; PostgreSQL CI verification passed. | Current Phase 2/Phase 3 implementations use atomic revision paths and partial unique constraints. PostgreSQL 16 migration/constraint job passed on the Dec 21 runs. |
+| 2 — Payment idempotency, reversal locking and lineage | Core safeguards present; a stale response defect was found and corrected. | Idempotency keys, parent-row locking, reversal validation and lineage fields are present. See PAY-01 below. |
+| 3 — Void state and voided_at | Implemented in current code. | Current tests cover active-only voiding, timestamping, repeated-void rejection and retained history. |
+| 4 — Section 13C ZiG exchange-rate evidence | Implemented in current engine. | Missing/blank source is rejected when ZiG Section 13C spend is claimed. |
+| 5 — Rolling-estimate numeric validation | Implemented in current engine. | Boolean and non-finite values are rejected; Phase 1/2 engine copies are included in parity CI. |
+| 6 — Engine parity coverage | Expanded. | Current parity suite has 20+ scenarios and compares material result/schedule fields; CI engine-parity job passed. |
+| 7 — Migration race and PostgreSQL CI | Implemented and exercised in CI. | Startup migration runner uses an advisory lock; CI runs PostgreSQL 16 migrations and constraint checks. This is not a full live-Neon workflow test. |
+| 8 — Email provider failures | Corrective code and route tests are present. | Actual Brevo delivery was not tested during this pass. |
+| 9 — Rate-limiting deployment state | Partly resolved; runtime configuration remains to be verified. | Phase 2 reads RATE_LIMIT_STORAGE_URL and otherwise falls back to memory. Phase 3 standalone limiter still uses process-local Map. Vercel metadata showed NEXT_PUBLIC_API_URL but its value was not retrieved, and the separate backend's shared-store setting was not inspected. |
+| 10 — TinyFish quota, DNS/redirect and FX parser | Corrective implementation is present. | PostgreSQL-backed quota path, fail-closed DNS, manual redirect rejection and parser tests exist. No external scale/abuse test was performed. |
+| 11 — Calculation history and tax-year default | Implemented in current code. | Filters/pagination and registry-based year handling are present. |
+| 12 — Export security and output handling | Substantial implementation present; production-file reconciliation remains open. | Formula-injection protection and export tests exist. A current production XLSX/PDF pair was not downloaded and reconciled here. |
+| 13–15 — Presentation, operational metadata and precision | Mixed / separate assessment required. | Payment wording has been improved. Float-to-NUMERIC migration remains deliberately deferred pending data inventory, reconciliation and rollback planning. |
+
+## New payment finding: PAY-01 — stale payment relationship in the confirmation response
+
+**Severity:** High (P1).
+
+The backend quick-total confirmation path committed adjustment rows and updated the calculation's paid totals. However, the route had loaded the calculation and its payments relationship before the write. The ORM identity map could return that already-loaded empty collection after commit. The immediate API response could therefore show a paid total but an empty ledger; a later request could show the committed adjustment. This matches the earlier observation that the quick form updated the paid figure while the ledger initially showed zero.
+
+**Correction:** The Phase 2 CRUD function now explicitly refreshes the payments relationship after commit before returning the updated calculation.
+
+**Regression coverage:** The new Phase 2 reconciliation test checks that the immediate response contains the adjustment row, that repeating the same total does not append another adjustment, and that a QPD3 payment reduces the QPD4 cumulative balance. Phase 3 standalone tests cover the same aggregate-confirmation retry and QPD3-to-QPD4 path. The Phase 2 CI job passed after the refresh fix on run 50758112963.
+
+## Aggregate payment reconciliation versus itemised remittance: earlier diagnosis corrected
+
+The interface contains two separate operations:
+
+1. **Quarter-total reconciliation:** user enters the total already remitted for the quarter. The API adds or reverses only the difference between that total and the current ledger net.
+2. **Itemised payment entry:** user adds a distinct dated remittance with its own currency, amount, payment reference and evidence reference.
+
+The previous browser test entered USD 10 via the first workflow and then another USD 10 via the second. Those are two separate commands, so USD 20 was the consistent ledger result if both represented different remittances. The actual defect was that the UI did not adequately explain the difference and could lead to duplicate entry of one real remittance.
+
+**Correction:** PaymentTracker now labels the first operation as total reconciliation, explains that it expects the total already remitted (not a fresh transaction), warns not to enter the same remittance in both places, and labels the second section as an itemised ledger. Synthetic rows are now labelled “Quick total reconciliation adjustment” in both backend modes.
+
+## QPD3-to-QPD4 carry-forward: initial defect suspicion was a false positive
+
+The old live example had USD 12,231.25 annual USD tax and QPD4 due of USD 12,211.25 after two distinct USD 10 ledger entries (one aggregate adjustment and one itemised remittance). The QPD4 amount was exactly the cumulative annual target less USD 20; it was not a fresh Q4 instalment and did not ignore QPD3 payments.
+
+New tests now exercise QPD3-to-QPD4 in both Phase 2 and standalone Phase 3. No cumulative-calculation logic was changed for this false alarm.
+
+## Tax-law checks completed in this pass
+
+- Income Tax Act section 72(7) sets 10%, 25%, 30% and 35% provisional-tax instalments payable by 25 March, 25 June, 25 September and 20 December.
+- ZIMRA Public Notice 53, reflecting the SI 81 of 2025 return-date separation, lists QPD return dates of 20 March, 20 June, 20 September and 15 December. Return deadlines and payment deadlines must remain separate in the product.
+- Section 72(10) treats a deficit against the applicable QPD percentage of tax actually due as unpaid provisional tax after the relevant date. Section 72(11) permits the Commissioner-General to waive all or part of section 71(2) interest in specified circumstances, including underestimation by not more than 10% or another sufficient cause. It is not a universal 90%/95% safe harbour or fixed 100% shortfall penalty.
+- ZIMRA's tax-rate page lists 25% for individual trade/investment income and 25% for companies/trusts; the 3% AIDS levy is based on tax chargeable. The 25% individual_trade entry is therefore not, by itself, an error. Progressive PAYE bands apply to employment remuneration and must not be confused with trade/investment income.
+- The 2026 registry contains only 2025 and 2026. It correctly refuses 2027 calculations until the enacted law and year-specific QPD rules have been verified. A Finance Bill must not be treated as an enacted Act.
+- Finance Act No. 7 of 2025 inserted Section 13C with effect from 1 January 2026. The current engine checks the main claimant, eligibility, qualifying programme/academy, evidence, current-year expenditure, cap and carry-forward rules. Supporting registration/evidence fields are user-entered declarations/references; Twelve C does not query or independently certify SRC, NSSA or ZIMRA records.
+
+Detailed rule and source mapping is recorded in TWELVE_C_STATUTORY_REGISTER_2026.md.
+
+## Remaining matters not to represent as complete
+
+- Confirm the actual production API mode and shared rate-limit store without exposing environment values.
+- Complete an isolated authenticated QPD1–QPD4 workflow after the latest deployment, including distinct payments, total reconciliation, repeated save, reversal and revision.
+- Download and reconcile current production PDF and Excel outputs against the saved calculation.
+- Complete line-by-line legal verification of every enabled taxpayer category, allowance, withholding-tax credit, capital allowance, election and special QPD regime.
+- Verify production account ownership boundaries, provider configuration, logs, retention and rate limiting.
+- Assess Float-to-NUMERIC conversion separately with a data inventory, before/after totals and rollback plan.
+- Do not clean old Study Mode test records unless their synthetic-only ownership boundary is proved.
+- Do not add speculative 2027 tax rules.
+

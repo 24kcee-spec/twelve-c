@@ -111,3 +111,15 @@
    - **Tax math:** `phase1-engine/src/zimra_qpd/` (and its identical copy in `phase2-backend/engine/zimra_qpd/`) is the canonical reference specification; `zimraMath.ts` is kept in lockstep and guarded by `engineParity.test.ts`.
    - **Database schema:** Alembic (`phase2-backend/alembic/versions/`) for FastAPI deployments; `pgAdapter.ts` (`app_*` tables) for standalone Next.js deployments. Both enforce identical constraints (one active calculation per `(business_id, tax_year, quarter)`, idempotent payment keys, lineage tracking, and transaction locking).
    - **Plugins (`/api/plugins/*`):** Always `phase3-frontend/src/lib/server/plugins.ts`, even when `BACKEND_URL` is configured.
+
+
+---
+
+## 4. Runtime configuration evidence update — 21 December 2026
+
+Vercel project environment-variable metadata was inspected without decrypting or displaying any values. A production/preview variable named NEXT_PUBLIC_API_URL was present. The Next.js route handler checks BACKEND_URL, then API_INTERNAL_URL, then NEXT_PUBLIC_API_URL; a non-empty value selects Proxy Mode. No DATABASE_URL, BACKEND_URL or API_INTERNAL_URL entry appeared in the Vercel environment metadata returned during this inspection.
+
+**Limitation:** The NEXT_PUBLIC_API_URL value was not retrieved. The metadata therefore suggests Proxy Mode but does not independently prove that the value is non-empty or identify the target service. Confirm the execution mode in Vercel and the separate backend's runtime configuration without printing credentials or credential-bearing URLs.
+
+Phase 2 SlowAPI reads RATE_LIMIT_STORAGE_URL and defaults to memory:// if unset. Vercel metadata does not establish whether that backend setting is configured on the separately hosted service. Do not claim shared Redis/Memcached rate limiting is active until this is confirmed.
+

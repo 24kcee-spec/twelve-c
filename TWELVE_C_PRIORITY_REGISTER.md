@@ -17,3 +17,35 @@
 | **PR-13** | **P2** | Payment Inferred-Date UI Badge, Voided Timestamp & README Sync | Audit #3, #13 | PR-02, PR-03 | `PaymentTracker.tsx` marks migrated inferred-date entries clearly for user review and displays `voided_at`; `phase2-backend/README.md` route paths & fields match code accurately. |
 | **PR-14** | **P2** | Operational Health Metadata & Request Correlation Headers | Audit #15 | None | `/health` exposes safe engine/rule version metadata; API responses include `X-Request-ID` correlation header; recovery checklist documented. |
 | **PR-15** | **P2/P3** | `NUMERIC(14,2)` Storage Migration & Business Soft-Archive Policy | Audit #14 | Staging snapshot & maintenance window | Planned schema evolution converting `Float`/`DOUBLE PRECISION` monetary columns to `NUMERIC(14,2)` with before/after SQL sum reconciliation and archival guard for businesses with confirmed ZIMRA payments. |
+
+
+---
+
+## Current status update — 21 December 2026
+
+The table above records the original work items. This table is the current working disposition. “Implemented” does not mean every production runtime setting has been independently confirmed.
+
+| ID | Current disposition | Evidence / next action |
+|---|---|---|
+| PR-01 | Implemented / CI verified | Atomic quarter revisions and single-active partial indexes; PostgreSQL 16 migration/constraint CI passed. |
+| PR-02 | Core safeguards implemented; response defect corrected | Idempotency, row locking, reversal controls and lineage exist. Stale payments relationship after total reconciliation fixed in b156d27; Phase 2 backend CI passed after the fix. |
+| PR-03 | Implemented | Active-only void state, voided_at and history retention are present. |
+| PR-04 | Implemented / CI verified | Advisory-locked migrations and PostgreSQL 16 verification. |
+| PR-05 | Implemented in source/tests; provider not tested | Code handles delivery failure; production email delivery is not established by unit tests. |
+| PR-06 | Implemented | Section 13C ZiG exchange-rate source validation exists in Python and TypeScript. |
+| PR-07 | Implemented | Rolling-estimate non-finite/boolean validation is present. |
+| PR-08 | Implemented / engine CI passed | Expanded cross-engine parity scenarios exist and current engine CI passed. |
+| PR-09 | Partially verified / runtime configuration open | Phase 2 uses RATE_LIMIT_STORAGE_URL if configured, otherwise memory. Phase 3 standalone retains in-memory buckets. Verify actual production mode and backend store. |
+| PR-10 | Implemented in source/tests; external scale check open | TinyFish persistent quota path, DNS/redirect guards and FX parser tests exist. |
+| PR-11 | Implemented | Filtered/paginated history and registry-based tax-year defaults exist. |
+| PR-12 | Implemented in code/tests; production file review open | Export injection tests and both routes exist. Inspect current generated PDF/XLSX before closing. |
+| PR-13 | Partially complete | Payment presentation was clarified. Verify inferred-date and voided timestamp indicators across all history views. |
+| PR-14 | Not assessed in this pass | Add only if diagnostic benefit justifies the scope. |
+| PR-15 | Deliberately deferred | Float-to-NUMERIC migration needs full data inventory, pre/post reconciliation, compatibility and rollback. No production migration now. |
+
+### New payment follow-up items
+
+- **PAY-01 (High/P1):** Quick aggregate confirmation previously returned an outdated empty payments relationship although the database write had committed. Corrected in b156d27; Phase 2 backend CI passed after this fix.
+- **PAY-02 (P1/UX):** Users could confuse total reconciliation with itemised payment entry. Clarified in 2813d27; synthetic adjustment labels updated in both execution modes.
+- **PAY-03 (regression guard):** QPD3-to-QPD4 tests were added in 6a3343e and 653a0b3. This protects existing carry-forward logic; it was not a correction to the cumulative algorithm.
+
