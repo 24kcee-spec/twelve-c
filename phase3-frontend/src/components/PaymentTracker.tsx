@@ -223,7 +223,7 @@ export function PaymentTracker({
   const usdField = (
     <div>
       <Field
-        label="USD paid"
+        label="Total USD remitted"
         type="number"
         step="0.01"
         min={0}
@@ -248,7 +248,7 @@ export function PaymentTracker({
   const zigField = !isNotice58 && (
     <div>
       <Field
-        label="ZiG paid"
+        label="Total ZiG remitted"
         type="number"
         step="0.01"
         min={0}
@@ -272,7 +272,7 @@ export function PaymentTracker({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-sm font-semibold text-ink">
-                Record payment made to ZIMRA · {calculation.quarter_label || `Q${calculation.quarter}`}
+                Reconcile total remitted · {calculation.quarter_label || `Q${calculation.quarter}`}
               </span>
               <span className={`rounded px-2 py-0.5 font-mono text-[11px] font-medium ${statusChip.className}`}>
                 {statusChip.text}
@@ -291,7 +291,7 @@ export function PaymentTracker({
               )}
             </div>
             <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-ink-faint">
-              Enter only amounts already remitted. Saving creates a user-entered payment record and carries that recorded amount into later QPD calculations. Twelve C does not verify the remittance with a bank or ZIMRA; retain the PRN or receipt evidence.
+              Enter the total amount actually remitted to ZIMRA for this quarter (not a new transaction amount). Saving reconciles this total against the ledger by adding or reversing only the difference, so saving the same total again does not create another payment. Use the itemised ledger below to record distinct remittances with their own dates and PRNs. Do not enter the same remittance in both places. These are user-entered records; Twelve C does not verify them with a bank or ZIMRA.
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs text-ink-faint">
@@ -363,10 +363,10 @@ export function PaymentTracker({
                 {saving
                   ? "Saving..."
                   : confirmedState.confirmed
-                    ? "Update payment"
+                    ? "Update total paid"
                     : noTaxDue
                       ? "Confirm nil"
-                      : "Save payment"}
+                      : "Save total paid"}
               </Button>
               {saved && !saving && (
                 <span className="mt-1 block text-center text-xs font-medium text-seal sm:text-left">
@@ -388,7 +388,7 @@ export function PaymentTracker({
           >
             {ledgerOpen
               ? `Hide payment ledger (${payments.length})`
-              : `Payment ledger & receipts (${payments.length})`}
+              : `Itemised payment ledger & receipts (${payments.length})`}
           </button>
           {payments.length > 0 && (
             <span className="font-mono text-[11px] text-ink-faint">
@@ -400,6 +400,9 @@ export function PaymentTracker({
 
         {ledgerOpen && (
           <div className="mt-3 space-y-3">
+            <p className="text-xs leading-relaxed text-ink-faint">
+              Each row below should represent a distinct remittance or reversal. Do not add a row for a payment already included in the total reconciled above.
+            </p>
             {payments.length > 0 ? (
               <div className="divide-y divide-line rounded border border-line bg-surface">
                 {payments.map((p) => (
@@ -458,7 +461,7 @@ export function PaymentTracker({
               </div>
             ) : (
               <p className="text-xs text-ink-faint">
-                No dated payment entries recorded yet. Add an individual remittance with a TaRMS PRN or receipt reference below.
+                No individual remittances are itemised yet. A total reconciliation entered above will appear here as an adjustment row. Use the form below only for distinct remittances that are not already included in the total above.
               </p>
             )}
 
