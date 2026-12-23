@@ -40,10 +40,16 @@ test("buildTarmsFilingSheet maps Par 1A 50:50 result into copy-ready TaRMS porta
   assert.equal(byId.get("net-payable")?.usdCopyValue, result.net_payable_usd.toFixed(2));
   assert.equal(byId.get("net-payable")?.zigCopyValue, result.net_payable_zig.toFixed(2));
 
+  assert.equal(sheet.ruleVersion, "2026.2");
+  assert.match(sheet.statutoryRef ?? "", /PN 17\/36\/58 of 2026/);
+
   const summary = formatTarmsClipboardSummary(sheet);
-  assert.match(summary, /ZIMRA TaRMS QPD2 \(2026\)/);
+  assert.match(summary, /ZIMRA TaRMS QPD2 \(2026\) · W4 TaRMS preparation/);
+  assert.match(summary, /Rule Version: v2026\.2/);
   assert.match(summary, /Return Due: 20 June 2026 \| Payment Due: 25 June 2026/);
   assert.match(summary, /\[WHT\] Less creditable withholding tax/);
+  assert.match(summary, /self-reported/i);
+  assert.match(summary, /SRC, NSSA, or ZIMRA/);
 });
 
 test("buildTarmsFilingSheet builds USD-only fixed boxes for Public Notice 58", () => {
@@ -175,6 +181,53 @@ test("buildTarmsFilingSheet exposes QPD3 instalment & cumulative %, 50:50 excess
   assert.equal(byId.get("wht-directors")?.usdCopyValue, "75.00");
   assert.equal(byId.get("wht")?.usdCopyValue, "25.00");
   assert.ok(sheet.checklist.some((c) => /not affiliated with ZIMRA/i.test(c)));
+});
+
+test("buildTarmsFilingSheet includes optional exchange-rate source, date, and origin", () => {
+  const input: QpdStoredInput = {
+    usd_sales: 40000,
+    zig_sales: 1072000,
+    usd_expenses: { cost_of_sales: 16000, salaries: 4000, other_expenses: 0, capital_allowances: 0 },
+    zig_expenses: { cost_of_sales: 428800, salaries: 107200, other_expenses: 0, capital_allowances: 0 },
+    exchange_rate: 26.8,
+    exchange_rate_source: "RBZ interbank rate, Q3 average",
+    exchange_rate_date: "2026-09-25",
+    exchange_rate_origin: "user_entered",
+    tax_rate: 0.25,
+    aids_levy_rate: 0.03,
+    quarter: 3,
+    previous_qpds_paid_usd: 0,
+    previous_qpds_paid_zig: 0,
+    assessed_loss_usd: 0,
+    assessed_loss_zig: 0,
+    withholding_credits_usd: 0,
+    withholding_credits_zig: 0,
+  };
+  const result = calculateQpd({ ...input, tax_year: 2026 });
+  const sheet = buildTarmsFilingSheet(result, input, 2026);
+  assert.equal(sheet.exchangeRateSource, "RBZ interbank rate, Q3 average");
+  assert.equal(sheet.exchangeRateDate, "2026-09-25");
+  assert.equal(sheet.exchangeRateOrigin, "user_entered");
+  assert.equal(
+    sheet.exchangeRateProvenance,
+    "RBZ interbank rate, Q3 average · 2026-09-25 · User-entered"
+  );
+  const summary = formatTarmsClipboardSummary(sheet);
+  assert.match(
+    summary,
+    /Exchange Rate: 1 USD = 26\.8 ZiG \(RBZ interbank rate, Q3 average · 2026-09-25 · User-entered\)/
+  );
+
+  const retrievedInput: QpdStoredInput = {
+    ...input,
+    exchange_rate_source: "RBZ interbank via TinyFish",
+    exchange_rate_origin: "retrieved",
+  };
+  const retrievedSheet = buildTarmsFilingSheet(result, retrievedInput, 2026);
+  assert.equal(
+    retrievedSheet.exchangeRateProvenance,
+    "RBZ interbank via TinyFish · 2026-09-25 · Retrieved"
+  );
 });
 
 

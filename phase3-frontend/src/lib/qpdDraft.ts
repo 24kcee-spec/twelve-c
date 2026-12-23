@@ -20,6 +20,9 @@ export interface QpdFormDraft {
   usdAdjustments: CurrencyTaxAdjustmentsIn;
   zigAdjustments: CurrencyTaxAdjustmentsIn;
   exchangeRateInput: string;
+  exchangeRateSource?: string;
+  exchangeRateDate?: string;
+  exchangeRateOrigin?: "user_entered" | "retrieved";
   assessedLossUsd: number;
   assessedLossZig: number;
   otherTaxCreditsUsd: number;
@@ -130,6 +133,10 @@ export function parseQpdFormDraft(raw: string | null): QpdFormDraft | null {
       usdAdjustments: normalizeAdjustments(parsed.usdAdjustments),
       zigAdjustments: normalizeAdjustments(parsed.zigAdjustments),
       exchangeRateInput: asString(parsed.exchangeRateInput),
+      exchangeRateSource: asString(parsed.exchangeRateSource),
+      exchangeRateDate: asString(parsed.exchangeRateDate),
+      exchangeRateOrigin:
+        parsed.exchangeRateOrigin === "retrieved" ? "retrieved" : "user_entered",
       assessedLossUsd: asNonNegativeNumber(parsed.assessedLossUsd),
       assessedLossZig: asNonNegativeNumber(parsed.assessedLossZig),
       otherTaxCreditsUsd: asNonNegativeNumber(parsed.otherTaxCreditsUsd),
@@ -202,6 +209,12 @@ export function isMeaningfulQpdDraft(
     draft.sportsCreditBroughtForwardZig > 0 ||
     draft.sportsProgrammeName.trim() !== "" ||
     draft.sportsEvidenceReference.trim() !== ""
+  ) {
+    return true;
+  }
+  if (
+    (draft.exchangeRateSource ?? "").trim() !== "" ||
+    (draft.exchangeRateDate ?? "").trim() !== ""
   ) {
     return true;
   }

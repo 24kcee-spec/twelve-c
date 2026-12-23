@@ -1,7 +1,7 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { Business, QpdCalculationOut } from "@/lib/types";
-import { money, percent } from "@/lib/format";
+import { formatExchangeRateProvenance, money, percent } from "@/lib/format";
 import { getTaxRules, resolveWithholdingBreakdown } from "@/lib/zimraMath";
 
 const RETURN_DATES = ["20 March", "20 June", "20 September", "15 December"];
@@ -81,7 +81,31 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   doc.text(business.name, marginX, y + 16);
   doc.text(`${calculation.tax_year} - ${calculation.quarter_label}`, pageWidth / 2, y + 16);
   doc.setFont("helvetica", "normal");
-  y += 40;
+  y += 38;
+
+  const hasAnySportsClaim =
+    (r.sports_credit_opening_usd ?? input.sports_credit_brought_forward_usd ?? 0) > 0 ||
+    (r.sports_credit_opening_zig ?? input.sports_credit_brought_forward_zig ?? 0) > 0 ||
+    (r.sports_credit_eligible_usd ?? 0) > 0 ||
+    (r.sports_credit_eligible_zig ?? 0) > 0 ||
+    (r.sports_credit_applied_usd ?? 0) > 0 ||
+    (r.sports_credit_applied_zig ?? 0) > 0;
+  const selfReportedText =
+    "SELF-REPORTED & NOT ZIMRA-VERIFIED: Recorded payments and calculation inputs are user-entered records. " +
+    "Twelve C does not verify payments against a bank, TaRMS, or ZIMRA" +
+    (hasAnySportsClaim
+      ? ", and Section 13C sports credit claims are not verified against SRC, NSSA, or ZIMRA registries. Retain invoices, registration proof, and clearances."
+      : ". Verify all figures on TaRMS before filing.");
+  const bannerLines = doc.splitTextToSize(selfReportedText, pageWidth - marginX * 2 - 16);
+  const bannerHeight = Math.max(28, bannerLines.length * 10 + 12);
+  doc.setFillColor(...PAPER);
+  doc.setDrawColor(...SEAL);
+  doc.setLineWidth(0.7);
+  doc.rect(marginX, y, pageWidth - marginX * 2, bannerHeight, "FD");
+  doc.setFontSize(7.5);
+  doc.setTextColor(...INK);
+  doc.text(bannerLines, marginX + 8, y + 11);
+  y += bannerHeight + 14;
 
   const sectionHeadStyles = {
     fontStyle: "bold" as const,
@@ -104,6 +128,12 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   const isNotice58 = r.rule_mode === "notice58_fixed_quarterly";
   const notice58PerQuarterUsd = r.schedule[0]?.usd ?? r.net_payable_usd;
   const wht = resolveWithholdingBreakdown(input);
+  const rateProvenance = formatExchangeRateProvenance({
+    source: input.exchange_rate_source,
+    date: input.exchange_rate_date,
+    origin: input.exchange_rate_origin,
+  });
+  const activeRateLabel = `1 USD = ${exchangeRate} ZiG${rateProvenance ? ` (${rateProvenance})` : ""}`;
 
   // --- Rates & Exchange Rate Header ---
   autoTable(doc, {
@@ -115,12 +145,12 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
           ["Assessment basis", ruleModeLabel],
           ["Rule version", `v${ruleVersion}`],
           ["Fixed quarterly charge", money(notice58PerQuarterUsd, IS_USD)],
-          ["Exchange rate (reference)", `1 USD = ${exchangeRate} ZiG`],
+          ["Exchange rate (reference)", activeRateLabel],
         ]
       : [
           ["Assessment basis", ruleModeLabel],
           ["Rule version", `v${ruleVersion}`],
-          ["Active exchange rate", `1 USD = ${exchangeRate} ZiG`],
+          ["Active exchange rate", activeRateLabel],
           ["QPD instalment & cumulative target", `QPD${r.quarter}: ${percent(quarterPct)} instalment · ${percent(r.cumulative_percentage)} cumulative`],
           ["Income tax rate", percent(taxRate, 2)],
           ["AIDS levy (on tax after credits)", percent(aidsLevyRate, 2)],
@@ -361,7 +391,30 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
     `Rule v${ruleVersion} · Generated ${generatedIso}.${refsLine} ` +
     "Verify all figures against ZIMRA's TaRMS portal, or with a registered tax practitioner, before filing or making payment.";
   const wrapped = doc.splitTextToSize(disclaimer, pageWidth - marginX * 2);
+  const pageHeight = doc.internal.pageSize.getHeight();
+  if (y + wrapped.length * 10 > pageHeight - 36) {
+    doc.addPage();
+    y = 48;
+  }
   doc.text(wrapped, marginX, y);
+
+  const pageCount = doc.getNumberOfPages();
+  const statutoryFooter =
+    calculation.tax_year === 2026
+      ? "ITA s72 · PN 17/36/58 of 2026 · SI 81/2025"
+      : `ITA s72 · ${calculation.tax_year} rules`;
+  for (let p = 1; p <= pageCount; p += 1) {
+    doc.setPage(p);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(...INK_SOFT);
+    doc.text(
+      `Twelve C · W1–W4 Working Papers · ${calculation.tax_year} · Rule v${ruleVersion} · ${statutoryFooter} · Self-reported, not ZIMRA-verified`,
+      marginX,
+      pageHeight - 18
+    );
+    doc.text(`Page ${p} of ${pageCount}`, pageWidth - marginX, pageHeight - 18, { align: "right" });
+  }
 
   const filename = `Twelve-C-${safeFileSegment(business.name)}-${calculation.tax_year}-${safeFileSegment(
     calculation.quarter_label

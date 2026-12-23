@@ -123,3 +123,30 @@ test("buildValidationSummaryItems maps errors to exact section anchors", () => {
     ["exchange-rate", "income", "deductions", "withholding"]
   );
 });
+
+test("parseQpdFormDraft and isMeaningfulQpdDraft support optional exchange-rate provenance", () => {
+  const parsed = parseQpdFormDraft(
+    JSON.stringify({
+      version: 1,
+      exchangeRateInput: "26.8",
+      exchangeRateSource: "RBZ interbank",
+      exchangeRateDate: "2026-09-25",
+      exchangeRateOrigin: "retrieved",
+    })
+  );
+  assert.ok(parsed);
+  assert.equal(parsed.exchangeRateSource, "RBZ interbank");
+  assert.equal(parsed.exchangeRateDate, "2026-09-25");
+  assert.equal(parsed.exchangeRateOrigin, "retrieved");
+  assert.equal(isMeaningfulQpdDraft(parsed, "26.8"), true);
+
+  const fallbackOrigin = parseQpdFormDraft(
+    JSON.stringify({
+      version: 1,
+      exchangeRateInput: "26.8",
+      exchangeRateOrigin: "unknown_value",
+    })
+  );
+  assert.equal(fallbackOrigin?.exchangeRateOrigin, "user_entered");
+  assert.equal(fallbackOrigin?.exchangeRateSource, "");
+});

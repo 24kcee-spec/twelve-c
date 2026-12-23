@@ -23,3 +23,22 @@ export function formatDateTime(iso: string): string {
     minute: "2-digit",
   });
 }
+
+export function formatExchangeRateProvenance(meta?: {
+  source?: string | null;
+  date?: string | null;
+  origin?: "user_entered" | "retrieved" | null;
+}): string {
+  if (!meta) return "";
+  const parts: string[] = [];
+  const source = meta.source?.trim();
+  const date = meta.date?.trim();
+  if (source) parts.push(source);
+  if (date) parts.push(date);
+  if (meta.origin === "retrieved") {
+    parts.push("Retrieved");
+  } else if (meta.origin === "user_entered") {
+    parts.push("User-entered");
+  }
+  return parts.join(" · ");
+}

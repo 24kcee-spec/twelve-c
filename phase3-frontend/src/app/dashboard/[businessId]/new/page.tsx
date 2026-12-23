@@ -176,6 +176,10 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
   const [taxRatePct, setTaxRatePct] = useState<number | null>(null);
   const [aidsLevyPct, setAidsLevyPct] = useState<number | null>(null);
   const [exchangeRateInput, setExchangeRateInput] = useState("");
+  const [exchangeRateSource, setExchangeRateSource] = useState("");
+  const [exchangeRateDate, setExchangeRateDate] = useState("");
+  const [exchangeRateOrigin, setExchangeRateOrigin] = useState<"user_entered" | "retrieved">("user_entered");
+  const [showRateProvenance, setShowRateProvenance] = useState(false);
 
   const [tinyfishPlugin, setTinyfishPlugin] = useState<PluginOut | null>(null);
   const [fetchingRbzRate, setFetchingRbzRate] = useState(false);
@@ -268,7 +272,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       ].join(" ");
       const parsed = updated.last_sync?.ok ? extractRbzExchangeRate(summaryText) : null;
       if (parsed !== null && Number.isFinite(parsed) && parsed > 0) {
+        const isoDateMatch = summaryText.match(/\b(\d{4}-\d{2}-\d{2})\b/);
         syncRateDrafts(parsed, taxYear);
+        setExchangeRateOrigin("retrieved");
+        setExchangeRateSource("RBZ interbank via TinyFish");
+        setExchangeRateDate(isoDateMatch?.[1] ?? new Date().toISOString().slice(0, 10));
+        setShowRateProvenance(true);
         setRbzFetchNote(`Fetched from RBZ via TinyFish: ${parsed} ZiG/USD (${updated.last_sync?.headline ?? "RBZ"}).`);
         return;
       }
@@ -348,6 +357,12 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     setUsdAdjustments(prefill.usdAdjustments);
     setZigAdjustments(prefill.zigAdjustments);
     syncRateDrafts(prefill.exchangeRate, prefill.taxYear);
+    setExchangeRateSource(prefill.exchangeRateSource);
+    setExchangeRateDate(prefill.exchangeRateDate);
+    setExchangeRateOrigin(prefill.exchangeRateOrigin);
+    if (prefill.exchangeRateSource || prefill.exchangeRateDate || prefill.exchangeRateOrigin === "retrieved") {
+      setShowRateProvenance(true);
+    }
     setAssessedLossUsd(prefill.assessedLossUsd);
     setAssessedLossZig(prefill.assessedLossZig);
     setOtherTaxCreditsUsd(prefill.otherTaxCreditsUsd);
@@ -847,6 +862,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       usdAdjustments,
       zigAdjustments,
       exchangeRateInput,
+      exchangeRateSource,
+      exchangeRateDate,
+      exchangeRateOrigin,
       assessedLossUsd,
       assessedLossZig,
       otherTaxCreditsUsd,
@@ -895,6 +913,16 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       const parsedRate = Number(draft.exchangeRateInput);
       setExchangeRateInput(draft.exchangeRateInput);
       setExchangeRate(Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : null);
+    }
+    setExchangeRateSource(draft.exchangeRateSource ?? "");
+    setExchangeRateDate(draft.exchangeRateDate ?? "");
+    setExchangeRateOrigin(draft.exchangeRateOrigin === "retrieved" ? "retrieved" : "user_entered");
+    if (
+      (draft.exchangeRateSource ?? "").trim() !== "" ||
+      (draft.exchangeRateDate ?? "").trim() !== "" ||
+      draft.exchangeRateOrigin === "retrieved"
+    ) {
+      setShowRateProvenance(true);
     }
     setAssessedLossUsd(draft.assessedLossUsd);
     setAssessedLossZig(draft.assessedLossZig);
@@ -981,6 +1009,10 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     const defaultRate = resolveDefaultExchangeRatePrefill(business);
     setExchangeRate(defaultRate);
     setExchangeRateInput(defaultRate !== null ? String(defaultRate) : "");
+    setExchangeRateSource("");
+    setExchangeRateDate("");
+    setExchangeRateOrigin("user_entered");
+    setShowRateProvenance(false);
     setAssessedLossUsd(0);
     setAssessedLossZig(0);
     setOtherTaxCreditsUsd(0);
@@ -1099,6 +1131,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
     usdAdjustments,
     zigAdjustments,
     exchangeRateInput,
+    exchangeRateSource,
+    exchangeRateDate,
+    exchangeRateOrigin,
     assessedLossUsd,
     assessedLossZig,
     otherTaxCreditsUsd,
@@ -1174,6 +1209,9 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
         usd_adjustments: usdAdjustments,
         zig_adjustments: zigAdjustments,
         exchange_rate: submitExchangeRate,
+        exchange_rate_source: exchangeRateSource.trim() || null,
+        exchange_rate_date: exchangeRateDate.trim() || null,
+        exchange_rate_origin: exchangeRateOrigin,
         assessed_loss_usd: assessedLossUsd,
         assessed_loss_zig: assessedLossZig,
         other_tax_credits_usd: otherTaxCreditsUsd,
@@ -1647,6 +1685,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                       onChange={(e) => {
                         const raw = e.target.value;
                         setExchangeRateInput(raw);
+                        setExchangeRateOrigin("user_entered");
                         if (!raw.trim()) {
                           setExchangeRate(null);
                           return;
@@ -1666,6 +1705,61 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                     >
                       {fetchingRbzRate ? "Fetching RBZ rate\u2026" : "Fetch RBZ interbank rate"}
                     </Button>
+                  )}
+                </div>
+                <div className="mt-1">
+                  <button
+                    type="button"
+                    aria-expanded={showRateProvenance}
+                    onClick={() => setShowRateProvenance((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-faint transition hover:text-ink-soft"
+                  >
+                    <span>{showRateProvenance ? "Hide source & date" : "Add source & date (optional)"}</span>
+                    {!showRateProvenance && (exchangeRateSource.trim() || exchangeRateDate.trim() || exchangeRateOrigin === "retrieved") && (
+                      <span className="font-mono text-[10px] text-ink-soft">
+                        · {[exchangeRateSource.trim(), exchangeRateDate.trim(), exchangeRateOrigin === "retrieved" ? "Retrieved" : "User-entered"].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
+                  </button>
+                  {showRateProvenance && (
+                    <div className="mt-2.5 grid grid-cols-1 gap-3 rounded border border-line bg-paper/55 p-3 sm:grid-cols-12">
+                      <div className="sm:col-span-6">
+                        <Field
+                          label="Rate source (optional)"
+                          type="text"
+                          maxLength={255}
+                          placeholder="e.g. RBZ interbank rate, Q3 average"
+                          value={exchangeRateSource}
+                          onChange={(e) => setExchangeRateSource(e.target.value)}
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <Field
+                          label="Rate date (optional)"
+                          type="date"
+                          value={exchangeRateDate}
+                          onChange={(e) => setExchangeRateDate(e.target.value)}
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label htmlFor="exchange-rate-origin" className="mb-1.5 block text-xs font-medium text-ink-soft">
+                          Entry origin
+                        </label>
+                        <select
+                          id="exchange-rate-origin"
+                          value={exchangeRateOrigin}
+                          onChange={(e) =>
+                            setExchangeRateOrigin(
+                              e.target.value === "retrieved" ? "retrieved" : "user_entered"
+                            )
+                          }
+                          className="h-10 w-full rounded border border-line bg-surface px-2.5 text-sm text-ink focus:border-seal focus:outline-none"
+                        >
+                          <option value="user_entered">User-entered</option>
+                          <option value="retrieved">Retrieved</option>
+                        </select>
+                      </div>
+                    </div>
                   )}
                 </div>
                 {rbzFetchNote && <p className="text-xs text-ink-soft">{rbzFetchNote}</p>}

@@ -309,6 +309,9 @@ test("Excel formula-injection strings are prefixed with apostrophe and PDF embed
       sports_nssa_compliant: true,
       sports_evidence_reference: "-INV01",
       sports_corporate_taxpayer_confirmed: true,
+      exchange_rate_source: "RBZ interbank rate",
+      exchange_rate_date: "2026-03-25",
+      exchange_rate_origin: "retrieved",
     },
     {
       actual_usd_paid: 400,
@@ -350,12 +353,27 @@ test("Excel formula-injection strings are prefixed with apostrophe and PDF embed
   const readMeXml = entries.get("xl/worksheets/sheet1.xml") ?? "";
   const inputsXml = entries.get("xl/worksheets/sheet2.xml") ?? "";
   assert.match(readMeXml, /(&apos;|')=EvilCorp/);
+  assert.match(readMeXml, /Verification Status/);
+  assert.match(readMeXml, /Self-reported &amp; not ZIMRA-verified/);
+  assert.match(readMeXml, /W1 · Tax computation/);
+  assert.match(readMeXml, /W4 · TaRMS preparation/);
   assert.match(inputsXml, /(&apos;|')\+WHT01/);
   assert.match(inputsXml, /(&apos;|')-INV01/);
   assert.match(inputsXml, /(&apos;|')=HYPERLINK/);
+  assert.match(inputsXml, /Exchange Rate Source/);
+  assert.match(inputsXml, /RBZ interbank rate/);
+  assert.match(inputsXml, /2026-03-25/);
+  assert.match(inputsXml, /Retrieved/);
 
   const pdfBytes = buildWorkingPapersPdf("Ledger Corp", 2026, quarterData);
   const pdfText = Buffer.from(pdfBytes).toString("latin1");
+  assert.match(pdfText, /SELF-REPORTED & NOT ZIMRA-VERIFIED/);
+  assert.match(pdfText, /SRC, NSSA[\s\S]{0,60}ZIMRA/);
+  assert.match(pdfText, /RBZ interbank rate/);
+  assert.match(pdfText, /2026-03-25/);
+  assert.match(pdfText, /Retrieved/);
+  assert.match(pdfText, /W1.*W4/);
+  assert.match(pdfText, /ITA s72/);
   assert.match(pdfText, /Recorded payment & reversal ledger/i);
   assert.match(pdfText, /PRN-100/);
   assert.match(pdfText, /\\?\(inferred\\?\)/);

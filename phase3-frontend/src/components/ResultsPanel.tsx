@@ -4,11 +4,11 @@ import { ReactNode, useEffect, useRef, useState } from "react";
 import { InstalmentStatus } from "@/components/QuarterWheel";
 import { CurrencySplitBars } from "@/components/CurrencySplitBars";
 import { Disclosure } from "@/components/ui";
-import { money, percent } from "@/lib/format";
+import { formatExchangeRateProvenance, money, percent } from "@/lib/format";
 import { useCountUp } from "@/lib/useCountUp";
 import { QpdResultJson, QpdStoredInput } from "@/lib/types";
 import { getConfirmedPaidAmounts, getQuarterReconciliationStatus, QUARTER_DATES, startOfDay } from "@/lib/qpdStatus";
-import { resolveWithholdingBreakdown } from "@/lib/zimraMath";
+import { getTaxRules, resolveWithholdingBreakdown } from "@/lib/zimraMath";
 import { buildTarmsFilingSheet, formatTarmsClipboardSummary } from "@/lib/tarmsExport";
 
 const RETURN_DATES = ["20 Mar", "20 Jun", "20 Sep", "15 Dec"];
@@ -372,12 +372,34 @@ export function ResultsPanel({
 
   const tarmsSheet = buildTarmsFilingSheet(result, input, taxYear);
 
+  let resolvedRuleVersion = result.rule_version ?? "";
+  if (!resolvedRuleVersion) {
+    try {
+      resolvedRuleVersion = getTaxRules(taxYear).ruleVersion;
+    } catch {
+      resolvedRuleVersion = String(taxYear);
+    }
+  }
+  const statutoryRef =
+    taxYear === 2026
+      ? "ITA s72 · PN 17/36/58 of 2026 · SI 81/2025"
+      : `ITA s72 · ${taxYear} rule set`;
+  const ruleBasisShort =
+    ruleMode === "notice58_fixed_quarterly"
+      ? "Public Notice 58 of 2026 (fixed USD)"
+      : ruleMode === "50_50_basis"
+        ? "Par. 1A · 50:50 basis"
+        : ruleMode === "currency_of_trade"
+          ? "Par. 1B · Currency of trade"
+          : "Zero income";
+
   const panes: { id: PaneId; code: string; label: string }[] = [
     { id: "breakdown", code: "W1", label: "Tax computation" },
     { id: "split", code: "W2", label: "Currency split" },
     { id: "schedule", code: "W3", label: "QPD schedule" },
     { id: "tarms", code: "W4", label: "TaRMS preparation" },
   ];
+  const activePaneMeta = panes.find((pn) => pn.id === pane) ?? panes[0];
 
   return (
     <div className="border border-ink/15 bg-surface">
@@ -467,11 +489,19 @@ export function ResultsPanel({
           </div>
         </div>
 
-        {exchangeRate && !isNotice58 && (
-          <p className="mt-3 text-[11px] font-mono tabular-nums text-ink-faint">
-            Exchange rate applied: 1 USD = {exchangeRate} ZiG
-          </p>
-        )}
+        {exchangeRate && !isNotice58 && (() => {
+          const rateProv = formatExchangeRateProvenance({
+            source: input?.exchange_rate_source,
+            date: input?.exchange_rate_date,
+            origin: input?.exchange_rate_origin,
+          });
+          return (
+            <p className="mt-3 text-[11px] font-mono tabular-nums text-ink-faint">
+              Exchange rate applied: 1 USD = {exchangeRate} ZiG
+              {rateProv ? ` · ${rateProv}` : ""}
+            </p>
+          );
+        })()}
         <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-label={isNotice58 ? "Public Notice 58 quarter progress" : "Cumulative QPD target progress"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, isNotice58 ? result.quarter * 25 : result.cumulative_percentage * 100)}>
           <div
             className="h-full rounded-full bg-ink"
@@ -479,6 +509,18 @@ export function ResultsPanel({
               width: Math.min(100, isNotice58 ? result.quarter * 25 : result.cumulative_percentage * 100) + "%",
             }}
           />
+        </div>
+
+        <div
+          role="note"
+          aria-label="Self-reported verification disclosure"
+          className="mt-3 rounded border border-brass/35 bg-paper/90 px-3 py-2 text-[11px] leading-relaxed text-ink-soft"
+        >
+          <strong className="font-semibold text-ink">Self-reported · not ZIMRA-verified:</strong>{" "}
+          Payments recorded here and calculation inputs are user-entered records. Twelve C does not verify payments against a bank, TaRMS, or ZIMRA
+          {hasSportsCredit
+            ? ", and Section 13C sports credit claims are not verified against SRC, NSSA, or ZIMRA registries. Retain supporting invoices, registration proof, and clearances."
+            : "."}
         </div>
       </section>
 
@@ -783,6 +825,9 @@ export function ResultsPanel({
                           ZiG conversion rate source: {input.sports_exchange_rate_source}
                         </p>
                       )}
+                      <p className="mt-1.5 text-[11px] leading-snug text-ink-faint">
+                        Self-reported Section 13C claim — Twelve C does not connect to SRC, NSSA, or ZIMRA to verify registration, tax clearance, or expenditure evidence.
+                      </p>
                     </div>
                   )}
 
@@ -1055,10 +1100,13 @@ export function ResultsPanel({
                     QPD preparation figures · {tarmsSheet.quarterLabel} {taxYear}
                   </div>
                   <p className="mt-1 text-xs text-ink-soft">{tarmsSheet.assessmentBasisLabel}</p>
-                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-faint">Review these figures and transfer them to the applicable official ZIMRA QPD process yourself. This is not an official ZIMRA form and Twelve C does not submit or pay on your behalf.</p>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-faint">
+                    Review these figures and transfer them to the applicable official ZIMRA QPD process yourself. This is not an official ZIMRA form, Twelve C does not submit or pay on your behalf, and recorded payments{hasSportsCredit ? " and Section 13C claims" : ""} are self-reported rather than ZIMRA-verified.
+                  </p>
                   <p className="mt-0.5 font-mono text-[11px] text-ink-faint">
                     Return due {tarmsSheet.returnDueDate} · Payment due {tarmsSheet.paymentDueDate}
                     {tarmsSheet.exchangeRate ? ` · Rate ${tarmsSheet.exchangeRate} ZiG/USD` : ""}
+                    {resolvedRuleVersion ? ` · Rule v${resolvedRuleVersion}` : ""}
                   </p>
                 </div>
                 <button
@@ -1227,6 +1275,31 @@ export function ResultsPanel({
             </div>
           )}
       </div>
+
+      <footer
+        aria-label={`${activePaneMeta.code} workpaper rule and version details`}
+        className="border-t border-line bg-paper/55 px-4 py-2.5 sm:px-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[10px] text-ink-faint">
+          <span>
+            <strong className="font-semibold text-ink-soft">
+              {activePaneMeta.code} · {activePaneMeta.label}
+            </strong>
+            {" · "}Tax year {taxYear}
+            {" · "}Rule v{resolvedRuleVersion}
+            {" · "}{ruleBasisShort}
+            {exchangeRate && !isNotice58 ? ` · 1 USD = ${exchangeRate} ZiG` : ""}
+            {exchangeRate && !isNotice58 && input?.exchange_rate_origin === "retrieved"
+              ? " (Retrieved)"
+              : exchangeRate && !isNotice58 && (input?.exchange_rate_source?.trim() || input?.exchange_rate_date?.trim())
+                ? " (User-entered)"
+                : ""}
+          </span>
+          <span>
+            {statutoryRef} · Self-reported, not ZIMRA-verified
+          </span>
+        </div>
+      </footer>
     </div>
   );
 }

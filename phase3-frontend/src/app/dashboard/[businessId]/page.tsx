@@ -630,23 +630,50 @@ function BusinessContent({ businessId }: { businessId: string }) {
                     ) : null}
                   </div>
                 </div>
-                {(selected.status ?? "active") === "superseded" && selected.superseded_by_id && (
+                {(selected.status ?? "active") === "superseded" && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-surface-2 px-3.5 py-2 text-xs text-ink-soft">
                     <span>
                       You are viewing a <strong className="text-ink">superseded historical revision</strong>. Later calculations and exports use the active revision.
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const replacement = calculations.find((c) => c.id === selected.superseded_by_id);
-                        if (replacement) setSelected(replacement);
-                      }}
-                      className="font-semibold text-seal hover:underline"
-                    >
-                      View active revision &rarr;
-                    </button>
+                    {selected.superseded_by_id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const replacement = calculations.find((c) => c.id === selected.superseded_by_id);
+                          if (replacement) setSelected(replacement);
+                        }}
+                        className="font-semibold text-seal hover:underline"
+                      >
+                        View active revision &rarr;
+                      </button>
+                    )}
                   </div>
                 )}
+                {(selected.status ?? "active") === "voided" && (() => {
+                  const activeReplacement = calculations.find(
+                    (c) =>
+                      c.tax_year === selected.tax_year &&
+                      c.quarter === selected.quarter &&
+                      (c.status ?? "active") === "active"
+                  );
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-danger/35 bg-danger-soft px-3.5 py-2 text-xs text-danger">
+                      <span>
+                        This calculation was <strong className="font-semibold">voided</strong>
+                        {selected.voided_at ? ` on ${selected.voided_at.slice(0, 10)}` : ""}. It is read only, excluded from active compliance totals and exports, and keeps its payment audit trail intact.
+                      </span>
+                      {activeReplacement && (
+                        <button
+                          type="button"
+                          onClick={() => setSelected(activeReplacement)}
+                          className="shrink-0 font-semibold underline underline-offset-2 hover:text-ink"
+                        >
+                          View active Q{selected.quarter} &rarr;
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
                 <ResultsPanel
                   result={selected.result_json}
                   input={selected.input_json}
@@ -770,6 +797,28 @@ function BusinessContent({ businessId }: { businessId: string }) {
                               const calcStatus = c.status ?? "active";
                               const hasPayments =
                                 c.payment_confirmed_at !== null || (c.payments?.length ?? 0) > 0;
+                              const hasInferredDate = (c.payments ?? []).some((p) => Boolean(p.is_date_inferred));
+                              const hasSection13C =
+                                (c.result_json.sports_credit_opening_usd ?? 0) > 0 ||
+                                (c.result_json.sports_credit_opening_zig ?? 0) > 0 ||
+                                (c.result_json.sports_credit_eligible_usd ?? 0) > 0 ||
+                                (c.result_json.sports_credit_eligible_zig ?? 0) > 0 ||
+                                (c.result_json.sports_credit_applied_usd ?? 0) > 0 ||
+                                (c.result_json.sports_credit_applied_zig ?? 0) > 0 ||
+                                (c.result_json.sports_credit_carried_forward_usd ?? 0) > 0 ||
+                                (c.result_json.sports_credit_carried_forward_zig ?? 0) > 0 ||
+                                (c.result_json.sports_credit_added_to_assessed_loss_usd ?? 0) > 0 ||
+                                (c.result_json.sports_credit_added_to_assessed_loss_zig ?? 0) > 0;
+                              const ruleModeShort =
+                                c.result_json.rule_mode === "notice58_fixed_quarterly"
+                                  ? "Notice 58"
+                                  : c.result_json.rule_mode === "50_50_basis"
+                                    ? "Par. 1A 50:50"
+                                    : c.result_json.rule_mode === "currency_of_trade"
+                                      ? "Par. 1B Trade"
+                                      : c.result_json.rule_mode === "zero_income"
+                                        ? "Zero income"
+                                        : "";
                               const canDelete = calcStatus === "active" && !hasPayments;
                               const isConfirming = confirmingDeleteCalcId === c.id;
                               const isConfirmingVoid = confirmingVoidCalcId === c.id;
@@ -867,27 +916,54 @@ function BusinessContent({ businessId }: { businessId: string }) {
                                       <span className="flex min-w-0 flex-col items-start">
                                         <span className="flex flex-wrap items-center gap-2">
                                           <span className="truncate">{c.quarter_label}</span>
-                                          <span
-                                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-                                              calcStatus === "active"
-                                                ? "bg-seal-soft text-seal"
-                                                : calcStatus === "superseded"
-                                                  ? "bg-surface-2 text-ink-faint"
-                                                  : "bg-danger-soft text-danger"
-                                            }`}
-                                          >
-                                            {calcStatus}
+                                            <span
+                                              title={
+                                                calcStatus === "voided" && c.voided_at
+                                                  ? `Voided on ${c.voided_at.slice(0, 10)}`
+                                                  : undefined
+                                              }
+                                              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                                                calcStatus === "active"
+                                                  ? "bg-seal-soft text-seal"
+                                                  : calcStatus === "superseded"
+                                                    ? "bg-surface-2 text-ink-faint"
+                                                    : "bg-danger-soft text-danger"
+                                              }`}
+                                            >
+                                              {calcStatus === "voided" && c.voided_at
+                                                ? `Voided ${c.voided_at.slice(0, 10)}`
+                                                : calcStatus}
+                                            </span>
+                                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${paymentTone}`}>
+                                              {paymentState}
+                                            </span>
+                                            {hasInferredDate && (
+                                              <span
+                                                title="Contains carried or migrated payment entries whose date was inferred. Verify against bank or TaRMS receipts."
+                                                className="rounded border border-zig/35 bg-zig-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-zig"
+                                              >
+                                                Inferred date
+                                              </span>
+                                            )}
+                                            {hasSection13C && (
+                                              <span
+                                                title="Includes self-reported Section 13C sports credit claims (not verified against SRC, NSSA, or ZIMRA)."
+                                                className="rounded border border-brass/35 bg-paper px-1.5 py-0.5 font-mono text-[10px] font-medium text-brass"
+                                              >
+                                                13C unverified
+                                              </span>
+                                            )}
+                                            {isLatest && <Badge>Latest</Badge>}
+                                            {isSelected && <Badge variant="outline">Viewing</Badge>}
                                           </span>
-                                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${paymentTone}`}>
-                                            {paymentState}
+                                          <span className="mt-0.5 font-mono text-[11px] text-ink-faint">
+                                            {formatDateTime(c.created_at)}
+                                            {ruleModeShort ? ` · ${ruleModeShort}` : ""}
+                                            {c.result_json.rule_version ? ` · Rule v${c.result_json.rule_version}` : ""}
+                                            {calcStatus === "voided" && c.voided_at
+                                              ? ` · Voided ${formatDateTime(c.voided_at) || c.voided_at.slice(0, 10)}`
+                                              : ""}
                                           </span>
-                                          {isLatest && <Badge>Latest</Badge>}
-                                          {isSelected && <Badge variant="outline">Viewing</Badge>}
-                                        </span>
-                                        <span className="mt-0.5 font-mono text-[11px] text-ink-faint">
-                                          {formatDateTime(c.created_at)}
-                                          {c.result_json.rule_version ? ` · rules ${c.result_json.rule_version}` : ""}
-                                        </span>
                                       </span>
                                       <span className="shrink-0 font-mono tabular-nums">
                                         {c.result_json.total_tax_usd <= 0.005 && c.result_json.total_tax_zig > 0.005

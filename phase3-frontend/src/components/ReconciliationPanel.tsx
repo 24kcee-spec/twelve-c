@@ -850,11 +850,10 @@ export function ReconciliationPanel({
             </tbody>
           </table>
         </div>
-        <p className="mt-3 text-[11px] text-ink-faint">
-          Enter what you actually remitted to ZIMRA for each calculated quarter and save. Confirmed
-          payments stay in sync with your Overview and automatically reduce future quarters&apos; net
-          payable.
-        </p>
+        <div className="mt-3 rounded border border-brass/30 bg-paper/80 px-3 py-2 text-[11px] leading-relaxed text-ink-soft">
+          <strong className="font-semibold text-ink">Self-reported records:</strong>{" "}
+          Totals entered here are user-reported remittances and are not independently verified against a bank, TaRMS, or ZIMRA. Confirmed totals stay in sync with your Overview and reduce later quarters&apos; net payable. Avoid entering the same remittance both here and in the itemised PRN ledger.
+        </div>
       </div>
     </div>
   );

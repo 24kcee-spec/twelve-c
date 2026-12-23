@@ -414,7 +414,10 @@ export function PaymentTracker({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-ink-faint">{p.payment_date}</span>
                         {p.is_date_inferred && (
-                          <span className="rounded border border-line bg-paper px-1.5 py-0.5 font-mono text-[10px] text-ink-faint">
+                          <span
+                            title="Date inferred from a carried-forward or prior aggregate payment record. Confirm against bank or TaRMS receipt."
+                            className="rounded border border-zig/35 bg-zig-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-zig"
+                          >
                             Inferred date
                           </span>
                         )}
@@ -438,6 +441,11 @@ export function PaymentTracker({
                           {money(p.amount, p.currency)}
                         </span>
                       </div>
+                      {p.is_date_inferred && (
+                        <p className="text-[11px] text-zig">
+                          Date inferred from a carried or aggregate entry — verify against your bank or TaRMS receipt.
+                        </p>
+                      )}
                       {(p.reference || p.evidence_reference) && (
                         <p className="text-[11px] text-ink-faint">
                           {p.reference ? `Ref: ${p.reference}` : ""}

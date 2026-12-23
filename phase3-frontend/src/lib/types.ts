@@ -101,6 +101,9 @@ export interface QpdCalculationCreate {
   usd_adjustments?: CurrencyTaxAdjustmentsIn;
   zig_adjustments?: CurrencyTaxAdjustmentsIn;
   exchange_rate: number;
+  exchange_rate_source?: string | null;
+  exchange_rate_date?: string | null;
+  exchange_rate_origin?: "user_entered" | "retrieved" | null;
   tax_rate?: number | null;
   aids_levy_rate?: number | null;
   // Leave both undefined to let the backend auto-sum confirmed prior-quarter
@@ -235,6 +238,9 @@ export interface QpdStoredInput {
   usd_adjustments?: CurrencyTaxAdjustmentsIn;
   zig_adjustments?: CurrencyTaxAdjustmentsIn;
   exchange_rate: number;
+  exchange_rate_source?: string | null;
+  exchange_rate_date?: string | null;
+  exchange_rate_origin?: "user_entered" | "retrieved" | null;
   tax_rate: number;
   aids_levy_rate: number;
   quarter: number;

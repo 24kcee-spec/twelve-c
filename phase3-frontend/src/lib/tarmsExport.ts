@@ -1,4 +1,4 @@
-import { money, percent } from "./format";
+import { formatExchangeRateProvenance, money, percent } from "./format";
 import { QpdResultJson, QpdRuleMode, QpdStoredInput } from "./types";
 import { resolveWithholdingBreakdown } from "./zimraMath";
 
@@ -24,11 +24,17 @@ export interface TarmsFilingSheet {
   quarter: number;
   quarterLabel: string;
   taxYear?: number;
+  ruleVersion?: string;
+  statutoryRef?: string;
   ruleMode: QpdRuleMode;
   assessmentBasisLabel: string;
   returnDueDate: string;
   paymentDueDate: string;
   exchangeRate: number | null;
+  exchangeRateSource?: string | null;
+  exchangeRateDate?: string | null;
+  exchangeRateOrigin?: "user_entered" | "retrieved" | null;
+  exchangeRateProvenance?: string;
   taxRatePct: number | null;
   aidsLevyPct: number | null;
   isNotice58: boolean;
@@ -83,6 +89,14 @@ export function buildTarmsFilingSheet(
   const paymentDueRaw = result.due_date ?? PAYMENT_DUE_FULL[idx] ?? "25 March";
   const returnDueDate = taxYear && !/\b\d{4}\b/.test(returnDueRaw) ? `${returnDueRaw} ${taxYear}` : returnDueRaw;
   const paymentDueDate = taxYear && !/\b\d{4}\b/.test(paymentDueRaw) ? `${paymentDueRaw} ${taxYear}` : paymentDueRaw;
+
+  const ruleVersion = result.rule_version || undefined;
+  const statutoryRef =
+    taxYear === 2026
+      ? "ITA s72 · PN 17/36/58 of 2026 · SI 81/2025"
+      : taxYear
+        ? `ITA s72 · ${taxYear} rule set`
+        : "ITA s72";
 
   const assessmentBasisLabel = isNotice58
     ? "Public Notice 58 of 2026 — Fixed unregistered-trader QPD"
@@ -183,6 +197,8 @@ export function buildTarmsFilingSheet(
       quarter: result.quarter,
       quarterLabel: `QPD${result.quarter}`,
       taxYear,
+      ruleVersion,
+      statutoryRef,
       ruleMode,
       assessmentBasisLabel,
       returnDueDate,
@@ -474,11 +490,21 @@ export function buildTarmsFilingSheet(
     quarter: result.quarter,
     quarterLabel: `QPD${result.quarter}`,
     taxYear,
+    ruleVersion,
+    statutoryRef,
     ruleMode,
     assessmentBasisLabel,
     returnDueDate,
     paymentDueDate,
     exchangeRate: input?.exchange_rate ?? null,
+    exchangeRateSource: input?.exchange_rate_source ?? null,
+    exchangeRateDate: input?.exchange_rate_date ?? null,
+    exchangeRateOrigin: input?.exchange_rate_origin ?? null,
+    exchangeRateProvenance: formatExchangeRateProvenance({
+      source: input?.exchange_rate_source,
+      date: input?.exchange_rate_date,
+      origin: input?.exchange_rate_origin,
+    }),
     taxRatePct,
     aidsLevyPct,
     isNotice58: false,
@@ -489,10 +515,13 @@ export function buildTarmsFilingSheet(
 
 export function formatTarmsClipboardSummary(sheet: TarmsFilingSheet): string {
   const header = [
-    `ZIMRA TaRMS ${sheet.quarterLabel}${sheet.taxYear ? ` (${sheet.taxYear})` : ""}`,
+    `ZIMRA TaRMS ${sheet.quarterLabel}${sheet.taxYear ? ` (${sheet.taxYear})` : ""} · W4 TaRMS preparation`,
     `Basis: ${sheet.assessmentBasisLabel}`,
+    sheet.ruleVersion ? `Rule Version: v${sheet.ruleVersion}${sheet.statutoryRef ? ` (${sheet.statutoryRef})` : ""}` : null,
     `Return Due: ${sheet.returnDueDate} | Payment Due: ${sheet.paymentDueDate}`,
-    sheet.exchangeRate ? `Exchange Rate: 1 USD = ${sheet.exchangeRate} ZiG` : null,
+    sheet.exchangeRate
+      ? `Exchange Rate: 1 USD = ${sheet.exchangeRate} ZiG${sheet.exchangeRateProvenance ? ` (${sheet.exchangeRateProvenance})` : ""}`
+      : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -503,5 +532,5 @@ export function formatTarmsClipboardSummary(sheet: TarmsFilingSheet): string {
       : `[${r.boxCode}] ${r.label}: USD ${r.usdCopyValue} | ZiG ${r.zigCopyValue}`
   );
 
-  return `${header}\n\n${lines.join("\n")}\n\nNote: Independent calculation aid (Twelve C) — not affiliated with ZIMRA or TaRMS.`;
+  return `${header}\n\n${lines.join("\n")}\n\nNote: Independent calculation aid (Twelve C) — not affiliated with ZIMRA or TaRMS. Payments and Section 13C claims are self-reported and not independently verified against a bank, SRC, NSSA, or ZIMRA.`;
 }

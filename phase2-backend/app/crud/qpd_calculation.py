@@ -264,6 +264,9 @@ async def create_calculation(
 
     stored_input = dataclasses.asdict(engine_input)
     stored_input["withholding_credit_reference"] = data.withholding_credit_reference
+    stored_input["exchange_rate_source"] = data.exchange_rate_source
+    stored_input["exchange_rate_date"] = data.exchange_rate_date
+    stored_input["exchange_rate_origin"] = data.exchange_rate_origin
 
     # Serialize concurrent quarter revisions for this business on PostgreSQL.
     await db.execute(select(Business.id).where(Business.id == business.id).with_for_update())

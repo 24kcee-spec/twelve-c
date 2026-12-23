@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -48,6 +47,9 @@ class QpdCalculationCreate(BaseModel):
 
     # Required for each QPD: user enters the applicable quarterly average auction rate.
     exchange_rate: float = Field(gt=0)
+    exchange_rate_source: str | None = Field(default=None, max_length=255)
+    exchange_rate_date: str | None = Field(default=None, max_length=10)
+    exchange_rate_origin: Literal["user_entered", "retrieved"] | None = None
     # Deprecated legacy request fields are accepted but ignored. The engine
     # always obtains these rates from the verified tax-year registry.
     tax_rate: float | None = Field(default=None, ge=0, le=1, exclude=True)

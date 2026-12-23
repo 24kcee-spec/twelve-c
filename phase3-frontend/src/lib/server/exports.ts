@@ -1,6 +1,7 @@
 import zlib from "zlib";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { formatExchangeRateProvenance } from "../format";
 import { StoredCalculation } from "./store";
 import { getTaxRules, resolveWithholdingBreakdown } from "./zimraEngine";
 
@@ -94,7 +95,37 @@ export function buildWorkingPapersPdf(
     align: "right",
   });
 
-  let y = 108;
+  let y = 94;
+
+  const hasAny13c = quarters.some((q) => {
+    const r = q.calc?.result_json;
+    if (!r) return false;
+    return (
+      (r.sports_credit_opening_usd ?? 0) > 0 ||
+      (r.sports_credit_opening_zig ?? 0) > 0 ||
+      (r.sports_credit_eligible_usd ?? 0) > 0 ||
+      (r.sports_credit_eligible_zig ?? 0) > 0 ||
+      (r.sports_credit_applied_usd ?? 0) > 0 ||
+      (r.sports_credit_applied_zig ?? 0) > 0
+    );
+  });
+  const noticeText =
+    "SELF-REPORTED & NOT ZIMRA-VERIFIED: Recorded payments and calculation inputs are user-entered records. " +
+    "Twelve C does not verify payments against a bank, TaRMS, or ZIMRA" +
+    (hasAny13c
+      ? ", and Section 13C sports credit claims are not verified against SRC, NSSA, or ZIMRA registries. Retain supporting invoices, registration proof, and clearances."
+      : ". Verify all figures on TaRMS before filing.");
+  const noticeLines = doc.splitTextToSize(noticeText, pageWidth - marginX * 2 - 16);
+  const noticeHeight = Math.max(26, noticeLines.length * 9.5 + 10);
+  doc.setFillColor(...paper);
+  doc.setDrawColor(156, 107, 46);
+  doc.setLineWidth(0.7);
+  doc.rect(marginX, y, pageWidth - marginX * 2, noticeHeight, "FD");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.4);
+  doc.setTextColor(...ink);
+  doc.text(noticeLines, marginX + 8, y + 10);
+  y += noticeHeight + 14;
 
   const rows = quarters.map((q) => {
     const r = q.calc?.result_json;
@@ -111,7 +142,15 @@ export function buildWorkingPapersPdf(
             : r?.rule_mode === "zero_income"
               ? "Zero income"
               : "—";
-    const rateNote = inp?.exchange_rate && !isNotice58 ? `\n1 USD = ${inp.exchange_rate} ZiG` : "";
+    const rateProv = formatExchangeRateProvenance({
+      source: inp?.exchange_rate_source,
+      date: inp?.exchange_rate_date,
+      origin: inp?.exchange_rate_origin,
+    });
+    const rateNote =
+      inp?.exchange_rate && !isNotice58
+        ? `\n1 USD = ${inp.exchange_rate} ZiG${rateProv ? `\n${rateProv}` : ""}`
+        : "";
     const creditsAppliedUsd = (r?.other_credits_applied_usd ?? 0) + (r?.sports_credit_applied_usd ?? 0);
     const creditsAppliedZig = (r?.other_credits_applied_zig ?? 0) + (r?.sports_credit_applied_zig ?? 0);
     const creditNote =
@@ -194,6 +233,16 @@ export function buildWorkingPapersPdf(
     const r = q.calc?.result_json;
     const inp = q.calc?.input_json;
     if (!r || !inp) continue;
+    const qRateProv = formatExchangeRateProvenance({
+      source: inp.exchange_rate_source,
+      date: inp.exchange_rate_date,
+      origin: inp.exchange_rate_origin,
+    });
+    if (qRateProv && r.rule_mode !== "notice58_fixed_quarterly") {
+      extraNotes.push(
+        `${q.quarterLabel} exchange rate: 1 USD = ${inp.exchange_rate} ZiG (${qRateProv}).`
+      );
+    }
     if (r.rule_mode === "50_50_basis" && (r.fifty_fifty_excess_usd_transferred ?? 0) > 0.01) {
       extraNotes.push(
         `${q.quarterLabel}: Par. 1A 50:50 transferred ${fmtMoney(r.fifty_fifty_excess_usd_transferred, "USD")} excess USD income into ZiG at ${inp.exchange_rate} ZiG/USD.`
@@ -332,13 +381,17 @@ export function buildWorkingPapersPdf(
   doc.text(doc.splitTextToSize(note, pageWidth - marginX * 2), marginX, y + 2);
 
   const pageCount = doc.getNumberOfPages();
+  const statutoryFooter =
+    taxYear === 2026
+      ? "ITA s72 · PN 17/36/58 of 2026 · SI 81/2025"
+      : `ITA s72 · ${taxYear} rules`;
   for (let p = 1; p <= pageCount; p += 1) {
     doc.setPage(p);
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(7.5);
+    doc.setFontSize(7);
     doc.setTextColor(...inkSoft);
     doc.text(
-      `Twelve C Working Papers · ${taxYear} · Rule v${activeRuleVersion}`,
+      `Twelve C Working Papers · W1–W4 · ${taxYear} · Rule v${activeRuleVersion} · ${statutoryFooter} · Self-reported, not ZIMRA-verified`,
       marginX,
       pageHeight - 20
     );
@@ -503,21 +556,35 @@ export function buildWorkingPapersWorkbook(
     defaultRuleVersion;
   const generatedIso = new Date().toISOString();
 
+  const statutoryRef =
+    taxYear === 2026
+      ? "ITA s72 · PN 17/36/58 of 2026 · SI 81/2025"
+      : `ITA s72 · ${taxYear} rule set`;
+
   const readMeRows: CellValue[][] = [
     ["Twelve C - ZIMRA QPD Working Papers"],
     ["Business", businessName],
     ["Tax Year", taxYear],
     ["Rule Version", activeRuleVersion],
+    ["Statutory Basis", statutoryRef],
     ["Generated (UTC)", generatedIso],
+    [
+      "Verification Status",
+      "Self-reported & not ZIMRA-verified: recorded payments are not verified against a bank, TaRMS, or ZIMRA; Section 13C claims are not verified against SRC, NSSA, or ZIMRA registries.",
+    ],
     [
       "Disclaimer",
       "Working paper — not an official ZIMRA ITF12C form. Independent calculation aid — not affiliated with ZIMRA or TaRMS. Verify all figures on TaRMS before filing.",
     ],
     [],
-    ["Sheet", "Purpose"],
-    ["Read Me", "Overview, ITF 12C sequencing guide, rule version, and filing disclaimer"],
+    ["Sheet / Workpaper", "Purpose"],
+    ["Read Me", "Overview, ITF 12C sequencing guide, rule version, verification notice, and filing disclaimer"],
     ["Inputs", "Saved sales, expenses, pre-levy credits, separated WHT prepayments, references, rates, and confirmed payments per quarter"],
     ["Working Papers", "Live Excel formulas (with cached values) deriving ITF 12C tax due and Section 13C / 50:50 audit breakdown from Inputs"],
+    ["W1 · Tax computation", "Pre-split bridge, add-backs, capital allowances, credits, 3% AIDS levy & net QPD payable"],
+    ["W2 · Currency split", "Par. 1A 50:50 pool transfer vs Par. 1B Currency of Trade classification (>50% USD threshold)"],
+    ["W3 · QPD schedule", "Full-year 10%/25%/30%/35% instalments (10%/35%/65%/100% cumulative) & statutory dates"],
+    ["W4 · TaRMS preparation", "Copy-ready box summary for manual entry onto ZIMRA's TaRMS portal"],
   ];
 
   // Keep columns A..AK in exact index order so Inputs formulas remain stable.
@@ -564,6 +631,9 @@ export function buildWorkingPapersWorkbook(
       "13C Evidence Ref", // AM
       "Other Credits Ref", // AN
       "Rule Version", // AO
+      "Exchange Rate Source", // AP
+      "Exchange Rate Date", // AQ
+      "Exchange Rate Origin", // AR
     ],
   ];
 
@@ -726,6 +796,13 @@ export function buildWorkingPapersWorkbook(
       inp?.sports_evidence_reference ?? "",
       inp?.other_tax_credit_reference ?? "",
       res?.rule_version ?? activeRuleVersion,
+      inp?.exchange_rate_source ?? "",
+      inp?.exchange_rate_date ?? "",
+      inp?.exchange_rate_origin === "retrieved"
+        ? "Retrieved"
+        : inp?.exchange_rate_origin === "user_entered"
+          ? "User-entered"
+          : "",
     ]);
 
     const cumPct = isNotice58 ? 0 : (res?.cumulative_percentage ?? [0.1, 0.35, 0.65, 1.0][idx]);

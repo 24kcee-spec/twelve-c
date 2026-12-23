@@ -558,6 +558,9 @@ export interface RevisePrefill {
   usdAdjustments: CurrencyTaxAdjustmentsIn;
   zigAdjustments: CurrencyTaxAdjustmentsIn;
   exchangeRate: number;
+  exchangeRateSource: string;
+  exchangeRateDate: string;
+  exchangeRateOrigin: "user_entered" | "retrieved";
   taxRatePct: number;
   aidsLevyPct: number;
   assessedLossUsd: number;
@@ -618,6 +621,9 @@ export function buildRevisePrefill(
     usdAdjustments: { ...emptyAdjustments(), ...inp.usd_adjustments },
     zigAdjustments: { ...emptyAdjustments(), ...inp.zig_adjustments },
     exchangeRate: inp.exchange_rate ?? business?.default_exchange_rate ?? 26.8,
+    exchangeRateSource: inp.exchange_rate_source ?? "",
+    exchangeRateDate: inp.exchange_rate_date ?? "",
+    exchangeRateOrigin: inp.exchange_rate_origin === "retrieved" ? "retrieved" : "user_entered",
     taxRatePct: (inp.tax_rate ?? business?.default_tax_rate ?? 0.25) * 100,
     aidsLevyPct: (inp.aids_levy_rate ?? business?.default_aids_levy_rate ?? 0.03) * 100,
     assessedLossUsd: inp.assessed_loss_usd ?? 0,
@@ -743,6 +749,9 @@ export function buildRecalculationCreatePayload(calc: QpdCalculationOut): QpdCal
     usd_adjustments: { ...emptyAdjustments(), ...inp.usd_adjustments },
     zig_adjustments: { ...emptyAdjustments(), ...inp.zig_adjustments },
     exchange_rate: inp.exchange_rate,
+    exchange_rate_source: inp.exchange_rate_source?.trim() || null,
+    exchange_rate_date: inp.exchange_rate_date?.trim() || null,
+    exchange_rate_origin: inp.exchange_rate_origin ?? null,
     assessed_loss_usd: inp.assessed_loss_usd ?? 0,
     assessed_loss_zig: inp.assessed_loss_zig ?? 0,
     other_tax_credits_usd: inp.other_tax_credits_usd ?? 0,

@@ -63,6 +63,22 @@ def _pct(value) -> str:
     return f"{value * 100:.1f}%"
 
 
+def _rate_provenance(i: dict) -> str:
+    parts: list[str] = []
+    source = str(i.get("exchange_rate_source") or "").strip()
+    rate_date = str(i.get("exchange_rate_date") or "").strip()
+    origin = str(i.get("exchange_rate_origin") or "").strip()
+    if source:
+        parts.append(source)
+    if rate_date:
+        parts.append(rate_date)
+    if origin == "retrieved":
+        parts.append("Retrieved")
+    elif origin == "user_entered":
+        parts.append("User-entered")
+    return " \u00b7 ".join(parts)
+
+
 def _header(business_name: str, tax_year: int, generated_on: str, rule_version: str):
     def draw(canvas, doc):
         canvas.saveState()
@@ -78,11 +94,12 @@ def _header(business_name: str, tax_year: int, generated_on: str, rule_version: 
         canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 15 * mm, business_name)
         canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 21 * mm, f"Tax year {tax_year}  \u00b7  Generated {generated_on}")
         canvas.setFillColor(_INK_SOFT)
-        canvas.setFont("Helvetica", 7.5)
+        canvas.setFont("Helvetica", 7)
+        statutory = "ITA s72 \u00b7 PN 17/36/58 of 2026 \u00b7 SI 81/2025" if tax_year == 2026 else f"ITA s72 \u00b7 {tax_year} rules"
         canvas.drawString(
             18 * mm,
             12 * mm,
-            "Working paper \u2014 not an official ZIMRA ITF12C form. Confirm rates and figures on TaRMS before filing.",
+            f"Twelve C \u00b7 W1\u2013W4 Working Papers \u00b7 {tax_year} \u00b7 Rule v{rule_version} \u00b7 {statutory} \u00b7 Self-reported, not ZIMRA-verified",
         )
         canvas.drawRightString(A4[0] - 18 * mm, 12 * mm, f"Page {doc.page}")
         canvas.restoreState()
@@ -227,9 +244,11 @@ def _quarter_section(q: QuarterExportData) -> list:
         else "Zero turnover"
     )
     q_pct = res.get("quarter_percentage") or _quarter_pct(q.quarter)
+    rate_prov = _rate_provenance(i)
+    rate_prov_suffix = f" ({rate_prov})" if rate_prov else ""
     story.append(
         Paragraph(
-            f"Active exchange rate: 1 USD = {i.get('exchange_rate', 0):,.2f} ZiG  \u00b7  "
+            f"Active exchange rate: 1 USD = {i.get('exchange_rate', 0):,.2f} ZiG{rate_prov_suffix}  \u00b7  "
             f"Tax rate {_pct(i.get('tax_rate'))}  \u00b7  AIDS levy {_pct(i.get('aids_levy_rate'))}  \u00b7  "
             f"{_pct(q_pct)} instalment ({_pct(res.get('cumulative_percentage'))} cumulative)  \u00b7  {rule_label}",
             _STYLE_FAINT,
@@ -390,6 +409,47 @@ def build_qpd_pdf(
     )
 
     story: list = []
+
+    has_any_13c = any(
+        q.result
+        and (
+            float(q.result.get("sports_credit_opening_usd") or 0) > 0
+            or float(q.result.get("sports_credit_opening_zig") or 0) > 0
+            or float(q.result.get("sports_credit_eligible_usd") or 0) > 0
+            or float(q.result.get("sports_credit_eligible_zig") or 0) > 0
+            or float(q.result.get("sports_credit_applied_usd") or 0) > 0
+            or float(q.result.get("sports_credit_applied_zig") or 0) > 0
+        )
+        for q in quarters
+    )
+    verification_note = (
+        "<b>Self-reported &amp; not ZIMRA-verified:</b> Recorded payments and calculation inputs are user-entered records. "
+        "Twelve C does not verify payments against a bank, TaRMS, or ZIMRA"
+        + (
+            ", and Section 13C sports credit claims are not verified against SRC, NSSA, or ZIMRA registries. "
+            "Retain supporting invoices, registration proof, and clearances."
+            if has_any_13c
+            else ". Verify all figures on TaRMS before filing."
+        )
+    )
+    notice_tbl = Table(
+        [[Paragraph(verification_note, _STYLE_FAINT)]],
+        colWidths=[A4[0] - 36 * mm],
+    )
+    notice_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FBF7F0")),
+                ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#9C6B2E")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(notice_tbl)
+    story.append(Spacer(1, 5 * mm))
 
     story.append(Paragraph("What a QPD is", _STYLE_H2))
     story.append(

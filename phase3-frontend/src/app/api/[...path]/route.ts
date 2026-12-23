@@ -1997,6 +1997,23 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
               ? ""
               : undefined;
 
+        const exchangeRateSource =
+          typeof body.exchange_rate_source === "string" && body.exchange_rate_source.trim()
+            ? body.exchange_rate_source.trim().slice(0, 255)
+            : null;
+        const rawExchangeRateDate =
+          typeof body.exchange_rate_date === "string" ? body.exchange_rate_date.trim() : "";
+        if (rawExchangeRateDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawExchangeRateDate)) {
+          return jsonError(422, "Exchange rate date must use YYYY-MM-DD format.");
+        }
+        const exchangeRateDate = rawExchangeRateDate || null;
+        const exchangeRateOrigin: "user_entered" | "retrieved" | null =
+          body.exchange_rate_origin === "retrieved"
+            ? "retrieved"
+            : body.exchange_rate_origin === "user_entered"
+              ? "user_entered"
+              : null;
+
         const engineInput: EngineQpdInput & QpdStoredInput = {
           usd_sales: usdSales,
           zig_sales: zigSales,
@@ -2006,6 +2023,9 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
           usd_adjustments: usdAdjParsed.value,
           zig_adjustments: zigAdjParsed.value,
           exchange_rate: exchangeRate,
+          exchange_rate_source: exchangeRateSource,
+          exchange_rate_date: exchangeRateDate,
+          exchange_rate_origin: exchangeRateOrigin,
           tax_rate: taxRate,
           aids_levy_rate: aidsLevyRate,
           quarter,
