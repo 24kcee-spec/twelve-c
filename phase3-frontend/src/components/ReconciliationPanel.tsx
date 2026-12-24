@@ -10,6 +10,7 @@ import {
   QUARTER_DATES,
 } from "@/lib/qpdStatus";
 import { BusinessCompliance, QpdCalculationOut, QuarterBreakdown } from "@/lib/types";
+import { loadWorkingPaperMeta, type WorkingPaperMeta } from "@/lib/workingPaperMeta";
 import { Button } from "@/components/ui";
 
 function moneyOrDash(value: number | null, currency: "USD" | "ZIG"): string {
@@ -40,12 +41,14 @@ export function ReconciliationPanel({
   businessId,
   taxYear,
   calculations,
+  workingPaperMeta,
   onConfirmPayment,
   onCalculationsSynced,
 }: {
   businessId: string;
   taxYear: number;
   calculations?: QpdCalculationOut[];
+  workingPaperMeta?: Partial<WorkingPaperMeta>;
   onConfirmPayment?: (calcId: string, actualUsdPaid: number, actualZigPaid: number) => Promise<void>;
   onCalculationsSynced?: (nextCalculations: QpdCalculationOut[]) => void;
 }) {
@@ -136,10 +139,11 @@ export function ReconciliationPanel({
     setDownloading(kind);
     setDownloadError("");
     try {
+      const meta = workingPaperMeta ?? loadWorkingPaperMeta(businessId);
       if (kind === "excel") {
-        await api.downloadWorkingPapersExcel(businessId, taxYear);
+        await api.downloadWorkingPapersExcel(businessId, taxYear, meta);
       } else {
-        await api.downloadWorkingPapersPdf(businessId, taxYear);
+        await api.downloadWorkingPapersPdf(businessId, taxYear, meta);
       }
     } catch (err) {
       setDownloadError(extractApiErrorMessage(err, "Download failed."));

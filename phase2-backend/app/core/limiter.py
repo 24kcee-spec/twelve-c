@@ -1,3 +1,5 @@
+import logging
+
 from slowapi import Limiter
 from starlette.requests import Request
 
@@ -22,8 +24,15 @@ def get_real_client_ip(request: Request) -> str:
     return peer_host
 
 
+_logger = logging.getLogger("twelvec.limiter")
 _settings = get_settings()
+_storage_uri = (_settings.rate_limit_storage_url or "").strip() or "memory://"
+if _settings.environment.lower() == "production" and _storage_uri == "memory://":
+    _logger.warning(
+        "RATE_LIMIT_STORAGE_URL is not configured in production; falling back to per-process memory:// rate limiting."
+    )
+
 limiter = Limiter(
     key_func=get_real_client_ip,
-    storage_uri=(_settings.rate_limit_storage_url or "memory://"),
+    storage_uri=_storage_uri,
 )

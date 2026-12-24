@@ -29,6 +29,8 @@ import {
   hasWorkingPaperMeta,
   loadWorkingPaperMeta,
   saveWorkingPaperMeta,
+  workingPaperMetaFromBusiness,
+  workingPaperMetaToBusinessPatch,
   type WorkingPaperMeta,
 } from "@/lib/workingPaperMeta";
 
@@ -82,17 +84,34 @@ function BusinessContent({ businessId }: { businessId: string }) {
   const [overviewSyncError, setOverviewSyncError] = useState("");
   const [wpMeta, setWpMeta] = useState<WorkingPaperMeta>(() => emptyWorkingPaperMeta());
   const [wpMetaOpen, setWpMetaOpen] = useState(false);
+  const [wpMetaSaveState, setWpMetaSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const wpMetaSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setWpMeta(loadWorkingPaperMeta(businessId));
+    setWpMetaSaveState("idle");
+    return () => {
+      if (wpMetaSaveTimerRef.current) clearTimeout(wpMetaSaveTimerRef.current);
+    };
   }, [businessId]);
 
   function updateWpMeta<K extends keyof WorkingPaperMeta>(field: K, value: WorkingPaperMeta[K]) {
-    setWpMeta((prev) => {
-      const next = { ...prev, [field]: value };
-      saveWorkingPaperMeta(businessId, next);
-      return next;
-    });
+    const next = { ...wpMeta, [field]: value };
+    setWpMeta(next);
+    saveWorkingPaperMeta(businessId, next);
+    if (wpMetaSaveTimerRef.current) clearTimeout(wpMetaSaveTimerRef.current);
+    setWpMetaSaveState("saving");
+    wpMetaSaveTimerRef.current = setTimeout(() => {
+      api
+        .updateBusiness(businessId, workingPaperMetaToBusinessPatch(next))
+        .then((updated) => {
+          setBusiness(updated);
+          setWpMetaSaveState("saved");
+        })
+        .catch(() => {
+          setWpMetaSaveState("error");
+        });
+    }, 650);
   }
 
   useEffect(() => {
@@ -142,6 +161,11 @@ function BusinessContent({ businessId }: { businessId: string }) {
       .then(([b, calcs]) => {
         if (cancelled) return;
         setBusiness(b);
+        const serverMeta = workingPaperMetaFromBusiness(b);
+        if (hasWorkingPaperMeta(serverMeta)) {
+          setWpMeta(serverMeta);
+          saveWorkingPaperMeta(businessId, serverMeta);
+        }
         setCalculations(calcs);
         const firstActive =
           calcs.find((c) => (c.status ?? "active") === "active") ?? calcs[0] ?? null;
@@ -683,7 +707,13 @@ function BusinessContent({ businessId }: { businessId: string }) {
                         Working paper letterhead &amp; sign-off (optional)
                       </p>
                       <p className="text-[11px] text-ink-faint">
-                        Saved in this browser only · added to PDF and Excel exports.
+                        {wpMetaSaveState === "saving"
+                          ? "Saving to your account..."
+                          : wpMetaSaveState === "saved"
+                            ? "Saved to your account · added to PDF and Excel exports."
+                            : wpMetaSaveState === "error"
+                              ? "Saved in this browser (account sync failed) · added to exports."
+                              : "Saved to your account and browser · added to PDF and Excel exports."}
                       </p>
                     </div>
                     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -809,6 +839,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
                   businessId={businessId}
                   taxYear={selected.tax_year}
                   calculations={calculations}
+                  workingPaperMeta={wpMeta}
                   onConfirmPayment={onConfirmPaymentForCalc}
                   onCalculationsSynced={(nextCalcs) => {
                     setCalculations(nextCalcs);

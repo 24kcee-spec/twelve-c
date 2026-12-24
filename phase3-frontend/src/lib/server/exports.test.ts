@@ -417,5 +417,24 @@ test("Optional firm letterhead, TIN/BP, client ref, and sign-off block render sa
   assert.match(pdfText, /R\. Sibanda/);
 });
 
+test("Server PDF truncates long banner names to prevent overlap and preserves Generated timestamp", () => {
+  const q1 = makeStoredCalc(1);
+  const quarterData = buildQuarterExportData(new Map([[1, q1]]), 2026);
+  const longFirm = "Bulawayo Chartered Accountants and Corporate Tax Advisory Services Partnership LLP Zimbabwe";
+  const longBiz = "Southern Region Industrial Logistics & Manufacturing Holdings (Private) Limited";
 
-
+  const pdfBytes = buildWorkingPapersPdf(longBiz, 2026, quarterData, {
+    firmName: longFirm,
+    tinNumber: "2001234567",
+    clientRef: "BYO-LONG-001",
+    preparedBy: "T. Dube",
+    reviewedBy: "R. Sibanda",
+  });
+  const pdfText = Buffer.from(pdfBytes).toString("latin1");
+  assert.equal(pdfText.includes(longFirm), false);
+  assert.equal(pdfText.includes(longBiz), false);
+  assert.match(pdfText, /\.\.\./);
+  assert.match(pdfText, /Generated \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/);
+  assert.match(pdfText, /2001234567/);
+  assert.match(pdfText, /BYO-LONG-001/);
+});

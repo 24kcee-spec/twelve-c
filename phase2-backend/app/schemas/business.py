@@ -19,6 +19,11 @@ class BusinessCreate(BaseModel):
     notice58_trade_type: str | None = Field(default=None, max_length=64)
     years_in_operation: int | None = Field(default=None, ge=1, le=100)
     manufacturing_export_percent: float | None = Field(default=None, ge=0, le=100)
+    wp_firm_name: str | None = Field(default=None, max_length=120)
+    wp_tin_number: str | None = Field(default=None, max_length=60)
+    wp_client_ref: str | None = Field(default=None, max_length=60)
+    wp_prepared_by: str | None = Field(default=None, max_length=120)
+    wp_reviewed_by: str | None = Field(default=None, max_length=120)
 
     @model_validator(mode="after")
     def validate_profile(self):
@@ -37,6 +42,11 @@ class BusinessUpdate(BaseModel):
     notice58_trade_type: str | None = Field(default=None, max_length=64)
     years_in_operation: int | None = Field(default=None, ge=1, le=100)
     manufacturing_export_percent: float | None = Field(default=None, ge=0, le=100)
+    wp_firm_name: str | None = Field(default=None, max_length=120)
+    wp_tin_number: str | None = Field(default=None, max_length=60)
+    wp_client_ref: str | None = Field(default=None, max_length=60)
+    wp_prepared_by: str | None = Field(default=None, max_length=120)
+    wp_reviewed_by: str | None = Field(default=None, max_length=120)
 
 
 class BusinessOut(BaseModel):
@@ -51,6 +61,11 @@ class BusinessOut(BaseModel):
     notice58_trade_type: str | None
     years_in_operation: int | None
     manufacturing_export_percent: float | None
+    wp_firm_name: str | None = None
+    wp_tin_number: str | None = None
+    wp_client_ref: str | None = None
+    wp_prepared_by: str | None = None
+    wp_reviewed_by: str | None = None
     created_at: datetime
     updated_at: datetime
 

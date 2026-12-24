@@ -6,6 +6,8 @@ import {
   hasWorkingPaperMeta,
   normalizeWorkingPaperMeta,
   parseWorkingPaperMetaParams,
+  workingPaperMetaFromBusiness,
+  workingPaperMetaToBusinessPatch,
 } from "./workingPaperMeta";
 
 test("normalizeWorkingPaperMeta trims, removes control characters, and clamps length", () => {
@@ -42,4 +44,30 @@ test("query string round-trip omits blank values and preserves populated fields"
   assert.equal(parsed.reviewedBy, "");
   assert.equal(qs.includes("client_ref"), false);
   assert.equal(qs.includes("reviewed_by"), false);
+});
+
+test("business DB column mapping converts blank strings to null and sanitizes reads", () => {
+  const patch = workingPaperMetaToBusinessPatch({
+    firmName: "  Ncube & Co\u0007 ",
+    tinNumber: "   ",
+    clientRef: "BYO-011",
+    preparedBy: "T. Moyo",
+    reviewedBy: "",
+  });
+  assert.deepEqual(patch, {
+    wp_firm_name: "Ncube & Co",
+    wp_tin_number: null,
+    wp_client_ref: "BYO-011",
+    wp_prepared_by: "T. Moyo",
+    wp_reviewed_by: null,
+  });
+
+  const roundTrip = workingPaperMetaFromBusiness(patch);
+  assert.deepEqual(roundTrip, {
+    firmName: "Ncube & Co",
+    tinNumber: "",
+    clientRef: "BYO-011",
+    preparedBy: "T. Moyo",
+    reviewedBy: "",
+  });
 });

@@ -50,6 +50,11 @@ export interface Business {
   notice58_trade_type: string | null;
   years_in_operation: number | null;
   manufacturing_export_percent: number | null;
+  wp_firm_name?: string | null;
+  wp_tin_number?: string | null;
+  wp_client_ref?: string | null;
+  wp_prepared_by?: string | null;
+  wp_reviewed_by?: string | null;
   created_at: string;
   updated_at: string;
 }

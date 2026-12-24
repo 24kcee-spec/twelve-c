@@ -74,7 +74,7 @@ def _build_quarter_export_data(
 @router.get("/excel")
 async def export_working_papers_excel(
     business_id: uuid.UUID,
-    tax_year: int = Query(...),
+    tax_year: int = Query(..., ge=2000, le=2100),
     firm_name: str | None = Query(default=None, max_length=120),
     tin_number: str | None = Query(default=None, max_length=60),
     client_ref: str | None = Query(default=None, max_length=60),
@@ -95,11 +95,11 @@ async def export_working_papers_excel(
     latest_by_quarter = await get_latest_calculations_by_quarter(db, business.id, tax_year)
     quarters = _build_quarter_export_data(latest_by_quarter, tax_year)
     meta = {
-        "firm_name": firm_name,
-        "tin_number": tin_number,
-        "client_ref": client_ref,
-        "prepared_by": prepared_by,
-        "reviewed_by": reviewed_by,
+        "firm_name": firm_name if firm_name is not None else business.wp_firm_name,
+        "tin_number": tin_number if tin_number is not None else business.wp_tin_number,
+        "client_ref": client_ref if client_ref is not None else business.wp_client_ref,
+        "prepared_by": prepared_by if prepared_by is not None else business.wp_prepared_by,
+        "reviewed_by": reviewed_by if reviewed_by is not None else business.wp_reviewed_by,
     }
 
     workbook = build_qpd_workbook(business.name, tax_year, quarters, meta=meta)
@@ -118,7 +118,7 @@ async def export_working_papers_excel(
 @router.get("/pdf")
 async def export_working_papers_pdf(
     business_id: uuid.UUID,
-    tax_year: int = Query(...),
+    tax_year: int = Query(..., ge=2000, le=2100),
     firm_name: str | None = Query(default=None, max_length=120),
     tin_number: str | None = Query(default=None, max_length=60),
     client_ref: str | None = Query(default=None, max_length=60),
@@ -137,11 +137,11 @@ async def export_working_papers_pdf(
     latest_by_quarter = await get_latest_calculations_by_quarter(db, business.id, tax_year)
     quarters = _build_quarter_export_data(latest_by_quarter, tax_year)
     meta = {
-        "firm_name": firm_name,
-        "tin_number": tin_number,
-        "client_ref": client_ref,
-        "prepared_by": prepared_by,
-        "reviewed_by": reviewed_by,
+        "firm_name": firm_name if firm_name is not None else business.wp_firm_name,
+        "tin_number": tin_number if tin_number is not None else business.wp_tin_number,
+        "client_ref": client_ref if client_ref is not None else business.wp_client_ref,
+        "prepared_by": prepared_by if prepared_by is not None else business.wp_prepared_by,
+        "reviewed_by": reviewed_by if reviewed_by is not None else business.wp_reviewed_by,
     }
 
     generated_on = datetime.now().strftime("%d %B %Y")

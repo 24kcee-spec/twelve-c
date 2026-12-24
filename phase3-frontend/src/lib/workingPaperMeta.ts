@@ -103,3 +103,36 @@ export function parseWorkingPaperMetaParams(searchParams: URLSearchParams): Work
     reviewedBy: searchParams.get("reviewed_by") ?? "",
   });
 }
+
+export interface BusinessWorkingPaperColumns {
+  wp_firm_name?: string | null;
+  wp_tin_number?: string | null;
+  wp_client_ref?: string | null;
+  wp_prepared_by?: string | null;
+  wp_reviewed_by?: string | null;
+}
+
+export function workingPaperMetaFromBusiness(
+  business?: BusinessWorkingPaperColumns | null
+): WorkingPaperMeta {
+  return normalizeWorkingPaperMeta({
+    firmName: business?.wp_firm_name ?? "",
+    tinNumber: business?.wp_tin_number ?? "",
+    clientRef: business?.wp_client_ref ?? "",
+    preparedBy: business?.wp_prepared_by ?? "",
+    reviewedBy: business?.wp_reviewed_by ?? "",
+  });
+}
+
+export function workingPaperMetaToBusinessPatch(
+  meta?: Partial<WorkingPaperMeta> | null
+): Required<BusinessWorkingPaperColumns> {
+  const n = normalizeWorkingPaperMeta(meta);
+  return {
+    wp_firm_name: n.firmName || null,
+    wp_tin_number: n.tinNumber || null,
+    wp_client_ref: n.clientRef || null,
+    wp_prepared_by: n.preparedBy || null,
+    wp_reviewed_by: n.reviewedBy || null,
+  };
+}

@@ -153,6 +153,11 @@ export async function ensurePgSchema(): Promise<boolean> {
           notice58_trade_type TEXT,
           years_in_operation INTEGER,
           manufacturing_export_percent DOUBLE PRECISION,
+          wp_firm_name TEXT,
+          wp_tin_number TEXT,
+          wp_client_ref TEXT,
+          wp_prepared_by TEXT,
+          wp_reviewed_by TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
@@ -163,6 +168,11 @@ export async function ensurePgSchema(): Promise<boolean> {
         ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS notice58_trade_type TEXT;
         ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS years_in_operation INTEGER;
         ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS manufacturing_export_percent DOUBLE PRECISION;
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS wp_firm_name TEXT;
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS wp_tin_number TEXT;
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS wp_client_ref TEXT;
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS wp_prepared_by TEXT;
+        ALTER TABLE app_businesses ADD COLUMN IF NOT EXISTS wp_reviewed_by TEXT;
 
         CREATE TABLE IF NOT EXISTS app_qpd_calculations (
           id TEXT PRIMARY KEY,
@@ -305,6 +315,15 @@ export async function ensurePgSchema(): Promise<boolean> {
         CREATE INDEX IF NOT EXISTS ix_app_tinyfish_usage_scope_time
           ON app_tinyfish_usage (scope_key, created_at_ms);
 
+        CREATE TABLE IF NOT EXISTS app_rate_limits (
+          id TEXT PRIMARY KEY,
+          scope_key TEXT NOT NULL,
+          created_at_ms BIGINT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_app_rate_limits_scope_time
+          ON app_rate_limits (scope_key, created_at_ms);
+
         CREATE TABLE IF NOT EXISTS app_capital_assets (
           id TEXT PRIMARY KEY,
           user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
@@ -406,6 +425,11 @@ function mapBusinessRow(r: Record<string, unknown>): StoredBusiness {
     notice58_trade_type: r.notice58_trade_type ? String(r.notice58_trade_type) : null,
     years_in_operation: r.years_in_operation !== undefined && r.years_in_operation !== null ? Number(r.years_in_operation) : null,
     manufacturing_export_percent: r.manufacturing_export_percent !== undefined && r.manufacturing_export_percent !== null ? Number(r.manufacturing_export_percent) : null,
+    wp_firm_name: r.wp_firm_name ? String(r.wp_firm_name) : null,
+    wp_tin_number: r.wp_tin_number ? String(r.wp_tin_number) : null,
+    wp_client_ref: r.wp_client_ref ? String(r.wp_client_ref) : null,
+    wp_prepared_by: r.wp_prepared_by ? String(r.wp_prepared_by) : null,
+    wp_reviewed_by: r.wp_reviewed_by ? String(r.wp_reviewed_by) : null,
     created_at: String(r.created_at),
     updated_at: String(r.updated_at),
   };
@@ -624,9 +648,10 @@ export async function pgUpsertBusiness(b: StoredBusiness): Promise<void> {
        id, user_id, name, default_exchange_rate, default_tax_rate, default_aids_levy_rate,
        taxpayer_category, special_qpd_case, registered_with_zimra,
        notice58_trade_type, years_in_operation, manufacturing_export_percent,
+       wp_firm_name, wp_tin_number, wp_client_ref, wp_prepared_by, wp_reviewed_by,
        created_at, updated_at
      )
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
      ON CONFLICT (id) DO UPDATE SET
        name = EXCLUDED.name,
        default_exchange_rate = EXCLUDED.default_exchange_rate,
@@ -638,6 +663,11 @@ export async function pgUpsertBusiness(b: StoredBusiness): Promise<void> {
        notice58_trade_type = EXCLUDED.notice58_trade_type,
        years_in_operation = EXCLUDED.years_in_operation,
        manufacturing_export_percent = EXCLUDED.manufacturing_export_percent,
+       wp_firm_name = EXCLUDED.wp_firm_name,
+       wp_tin_number = EXCLUDED.wp_tin_number,
+       wp_client_ref = EXCLUDED.wp_client_ref,
+       wp_prepared_by = EXCLUDED.wp_prepared_by,
+       wp_reviewed_by = EXCLUDED.wp_reviewed_by,
        updated_at = EXCLUDED.updated_at`,
     [
       b.id,
@@ -652,6 +682,11 @@ export async function pgUpsertBusiness(b: StoredBusiness): Promise<void> {
       b.notice58_trade_type,
       b.years_in_operation,
       b.manufacturing_export_percent,
+      b.wp_firm_name ?? null,
+      b.wp_tin_number ?? null,
+      b.wp_client_ref ?? null,
+      b.wp_prepared_by ?? null,
+      b.wp_reviewed_by ?? null,
       b.created_at,
       b.updated_at,
     ]
@@ -1212,6 +1247,40 @@ export async function pgEnforceTinyFishQuota(
       [crypto.randomUUID(), scopeKey, nowMs]
     );
     return true;
+  });
+}
+
+export async function pgCheckSlidingWindowRateLimit(
+  scopeKey: string,
+  maxRequests: number,
+  windowMs: number,
+  nowMs = Date.now()
+): Promise<{ allowed: boolean; remaining: number; retryAfterSec: number }> {
+  return withPgTransaction(async (client) => {
+    const cutoffMs = nowMs - windowMs;
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`rl:${scopeKey}`]);
+    await client.query("DELETE FROM app_rate_limits WHERE created_at_ms < $1", [cutoffMs]);
+    const statsRes = await client.query(
+      "SELECT COUNT(*)::int AS cnt, MIN(created_at_ms)::bigint AS oldest FROM app_rate_limits WHERE scope_key = $1 AND created_at_ms >= $2",
+      [scopeKey, cutoffMs]
+    );
+    const count = Number(statsRes.rows[0]?.cnt ?? 0);
+    if (count >= maxRequests) {
+      const oldest = statsRes.rows[0]?.oldest !== null && statsRes.rows[0]?.oldest !== undefined
+        ? Number(statsRes.rows[0].oldest)
+        : nowMs;
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1000));
+      return { allowed: false, remaining: 0, retryAfterSec };
+    }
+    await client.query(
+      "INSERT INTO app_rate_limits (id, scope_key, created_at_ms) VALUES ($1, $2, $3)",
+      [crypto.randomUUID(), scopeKey, nowMs]
+    );
+    return {
+      allowed: true,
+      remaining: Math.max(0, maxRequests - (count + 1)),
+      retryAfterSec: 0,
+    };
   });
 }
 

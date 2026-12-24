@@ -23,6 +23,7 @@ import { getBackendTargetPath, rewriteUpstreamSetCookie } from "@/lib/server/pro
 import { isStatelessPluginRequest } from "@/lib/server/persistencePolicy";
 import {
   ensurePgSchema,
+  pgCheckSlidingWindowRateLimit,
   pgConfirmCalculationPayment,
   pgConfirmCalculationPaymentAtomic,
   pgConsumeMfaChallenge,
@@ -133,16 +134,27 @@ function getClientIp(req: NextRequest): string {
   return "unknown";
 }
 
-function enforceAuthRateLimit(
+async function checkSharedRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number
+) {
+  if (await ensurePgSchema()) {
+    return pgCheckSlidingWindowRateLimit(key, maxRequests, windowMs);
+  }
+  return checkSlidingWindowRateLimit(key, maxRequests, windowMs);
+}
+
+async function enforceAuthRateLimit(
   req: NextRequest,
   bucket: string,
   maxIpRequests: number,
   windowMs: number,
   email?: string,
   maxEmailRequests = 10
-): NextResponse | null {
+): Promise<NextResponse | null> {
   const ip = getClientIp(req);
-  const ipCheck = checkSlidingWindowRateLimit(`auth:${bucket}:ip:${ip}`, maxIpRequests, windowMs);
+  const ipCheck = await checkSharedRateLimit(`auth:${bucket}:ip:${ip}`, maxIpRequests, windowMs);
   if (!ipCheck.allowed) {
     return NextResponse.json(
       { detail: "Too many requests. Please wait before trying again." },
@@ -151,7 +163,7 @@ function enforceAuthRateLimit(
   }
   const cleanEmail = (email || "").trim().toLowerCase();
   if (cleanEmail) {
-    const emailCheck = checkSlidingWindowRateLimit(
+    const emailCheck = await checkSharedRateLimit(
       `auth:${bucket}:email:${cleanEmail}`,
       maxEmailRequests,
       windowMs
@@ -1045,7 +1057,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   if (route === "/auth/register" && method === "POST") {
     const body = await parseJson<{ email?: string; password?: string }>(req);
     const email = (body?.email || "").trim();
-    const limited = enforceAuthRateLimit(req, "register", 20, 60_000, email, 10);
+    const limited = await enforceAuthRateLimit(req, "register", 20, 60_000, email, 10);
     if (limited) return limited;
     const password = body?.password || "";
     if (!email || !email.includes("@")) return jsonError(422, "Invalid email address");
@@ -1093,7 +1105,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   if (route === "/auth/verify-email" && method === "POST") {
     const genericError = "That code is incorrect or has expired. Request a new one and try again.";
     const body = await parseJson<{ email?: string; code?: string }>(req);
-    const limited = enforceAuthRateLimit(req, "verify-email", 15, 60_000, body?.email, 10);
+    const limited = await enforceAuthRateLimit(req, "verify-email", 15, 60_000, body?.email, 10);
     if (limited) return limited;
     const user = await dbFindUserByEmail(body?.email || "");
     const code = (body?.code || "").trim();
@@ -1125,7 +1137,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
   if (route === "/auth/resend-verification" && method === "POST") {
     const body = await parseJson<{ email?: string }>(req);
-    const limited = enforceAuthRateLimit(req, "resend-verification", 12, 60_000, body?.email, 6);
+    const limited = await enforceAuthRateLimit(req, "resend-verification", 12, 60_000, body?.email, 6);
     if (limited) return limited;
     const user = await dbFindUserByEmail(body?.email || "");
     if (user && !user.isVerified) {
@@ -1152,7 +1164,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
   if (route === "/auth/forgot-password" && method === "POST") {
     const body = await parseJson<{ email?: string }>(req);
-    const limited = enforceAuthRateLimit(req, "forgot-password", 12, 60_000, body?.email, 6);
+    const limited = await enforceAuthRateLimit(req, "forgot-password", 12, 60_000, body?.email, 6);
     if (limited) return limited;
     const user = await dbFindUserByEmail(body?.email || "");
     if (user && user.hashedPassword !== null) {
@@ -1178,7 +1190,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   if (route === "/auth/reset-password" && method === "POST") {
     const genericError = "That code is incorrect or has expired. Request a new one and try again.";
     const body = await parseJson<{ email?: string; code?: string; new_password?: string }>(req);
-    const limited = enforceAuthRateLimit(req, "reset-password", 15, 60_000, body?.email, 10);
+    const limited = await enforceAuthRateLimit(req, "reset-password", 15, 60_000, body?.email, 10);
     if (limited) return limited;
     const user = await dbFindUserByEmail(body?.email || "");
     const code = (body?.code || "").trim();
@@ -1210,7 +1222,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
 
   if (route === "/auth/login" && method === "POST") {
     const body = await parseJson<{ email?: string; password?: string }>(req);
-    const limited = enforceAuthRateLimit(req, "login", 30, 60_000, body?.email, 12);
+    const limited = await enforceAuthRateLimit(req, "login", 30, 60_000, body?.email, 12);
     if (limited) return limited;
     const user = await dbFindUserByEmail(body?.email || "");
     if (!user || !user.hashedPassword || !verifyPassword(body?.password || "", user.hashedPassword)) {
@@ -1227,7 +1239,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
   }
 
   if (route === "/auth/mfa/login" && method === "POST") {
-    const limited = enforceAuthRateLimit(req, "mfa-login", 15, 60_000);
+    const limited = await enforceAuthRateLimit(req, "mfa-login", 15, 60_000);
     if (limited) return limited;
     const body = await parseJson<{ mfa_pending_token?: string; totp_code?: string }>(req);
     const jwtSecret = await getJwtSecret();
@@ -1627,6 +1639,8 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       return jsonError(422, err instanceof Error ? err.message : "Invalid taxpayer profile");
     }
 
+    const { sanitizeMetaValue } = await import("@/lib/workingPaperMeta");
+    const rawBiz = (body ?? {}) as Record<string, unknown>;
     const now = new Date().toISOString();
     const business: StoredBusiness = {
       id: newId(),
@@ -1641,6 +1655,11 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       notice58_trade_type: notice58TradeType,
       years_in_operation: yearsInOperation,
       manufacturing_export_percent: manufacturingExportPercent,
+      wp_firm_name: sanitizeMetaValue(rawBiz.wp_firm_name, 120) || null,
+      wp_tin_number: sanitizeMetaValue(rawBiz.wp_tin_number, 60) || null,
+      wp_client_ref: sanitizeMetaValue(rawBiz.wp_client_ref, 60) || null,
+      wp_prepared_by: sanitizeMetaValue(rawBiz.wp_prepared_by, 120) || null,
+      wp_reviewed_by: sanitizeMetaValue(rawBiz.wp_reviewed_by, 120) || null,
       created_at: now,
       updated_at: now,
     };
@@ -1699,6 +1718,22 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         if (body?.manufacturing_export_percent !== undefined) {
           business.manufacturing_export_percent =
             body.manufacturing_export_percent !== null ? Number(body.manufacturing_export_percent) : null;
+        }
+        const { sanitizeMetaValue } = await import("@/lib/workingPaperMeta");
+        if (body?.wp_firm_name !== undefined) {
+          business.wp_firm_name = body.wp_firm_name ? sanitizeMetaValue(body.wp_firm_name, 120) || null : null;
+        }
+        if (body?.wp_tin_number !== undefined) {
+          business.wp_tin_number = body.wp_tin_number ? sanitizeMetaValue(body.wp_tin_number, 60) || null : null;
+        }
+        if (body?.wp_client_ref !== undefined) {
+          business.wp_client_ref = body.wp_client_ref ? sanitizeMetaValue(body.wp_client_ref, 60) || null : null;
+        }
+        if (body?.wp_prepared_by !== undefined) {
+          business.wp_prepared_by = body.wp_prepared_by ? sanitizeMetaValue(body.wp_prepared_by, 120) || null : null;
+        }
+        if (body?.wp_reviewed_by !== undefined) {
+          business.wp_reviewed_by = body.wp_reviewed_by ? sanitizeMetaValue(body.wp_reviewed_by, 120) || null : null;
         }
 
         const profileTaxYear = defaultTaxYear();
@@ -2663,8 +2698,17 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         buildWorkingPapersPdf,
         buildWorkingPapersWorkbook,
       } = await import("@/lib/server/exports");
-      const { parseWorkingPaperMetaParams } = await import("@/lib/workingPaperMeta");
-      const wpMeta = parseWorkingPaperMetaParams(req.nextUrl.searchParams);
+      const { parseWorkingPaperMetaParams, workingPaperMetaFromBusiness } = await import("@/lib/workingPaperMeta");
+      const queryMeta = parseWorkingPaperMetaParams(req.nextUrl.searchParams);
+      const savedMeta = workingPaperMetaFromBusiness(business);
+      const sp = req.nextUrl.searchParams;
+      const wpMeta = {
+        firmName: sp.has("firm_name") ? queryMeta.firmName : savedMeta.firmName,
+        tinNumber: sp.has("tin_number") ? queryMeta.tinNumber : savedMeta.tinNumber,
+        clientRef: sp.has("client_ref") ? queryMeta.clientRef : savedMeta.clientRef,
+        preparedBy: sp.has("prepared_by") ? queryMeta.preparedBy : savedMeta.preparedBy,
+        reviewedBy: sp.has("reviewed_by") ? queryMeta.reviewedBy : savedMeta.reviewedBy,
+      };
       const latestByQuarter = await getLatestByQuarter(businessId, taxYear);
       const exportData = buildQuarterExportData(latestByQuarter, taxYear);
 

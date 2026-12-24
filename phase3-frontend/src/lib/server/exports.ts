@@ -77,27 +77,56 @@ export function buildWorkingPapersPdf(
   doc.setFillColor(...headerBand);
   doc.rect(0, 0, pageWidth, 82, "F");
 
+  const bannerInnerW = pageWidth - marginX * 2;
+  const leftMaxW = bannerInnerW * 0.56;
+  const rightMaxW = bannerInnerW * 0.40;
+  const fitPdfText = (text: string, maxWidth: number): string => {
+    if (!text || maxWidth <= 0) return "";
+    if (doc.getTextWidth(text) <= maxWidth) return text;
+    const ellipsis = "...";
+    if (doc.getTextWidth(ellipsis) >= maxWidth) return "";
+    let lo = 0;
+    let hi = text.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi + 1) / 2);
+      if (doc.getTextWidth(text.slice(0, mid).trimEnd() + ellipsis) <= maxWidth) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo > 0 ? `${text.slice(0, lo).trimEnd()}${ellipsis}` : "";
+  };
+
   doc.setFont("helvetica", "bold");
   doc.setFontSize(wpMeta.firmName ? 15 : 20);
   doc.setTextColor(255, 255, 255);
-  doc.text(wpMeta.firmName || "Twelve C", marginX, 34);
+  doc.text(fitPdfText(wpMeta.firmName || "Twelve C", leftMaxW), marginX, 34);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.5);
   doc.setTextColor(216, 207, 192);
   doc.text(
-    `${wpMeta.firmName ? "Prepared with Twelve C · " : ""}QPD Working Papers — ${taxYear} · Rule v${activeRuleVersion}`,
+    fitPdfText(
+      `${wpMeta.firmName ? "Prepared with Twelve C · " : ""}QPD Working Papers — ${taxYear} · Rule v${activeRuleVersion}`,
+      leftMaxW
+    ),
     marginX,
     50
   );
   doc.setFontSize(8);
-  doc.text("Working paper — not an official ZIMRA ITF12C form", marginX, 64);
+  doc.text(fitPdfText("Working paper — not an official ZIMRA ITF12C form", leftMaxW), marginX, 64);
 
   doc.setFontSize(8.5);
   doc.setTextColor(255, 255, 255);
-  doc.text(businessName, pageWidth - marginX, 34, { align: "right" });
+  doc.text(fitPdfText(businessName, rightMaxW), pageWidth - marginX, 34, { align: "right" });
   doc.setTextColor(216, 207, 192);
-  doc.text(`Generated ${generatedIso.slice(0, 19).replace("T", " ")} UTC`, pageWidth - marginX, 48, { align: "right" });
+  doc.text(
+    fitPdfText(`Generated ${generatedIso.slice(0, 19).replace("T", " ")} UTC`, rightMaxW),
+    pageWidth - marginX,
+    48,
+    { align: "right" }
+  );
   const headerRightSub =
     wpMeta.tinNumber || wpMeta.clientRef
       ? [
@@ -107,7 +136,7 @@ export function buildWorkingPapersPdf(
           .filter(Boolean)
           .join(" · ")
       : "Not affiliated with ZIMRA or TaRMS — verify before filing";
-  doc.text(headerRightSub, pageWidth - marginX, 62, {
+  doc.text(fitPdfText(headerRightSub, rightMaxW), pageWidth - marginX, 62, {
     align: "right",
   });
 

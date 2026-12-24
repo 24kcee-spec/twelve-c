@@ -37,6 +37,11 @@ class Business(Base):
     notice58_trade_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
     years_in_operation: Mapped[int | None] = mapped_column(Integer, nullable=True)
     manufacturing_export_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    wp_firm_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    wp_tin_number: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    wp_client_ref: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    wp_prepared_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    wp_reviewed_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

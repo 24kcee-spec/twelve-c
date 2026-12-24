@@ -97,6 +97,25 @@ def _clean_meta(meta: dict | None) -> dict[str, str]:
     return out
 
 
+def _fit_pdf_text(canvas, text: str, font_name: str, font_size: float, max_width: float) -> str:
+    if not text or max_width <= 0:
+        return ""
+    if canvas.stringWidth(text, font_name, font_size) <= max_width:
+        return text
+    ellipsis = "..."
+    ell_w = canvas.stringWidth(ellipsis, font_name, font_size)
+    if ell_w >= max_width:
+        return ""
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if canvas.stringWidth(text[:mid].rstrip(), font_name, font_size) + ell_w <= max_width:
+            lo = mid
+        else:
+            hi = mid - 1
+    return (text[:lo].rstrip() + ellipsis) if lo > 0 else ""
+
+
 def _header(
     business_name: str,
     tax_year: int,
@@ -116,25 +135,40 @@ def _header(
         meta_right_parts.append(f"TIN / BP: {m['tin_number']}")
     if m.get("client_ref"):
         meta_right_parts.append(f"Ref: {m['client_ref']}")
-    right_line2 = (
-        "  \u00b7  ".join(meta_right_parts)
-        if meta_right_parts
-        else f"Tax year {tax_year}  \u00b7  Generated {generated_on}"
-    )
+    right_line2 = f"Tax year {tax_year}  \u00b7  Generated {generated_on}"
+    right_line3 = "  \u00b7  ".join(meta_right_parts)
 
     def draw(canvas, doc):
         canvas.saveState()
+        inner_w = A4[0] - 36 * mm
+        left_max_w = inner_w * 0.56
+        right_max_w = inner_w * 0.40
+        title_font_size = 15 if firm_name else 20
+        title_text = _fit_pdf_text(
+            canvas, firm_name or "Twelve C", "Helvetica-Bold", title_font_size, left_max_w
+        )
+        sub_text = _fit_pdf_text(canvas, header_sub, "Helvetica", 9.0, left_max_w)
+        biz_text = _fit_pdf_text(canvas, business_name, "Helvetica", 8.5, right_max_w)
+        gen_text = _fit_pdf_text(canvas, right_line2, "Helvetica", 7.8, right_max_w)
+        ref_text = _fit_pdf_text(canvas, right_line3, "Helvetica", 7.5, right_max_w)
+
         canvas.setFillColor(colors.HexColor("#2B231D"))
         canvas.rect(0, A4[1] - 30 * mm, A4[0], 30 * mm, fill=1, stroke=0)
         canvas.setFillColor(colors.white)
-        canvas.setFont("Helvetica-Bold", 15 if firm_name else 20)
-        canvas.drawString(18 * mm, A4[1] - 15 * mm, firm_name or "Twelve C")
-        canvas.setFont("Helvetica", 9.5)
+        canvas.setFont("Helvetica-Bold", title_font_size)
+        canvas.drawString(18 * mm, A4[1] - 13 * mm, title_text)
+        canvas.setFont("Helvetica", 9.0)
         canvas.setFillColor(colors.HexColor("#D8CFC0"))
-        canvas.drawString(18 * mm, A4[1] - 21 * mm, header_sub)
+        canvas.drawString(18 * mm, A4[1] - 20.5 * mm, sub_text)
         canvas.setFont("Helvetica", 8.5)
-        canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 15 * mm, business_name)
-        canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 21 * mm, right_line2)
+        canvas.setFillColor(colors.white)
+        canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 12.5 * mm, biz_text)
+        canvas.setFillColor(colors.HexColor("#D8CFC0"))
+        canvas.setFont("Helvetica", 7.8)
+        canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 18.5 * mm, gen_text)
+        if ref_text:
+            canvas.setFont("Helvetica", 7.5)
+            canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 24 * mm, ref_text)
         canvas.setFillColor(_INK_SOFT)
         canvas.setFont("Helvetica", 7)
         statutory = (
