@@ -65,25 +65,42 @@ const TAX_RULE_REGISTRY: Record<number, TaxRuleSet> = {
   2026: makeRuleSet(2026, "2026.2"),
 };
 
+export const MIN_SUPPORTED_TAX_YEAR = 2000;
+export const MAX_SUPPORTED_TAX_YEAR = 2100;
+
 export function getSupportedTaxYears(): number[] {
   return Object.keys(TAX_RULE_REGISTRY)
     .map(Number)
     .sort((a, b) => a - b);
 }
 
+export function isCarryForwardTaxYear(taxYear: number): boolean {
+  return Number.isInteger(taxYear) && !(taxYear in TAX_RULE_REGISTRY) && taxYear >= MIN_SUPPORTED_TAX_YEAR && taxYear <= MAX_SUPPORTED_TAX_YEAR;
+}
+
 export function defaultTaxYear(): number {
   const currentYear = new Date().getFullYear();
-  if (currentYear in TAX_RULE_REGISTRY) return currentYear;
+  if (currentYear >= MIN_SUPPORTED_TAX_YEAR && currentYear <= MAX_SUPPORTED_TAX_YEAR) {
+    return currentYear;
+  }
   return Math.max(...Object.keys(TAX_RULE_REGISTRY).map(Number));
 }
 
 export function getTaxRules(taxYear: number): TaxRuleSet {
-  if (!Number.isInteger(taxYear)) {
-    throw new Error(`Twelve C does not yet support tax year ${taxYear}. Available tax years: ${Object.keys(TAX_RULE_REGISTRY).sort().join(", ")}.`);
+  if (!Number.isInteger(taxYear) || taxYear < MIN_SUPPORTED_TAX_YEAR || taxYear > MAX_SUPPORTED_TAX_YEAR) {
+    throw new Error(
+      `Invalid tax year ${taxYear}. Enter a whole tax year between ${MIN_SUPPORTED_TAX_YEAR} and ${MAX_SUPPORTED_TAX_YEAR}.`
+    );
   }
   const rules = TAX_RULE_REGISTRY[taxYear];
   if (rules) return rules;
-  throw new Error(`Twelve C does not yet support tax year ${taxYear}. Available tax years: ${Object.keys(TAX_RULE_REGISTRY).sort().join(", ")}.`);
+  const registeredYears = getSupportedTaxYears();
+  const maxYear = registeredYears[registeredYears.length - 1];
+  const minYear = registeredYears[0];
+  if (taxYear > maxYear) {
+    return makeRuleSet(taxYear, `${TAX_RULE_REGISTRY[maxYear].ruleVersion}-cf`);
+  }
+  return makeRuleSet(taxYear, `${TAX_RULE_REGISTRY[minYear].ruleVersion}-cf`);
 }
 
 export type TaxpayerCategory =
@@ -97,12 +114,12 @@ export type SpecialQpdCase = "standard" | "migrated_transport_operator" | "migra
 const NOTICE58_FIXED_AMOUNTS: Record<string, number> = { spare_parts_dealer: 9000, car_dealer: 15000, groceries_kitchenware_merchandiser: 9000, fabric_merchandiser: 12000, clothing_merchandiser_or_boutique: 12000, hardware_operator: 15000, tourism_lodge: 5000 };
 
 export function getNotice58FixedQpdAmount(taxYear: number, specialCase: SpecialQpdCase = "standard", registeredWithZimra = true, tradeType?: string | null): number | null {
-  if (["migrated_transport_operator", "migrated_professional"].includes(specialCase) && taxYear !== 2026) throw new Error("Migrated self-assessment QPD treatment is configured for 2026 only.");
+  if (["migrated_transport_operator", "migrated_professional"].includes(specialCase) && taxYear < 2026) throw new Error("Migrated self-assessment QPD treatment applies from tax year 2026 onwards.");
   if (specialCase !== "notice58_unregistered_trade") {
     if (!registeredWithZimra && !["migrated_transport_operator", "migrated_professional"].includes(specialCase)) throw new Error("This unregistered profile has no configured fixed QPD amount. Register or apply for registration with ZIMRA, or obtain tax advice.");
     return null;
   }
-  if (taxYear !== 2026) throw new Error("Public Notice 58 fixed quarterly amounts are configured for 2026 only.");
+  if (taxYear < 2026) throw new Error("Public Notice 58 fixed quarterly amounts apply from tax year 2026 onwards.");
   if (registeredWithZimra) throw new Error("The fixed Public Notice 58 amount applies only where the trader has not applied for or obtained ZIMRA registration by the QPD due date.");
   const amount = tradeType ? NOTICE58_FIXED_AMOUNTS[tradeType] : undefined;
   if (amount === undefined) throw new Error("Select the matching Public Notice 58 unregistered-trader category.");
@@ -158,8 +175,8 @@ export function validateTaxpayerProfile(
   if (!registeredWithZimra && !["migrated_transport_operator", "migrated_professional"].includes(specialCase)) {
     throw new Error("This unregistered profile has no configured fixed QPD amount. Register or apply for registration with ZIMRA, or obtain tax advice.");
   }
-  if (["migrated_transport_operator", "migrated_professional"].includes(specialCase) && taxYear !== 2026) {
-    throw new Error("Migrated self-assessment QPD treatment is configured for 2026 only.");
+  if (["migrated_transport_operator", "migrated_professional"].includes(specialCase) && taxYear < 2026) {
+    throw new Error("Migrated self-assessment QPD treatment applies from tax year 2026 onwards.");
   }
   if (taxYear < 2026 && !["company_or_trust", "individual_trade", "mining_company_or_trust"].includes(category)) {
     throw new Error(`The ${category} rate is not configured for tax year ${taxYear}.`);

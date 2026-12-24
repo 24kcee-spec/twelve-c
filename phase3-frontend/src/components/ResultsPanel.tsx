@@ -80,12 +80,12 @@ function CurrencyPair({
   return (
     <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono tabular-nums">
       <span className="inline-flex items-baseline gap-1.5">
-        <span className="font-sans text-[10px] uppercase tracking-wide text-ink-faint">USD</span>
+        <span className="font-sans text-xs text-ink-faint">USD</span>
         <span className={amountClass + " text-brass"}>{money(usd, "USD")}</span>
       </span>
       {!notice58 && (
         <span className="inline-flex items-baseline gap-1.5">
-          <span className="font-sans text-[10px] uppercase tracking-wide text-ink-faint">ZiG</span>
+          <span className="font-sans text-xs text-ink-faint">ZiG</span>
           <span className={amountClass + " text-zig"}>{money(zig, "ZIG")}</span>
         </span>
       )}
@@ -214,7 +214,7 @@ export function ResultsPanel({
 
   const paymentHasAmount = paidUsd > 0.005 || paidZig > 0.005;
   const paymentStatusLabel = noTaxDue
-    ? "Nil \u00B7 no tax due"
+    ? "Nil due"
     : currentPaid
       ? "Paid in full"
       : currentOverdue
@@ -222,19 +222,19 @@ export function ResultsPanel({
           ? "Overdue · part paid"
           : "Overdue · unpaid"
         : confirmed && paymentHasAmount
-          ? "Part payment recorded"
+          ? "Part paid"
           : confirmed
-            ? "Payment record saved · balance remains"
+            ? "Part-settled · balance due"
             : currentDueDate.getTime() === today.getTime()
               ? "Due today · unpaid"
-              : "Upcoming · not yet paid";
-  const paymentStatusTone = noTaxDue || currentPaid
-    ? "bg-seal-soft text-seal"
+              : "Upcoming · unpaid";
+  const paymentStatusColor = noTaxDue || currentPaid
+    ? { text: "text-seal", dot: "bg-seal" }
     : currentOverdue
-      ? "bg-danger-soft text-danger"
+      ? { text: "text-danger", dot: "bg-danger" }
       : confirmed && paymentHasAmount
-        ? "bg-zig-soft text-zig"
-        : "bg-surface-2 text-ink-soft";
+        ? { text: "text-zig", dot: "bg-zig" }
+        : { text: "text-ink-soft", dot: "bg-ink-faint/60" };
 
   const isCapped = result.payment_ratio_usd === 0.5 && result.usd_ratio !== 0.5;
   const ruleMode =
@@ -383,7 +383,11 @@ export function ResultsPanel({
   const statutoryRef =
     taxYear === 2026
       ? "ITA s72 · PN 17/36/58 of 2026 · SI 81/2025"
-      : `ITA s72 · ${taxYear} rule set`;
+      : taxYear > 2026
+        ? "ITA s72 · 2026.2 rules carried forward"
+        : taxYear < 2025
+          ? "ITA s72 · 2025.1 baseline carried forward"
+          : `ITA s72 · ${taxYear} rule set`;
   const ruleBasisShort =
     ruleMode === "notice58_fixed_quarterly"
       ? "Public Notice 58 of 2026 (fixed USD)"
@@ -406,50 +410,52 @@ export function ResultsPanel({
       <section aria-labelledby="qpd-result-title" className="border-b border-ink/15 bg-paper/45 px-4 py-4 sm:px-5 sm:py-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-brass">
-              QPD{result.quarter} result · {taxYear}
+            <p className="text-xs font-medium text-brass">
+              QPD{result.quarter} summary · {taxYear}
             </p>
-            <h2 id="qpd-result-title" className="mt-1 font-display text-xl font-semibold text-ink sm:text-2xl">
+            <h2 id="qpd-result-title" className="mt-0.5 font-display text-xl font-semibold text-ink sm:text-2xl">
               Amount due for this quarter
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-ink-soft">
               {isNotice58
                 ? "Fixed quarterly USD obligation under Public Notice 58 of 2026."
-                : "Net QPD amount after the cumulative target, confirmed prior-quarter payments and eligible withholding credits."}
+                : "Cumulative target less prior confirmed payments and eligible WHT credits."}
             </p>
-            <p className="mt-2 text-[11px] text-ink-faint">
-              Return due {currentMeta.returnShort} {taxYear} · Payment due {currentMeta.short} {taxYear}
+            <p className="mt-1.5 text-xs text-ink-faint">
+              Return due <span className="font-mono">{currentMeta.returnShort} {taxYear}</span>
+              {" · "}Payment due <span className="font-mono">{currentMeta.short} {taxYear}</span>
             </p>
           </div>
-          <span role="status" className={"shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold " + paymentStatusTone}>
+          <span role="status" className={`inline-flex shrink-0 items-center gap-2 text-xs font-semibold ${paymentStatusColor.text}`}>
+            <span className={`h-2 w-2 rounded-full ${paymentStatusColor.dot}`} />
             {paymentStatusLabel}
           </span>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <article className="min-w-0 rounded-md border border-line bg-surface px-3.5 py-3">
+        <div className="mt-4 grid grid-cols-1 divide-y divide-line border-y border-line sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <article className="min-w-0 py-3 sm:pr-4">
             <p className="text-xs font-medium text-ink-faint">Net payable now</p>
             <CurrencyPair usd={result.net_payable_usd} zig={result.net_payable_zig} notice58={isNotice58} prominent />
-            <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">
-              Amount due for QPD{result.quarter}, not the full-year tax estimate.
+            <p className="mt-1.5 text-xs text-ink-faint">
+              QPD{result.quarter} instalment due, not annual tax.
             </p>
           </article>
 
-          <article className="min-w-0 rounded-md border border-line bg-surface px-3.5 py-3">
-            <p className="text-xs font-medium text-ink-faint">Payment recorded for this QPD</p>
+          <article className="min-w-0 py-3 sm:px-4">
+            <p className="text-xs font-medium text-ink-faint">Recorded paid (this QPD)</p>
             {confirmed ? (
               <CurrencyPair usd={paidUsd} zig={paidZig} notice58={isNotice58} />
             ) : (
               <p className="mt-2 text-sm font-semibold text-ink-soft">Not recorded</p>
             )}
-            <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">
+            <p className="mt-1.5 text-xs text-ink-faint">
               {confirmed && paymentConfirmedAt
-                ? "Recorded on " + new Date(paymentConfirmedAt).toLocaleDateString("en-ZW", { day: "numeric", month: "short", year: "numeric" }) + "."
-                : "No current-quarter payment has been confirmed."}
+                ? `Recorded ${new Date(paymentConfirmedAt).toLocaleDateString("en-ZW", { day: "numeric", month: "short", year: "numeric" })}`
+                : "No payment recorded yet."}
             </p>
           </article>
 
-          <article className="min-w-0 rounded-md border border-ink/15 bg-surface-2/55 px-3.5 py-3">
+          <article className="min-w-0 py-3 sm:pl-4">
             <p className="text-xs font-medium text-ink-faint">Remaining balance</p>
             {noTaxDue ? (
               <p className="mt-2 text-sm font-semibold text-seal">Nil {"\u00B7"} no tax due</p>
@@ -457,34 +463,34 @@ export function ResultsPanel({
               <CurrencyPair usd={currentBalanceUsd} zig={currentBalanceZig} notice58={isNotice58} prominent />
             )}
             {(overpaidUsd > 0.005 || overpaidZig > 0.005) && (
-              <p className="mt-2 text-[11px] leading-relaxed text-seal">
+              <p className="mt-1.5 text-xs text-seal">
                 Overpaid
-                {overpaidUsd > 0.005 ? " · " + money(overpaidUsd, "USD") : ""}
-                {overpaidZig > 0.005 ? " · " + money(overpaidZig, "ZIG") : ""}
+                {overpaidUsd > 0.005 ? ` · ${money(overpaidUsd, "USD")}` : ""}
+                {overpaidZig > 0.005 ? ` · ${money(overpaidZig, "ZIG")}` : ""}
               </p>
             )}
             {!noTaxDue && overpaidUsd <= 0.005 && overpaidZig <= 0.005 && (
-              <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">
-                {confirmed ? "Net payable less this quarter's confirmed payment." : "Full net payable remains outstanding until a payment is recorded."}
+              <p className="mt-1.5 text-xs text-ink-faint">
+                {confirmed ? "Net payable less confirmed payment." : "Outstanding until payment is recorded."}
               </p>
             )}
           </article>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 border-t border-line pt-3 sm:grid-cols-2">
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
+            <p className="text-xs font-medium text-ink-faint">
               {isNotice58 ? "Annual fixed obligation" : "Annual tax chargeable"}
             </p>
             <CurrencyPair usd={result.total_tax_usd} zig={result.total_tax_zig} notice58={isNotice58} />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
-              {isNotice58 ? "Cumulative fixed obligation" : "Cumulative QPD target · " + percent(result.cumulative_percentage)}
+            <p className="text-xs font-medium text-ink-faint">
+              {isNotice58 ? "Cumulative fixed obligation" : `Cumulative QPD target (${percent(result.cumulative_percentage)})`}
             </p>
             <CurrencyPair usd={result.cumulative_due_usd} zig={result.cumulative_due_zig} notice58={isNotice58} />
-            <p className="mt-1 text-[11px] text-ink-faint">
-              {isNotice58 ? "Fixed amount through this quarter." : "This quarter adds " + percent(quarterPct) + " to the annual target."}
+            <p className="mt-1 text-xs text-ink-faint">
+              {isNotice58 ? "Fixed charge through this quarter." : `Includes ${percent(quarterPct)} instalment for QPD${result.quarter}.`}
             </p>
           </div>
         </div>
@@ -514,12 +520,12 @@ export function ResultsPanel({
         <div
           role="note"
           aria-label="Self-reported verification disclosure"
-          className="mt-3 rounded border border-brass/35 bg-paper/90 px-3 py-2 text-[11px] leading-relaxed text-ink-soft"
+          className="mt-3 border-l-2 border-brass/70 pl-3 py-0.5 text-xs leading-relaxed text-ink-soft"
         >
           <strong className="font-semibold text-ink">Self-reported · not ZIMRA-verified:</strong>{" "}
-          Payments recorded here and calculation inputs are user-entered records. Twelve C does not verify payments against a bank, TaRMS, or ZIMRA
+          Figures and payment entries are user-recorded, not verified against banks, TaRMS, or ZIMRA
           {hasSportsCredit
-            ? ", and Section 13C sports credit claims are not verified against SRC, NSSA, or ZIMRA registries. Retain supporting invoices, registration proof, and clearances."
+            ? " (Section 13C claims are not checked against SRC, NSSA, or ZIMRA registries)."
             : "."}
         </div>
       </section>
@@ -690,17 +696,17 @@ export function ResultsPanel({
                     2. Currency split ({ruleMode === "50_50_basis" ? "Par. 1A 50:50 basis" : ruleMode === "currency_of_trade" ? "Par. 1B Currency of Trade" : "Zero income"})
                   </SectionLabel>
                   {ruleMode === "50_50_basis" && (
-                    <div className="my-2 rounded border border-brass/30 bg-surface-2/60 px-3 py-2.5 text-xs text-ink-soft">
-                      <span className="font-semibold text-ink">Why adjusted figures differ from sales entered: </span>
-                      USD income is {percent(result.usd_ratio)} (&gt; 50%), so Public Notices 17, 36 &amp; 58 require splitting the combined tax base 50% USD / 50% ZiG.{" "}
+                    <div className="my-2 border-l-2 border-brass/60 pl-3 py-1 text-xs text-ink-soft">
+                      <span className="font-semibold text-ink">Why adjusted figures differ: </span>
+                      USD income is {percent(result.usd_ratio)} (&gt; 50%), so Public Notices 17, 36 &amp; 58 split the combined base 50% USD / 50% ZiG.{" "}
                       <span className="font-mono font-semibold text-ink">
                         {money(excessUsdTransferred, "USD")}
                       </span>{" "}
-                      of excess USD income was re-attributed into ZiG
+                      moved from USD to ZiG
                       {exchangeRate
                         ? ` (${money(excessUsdTransferred * exchangeRate, "ZIG")} at ${exchangeRate} ZiG/USD)`
                         : ""}
-                      , and allowable deductions &amp; assessed losses were pooled on the same 50:50 basis.
+                      ; deductions and assessed losses are pooled on the same 50:50 basis.
                     </div>
                   )}
                   <Row
@@ -789,31 +795,31 @@ export function ResultsPanel({
                   <Row label="Total tax chargeable (annual)" usd={result.total_tax_usd} zig={result.total_tax_zig} strong />
 
                   {hasSportsCredit && (
-                    <div className="my-2 rounded border border-line bg-paper/70 px-3 py-2.5 text-xs">
+                    <div className="my-3 border-y border-line py-2.5 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-ink">Section 13C Credit Ledger</span>
-                        <span className="rounded bg-zig-soft px-2 py-0.5 font-mono text-[10px] font-medium text-zig">
-                          Requires supporting evidence review
+                        <span className="font-semibold text-ink">Section 13C credit ledger</span>
+                        <span className="text-xs font-medium text-zig">
+                          Evidence review required
                         </span>
                       </div>
-                      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-[11px] tabular-nums text-ink-soft sm:grid-cols-4">
+                      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-ink-soft sm:grid-cols-4">
                         <div>
-                          <span className="block text-[10px] text-ink-faint">Opening b/f</span>
-                          <span>{money(sportsOpeningUsd, "USD")} / {money(sportsOpeningZig, "ZIG")}</span>
+                          <span className="block text-[11px] text-ink-faint">Opening b/f</span>
+                          <span className="font-mono tabular-nums">{money(sportsOpeningUsd, "USD")} / {money(sportsOpeningZig, "ZIG")}</span>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-ink-faint">Eligible (US$10k cap)</span>
-                          <span>{money(sportsEligibleUsd, "USD")} / {money(sportsEligibleZig, "ZIG")}</span>
+                          <span className="block text-[11px] text-ink-faint">Eligible (US$10k cap)</span>
+                          <span className="font-mono tabular-nums">{money(sportsEligibleUsd, "USD")} / {money(sportsEligibleZig, "ZIG")}</span>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-ink-faint">Applied</span>
-                          <span className="text-seal">{money(sportsAppliedUsd, "USD")} / {money(sportsAppliedZig, "ZIG")}</span>
+                          <span className="block text-[11px] text-ink-faint">Applied</span>
+                          <span className="font-mono tabular-nums text-seal">{money(sportsAppliedUsd, "USD")} / {money(sportsAppliedZig, "ZIG")}</span>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-ink-faint">
+                          <span className="block text-[11px] text-ink-faint">
                             {sportsLossUsd > 0 || sportsLossZig > 0 ? "Added to loss" : "Closing c/f"}
                           </span>
-                          <span>
+                          <span className="font-mono tabular-nums">
                             {sportsLossUsd > 0 || sportsLossZig > 0
                               ? `${money(sportsLossUsd, "USD")} / ${money(sportsLossZig, "ZIG")}`
                               : `${money(sportsCarryUsd, "USD")} / ${money(sportsCarryZig, "ZIG")}`}
@@ -825,9 +831,6 @@ export function ResultsPanel({
                           ZiG conversion rate source: {input.sports_exchange_rate_source}
                         </p>
                       )}
-                      <p className="mt-1.5 text-[11px] leading-snug text-ink-faint">
-                        Self-reported Section 13C claim — Twelve C does not connect to SRC, NSSA, or ZIMRA to verify registration, tax clearance, or expenditure evidence.
-                      </p>
                     </div>
                   )}
 
@@ -982,37 +985,37 @@ export function ResultsPanel({
                         : "Income Tax + AIDS Levy split"
                     }`}
               </div>
-              <div className="space-y-2 sm:hidden">
+              <div className="divide-y divide-line border-y border-line sm:hidden">
                 {scheduleRows.map((row) => {
                   const meta = STATUS_META[row.status];
                   return (
-                    <article key={row.label} className="rounded-md border border-line bg-paper/50 p-3">
+                    <article key={row.label} className="py-3">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
                           <p className="text-sm font-semibold text-ink">{row.label} · {percent(row.percentage)}</p>
-                          <p className="mt-0.5 text-[11px] text-ink-faint">
-                            Return {row.returnDate} · Pay {row.date}
+                          <p className="mt-0.5 text-xs text-ink-faint">
+                            Return <span className="font-mono">{row.returnDate}</span> · Pay <span className="font-mono">{row.date}</span>
                           </p>
                         </div>
                         <span className={"text-xs font-semibold " + meta.className}>{meta.label}</span>
                       </div>
-                      <div className={"mt-3 grid gap-3 " + (isNotice58 ? "grid-cols-1" : "grid-cols-2")}>
+                      <div className={"mt-2.5 grid gap-3 " + (isNotice58 ? "grid-cols-1" : "grid-cols-2")}>
                         <div>
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
+                          <p className="text-xs text-ink-faint">
                             {isNotice58 ? "Fixed USD charge" : "USD due"}
                           </p>
                           <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-brass">{money(row.amountUsd, "USD")}</p>
                           {!isNotice58 && (
-                            <p className="mt-0.5 text-[10px] tabular-nums text-ink-faint">
+                            <p className="mt-0.5 font-mono text-[11px] tabular-nums text-ink-faint">
                               IT {money(row.incomeTaxUsd, "USD")} · Levy {money(row.aidsLevyUsd, "USD")}
                             </p>
                           )}
                         </div>
                         {!isNotice58 && (
                           <div>
-                            <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-faint">ZiG due</p>
+                            <p className="text-xs text-ink-faint">ZiG due</p>
                             <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-zig">{money(row.amountZig, "ZIG")}</p>
-                            <p className="mt-0.5 text-[10px] tabular-nums text-ink-faint">
+                            <p className="mt-0.5 font-mono text-[11px] tabular-nums text-ink-faint">
                               IT {money(row.incomeTaxZig, "ZIG")} · Levy {money(row.aidsLevyZig, "ZIG")}
                             </p>
                           </div>
@@ -1096,17 +1099,28 @@ export function ResultsPanel({
             <div className="fade-in-up space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
                 <div className="min-w-0 flex-1">
-                  <div className="font-mono text-[11px] font-semibold tracking-wide text-brass">
+                  <div className="text-xs font-semibold text-brass">
                     QPD preparation figures · {tarmsSheet.quarterLabel} {taxYear}
                   </div>
                   <p className="mt-1 text-xs text-ink-soft">{tarmsSheet.assessmentBasisLabel}</p>
                   <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-faint">
-                    Review these figures and transfer them to the applicable official ZIMRA QPD process yourself. This is not an official ZIMRA form, Twelve C does not submit or pay on your behalf, and recorded payments{hasSportsCredit ? " and Section 13C claims" : ""} are self-reported rather than ZIMRA-verified.
+                    Transfer these figures to TaRMS before filing. Twelve C does not submit returns or initiate payments.
                   </p>
-                  <p className="mt-0.5 font-mono text-[11px] text-ink-faint">
-                    Return due {tarmsSheet.returnDueDate} · Payment due {tarmsSheet.paymentDueDate}
-                    {tarmsSheet.exchangeRate ? ` · Rate ${tarmsSheet.exchangeRate} ZiG/USD` : ""}
-                    {resolvedRuleVersion ? ` · Rule v${resolvedRuleVersion}` : ""}
+                  <p className="mt-1 text-xs text-ink-faint">
+                    Return <span className="font-mono">{tarmsSheet.returnDueDate}</span>
+                    {" · "}Pay <span className="font-mono">{tarmsSheet.paymentDueDate}</span>
+                    {tarmsSheet.exchangeRate ? (
+                      <>
+                        {" · Rate "}
+                        <span className="font-mono">{tarmsSheet.exchangeRate} ZiG/USD</span>
+                      </>
+                    ) : null}
+                    {resolvedRuleVersion ? (
+                      <>
+                        {" · Rule "}
+                        <span className="font-mono">v{resolvedRuleVersion}</span>
+                      </>
+                    ) : null}
                   </p>
                 </div>
                 <button
@@ -1259,18 +1273,15 @@ export function ResultsPanel({
                 </table>
               </div>
 
-              <div className="rounded border border-line bg-paper/60 px-3 py-2.5">
-                <div className="font-mono text-[10px] font-semibold tracking-wide text-ink-faint">
-                  PRE-FILING CHECKLIST
+              <div className="border-t border-line pt-3">
+                <div className="text-xs font-semibold text-ink">
+                  Pre-filing checklist
                 </div>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-ink-soft">
                   {tarmsSheet.checklist.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
                 </ul>
-                <p className="mt-2 border-t border-line pt-2 text-[11px] text-ink-faint">
-                  Twelve C is an independent working-paper preparation tool and is not affiliated with ZIMRA or the TaRMS portal.
-                </p>
               </div>
             </div>
           )}
@@ -1280,15 +1291,20 @@ export function ResultsPanel({
         aria-label={`${activePaneMeta.code} workpaper rule and version details`}
         className="border-t border-line bg-paper/55 px-4 py-2.5 sm:px-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[10px] text-ink-faint">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-ink-faint">
           <span>
             <strong className="font-semibold text-ink-soft">
               {activePaneMeta.code} · {activePaneMeta.label}
             </strong>
-            {" · "}Tax year {taxYear}
-            {" · "}Rule v{resolvedRuleVersion}
+            {" · "}Tax year <span className="font-mono">{taxYear}</span>
+            {" · "}Rule <span className="font-mono">v{resolvedRuleVersion}</span>
             {" · "}{ruleBasisShort}
-            {exchangeRate && !isNotice58 ? ` · 1 USD = ${exchangeRate} ZiG` : ""}
+            {exchangeRate && !isNotice58 ? (
+              <>
+                {" · "}
+                <span className="font-mono">1 USD = {exchangeRate} ZiG</span>
+              </>
+            ) : null}
             {exchangeRate && !isNotice58 && input?.exchange_rate_origin === "retrieved"
               ? " (Retrieved)"
               : exchangeRate && !isNotice58 && (input?.exchange_rate_source?.trim() || input?.exchange_rate_date?.trim())

@@ -706,7 +706,7 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
       return false;
     }
   })();
-  const yearError = yearValid ? null : "Twelve C currently supports tax years 2025 and 2026 only.";
+  const yearError = yearValid ? null : "Enter a valid four-digit tax year between 2000 and 2100.";
 
   const salesError =
     usdSalesError ||
@@ -1583,6 +1583,13 @@ function NewCalculationContent({ businessId }: { businessId: string }) {
                     }}
                   />
                   {yearError && <p className="mt-1 text-xs text-danger">{yearError}</p>}
+                  {!yearError && yearValid && (taxYear > 2026 || taxYear < 2025) && (
+                    <p className="mt-1 text-[11px] text-ink-faint">
+                      {taxYear > 2026
+                        ? `Using 2026.2 rules carried forward for ${taxYear} — update when official ${taxYear} rates or notices change.`
+                        : `Using 2025.1 baseline rules carried forward for ${taxYear} — verify historical rates and dates.`}
+                    </p>
+                  )}
                 </div>
                 <Field
                   label="Note (optional)"

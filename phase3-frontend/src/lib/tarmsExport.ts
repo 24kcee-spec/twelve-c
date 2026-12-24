@@ -94,9 +94,13 @@ export function buildTarmsFilingSheet(
   const statutoryRef =
     taxYear === 2026
       ? "ITA s72 · PN 17/36/58 of 2026 · SI 81/2025"
-      : taxYear
-        ? `ITA s72 · ${taxYear} rule set`
-        : "ITA s72";
+      : taxYear && taxYear > 2026
+        ? "ITA s72 · 2026.2 rules carried forward"
+        : taxYear && taxYear < 2025
+          ? "ITA s72 · 2025.1 baseline carried forward"
+          : taxYear
+            ? `ITA s72 · ${taxYear} rule set`
+            : "ITA s72";
 
   const assessmentBasisLabel = isNotice58
     ? "Public Notice 58 of 2026 — Fixed unregistered-trader QPD"

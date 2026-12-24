@@ -75,6 +75,11 @@ def _build_quarter_export_data(
 async def export_working_papers_excel(
     business_id: uuid.UUID,
     tax_year: int = Query(...),
+    firm_name: str | None = Query(default=None, max_length=120),
+    tin_number: str | None = Query(default=None, max_length=60),
+    client_ref: str | None = Query(default=None, max_length=60),
+    prepared_by: str | None = Query(default=None, max_length=120),
+    reviewed_by: str | None = Query(default=None, max_length=120),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -89,8 +94,15 @@ async def export_working_papers_excel(
     business = await _get_owned_business_or_404(db, user, business_id)
     latest_by_quarter = await get_latest_calculations_by_quarter(db, business.id, tax_year)
     quarters = _build_quarter_export_data(latest_by_quarter, tax_year)
+    meta = {
+        "firm_name": firm_name,
+        "tin_number": tin_number,
+        "client_ref": client_ref,
+        "prepared_by": prepared_by,
+        "reviewed_by": reviewed_by,
+    }
 
-    workbook = build_qpd_workbook(business.name, tax_year, quarters)
+    workbook = build_qpd_workbook(business.name, tax_year, quarters, meta=meta)
     buffer = BytesIO()
     workbook.save(buffer)
     buffer.seek(0)
@@ -107,6 +119,11 @@ async def export_working_papers_excel(
 async def export_working_papers_pdf(
     business_id: uuid.UUID,
     tax_year: int = Query(...),
+    firm_name: str | None = Query(default=None, max_length=120),
+    tin_number: str | None = Query(default=None, max_length=60),
+    client_ref: str | None = Query(default=None, max_length=60),
+    prepared_by: str | None = Query(default=None, max_length=120),
+    reviewed_by: str | None = Query(default=None, max_length=120),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -119,9 +136,16 @@ async def export_working_papers_pdf(
     business = await _get_owned_business_or_404(db, user, business_id)
     latest_by_quarter = await get_latest_calculations_by_quarter(db, business.id, tax_year)
     quarters = _build_quarter_export_data(latest_by_quarter, tax_year)
+    meta = {
+        "firm_name": firm_name,
+        "tin_number": tin_number,
+        "client_ref": client_ref,
+        "prepared_by": prepared_by,
+        "reviewed_by": reviewed_by,
+    }
 
     generated_on = datetime.now().strftime("%d %B %Y")
-    pdf_bytes = build_qpd_pdf(business.name, tax_year, quarters, generated_on=generated_on)
+    pdf_bytes = build_qpd_pdf(business.name, tax_year, quarters, generated_on=generated_on, meta=meta)
 
     filename = f"{_safe_filename_segment(business.name)}-QPD-Working-Papers-{tax_year}.pdf"
     return StreamingResponse(

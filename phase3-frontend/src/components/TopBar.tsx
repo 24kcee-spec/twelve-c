@@ -18,7 +18,6 @@ import {
 } from "@/components/ui";
 import { PlatformMenu } from "@/components/PlatformMenu";
 import { CommandPalette, SearchIcon } from "@/components/CommandPalette";
-import { StudyGuideHelper } from "@/components/StudyGuideHelper";
 
 function TopBarInner() {
   const { user, logout } = useAuth();
@@ -158,13 +157,10 @@ function TopBarInner() {
         </div>
 
         {isStudyGuest && (
-          <div className="relative border-t border-line bg-seal-soft px-4 py-1.5 sm:px-6">
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-[11px] leading-snug text-ink-soft sm:text-xs">
-              <span>
-                <span className="font-semibold text-ink">Research study session.</span>{" "}
-                No account is required. Entries are saved through the API — use only fictional study data.
-              </span>
-              <StudyGuideHelper />
+          <div className="border-t border-line bg-seal-soft px-4 py-1.5 sm:px-6">
+            <div className="mx-auto max-w-7xl text-[11px] leading-snug text-ink-soft sm:text-xs">
+              <span className="font-semibold text-ink">Research study session.</span>{" "}
+              No account is required. Entries are saved through the API — use only fictional study data.
             </div>
           </div>
         )}

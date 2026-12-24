@@ -1815,7 +1815,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         } catch {
           return jsonError(
             422,
-            `Twelve C supports tax years ${getSupportedTaxYears().join(" and ")} only. Add and verify official rules before using another year.`
+            "Tax year must be a whole number between 2000 and 2100."
           );
         }
         const quarter = Number(body.quarter ?? 1);
@@ -2663,11 +2663,13 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
         buildWorkingPapersPdf,
         buildWorkingPapersWorkbook,
       } = await import("@/lib/server/exports");
+      const { parseWorkingPaperMetaParams } = await import("@/lib/workingPaperMeta");
+      const wpMeta = parseWorkingPaperMetaParams(req.nextUrl.searchParams);
       const latestByQuarter = await getLatestByQuarter(businessId, taxYear);
       const exportData = buildQuarterExportData(latestByQuarter, taxYear);
 
       if (segments[3] === "pdf") {
-        const pdfBytes = buildWorkingPapersPdf(business.name, taxYear, exportData);
+        const pdfBytes = buildWorkingPapersPdf(business.name, taxYear, exportData, wpMeta);
         const filename = `${safeFileSegment(business.name)}-QPD-Working-Papers-${taxYear}.pdf`;
         return new NextResponse(new Uint8Array(pdfBytes), {
           status: 200,
@@ -2679,7 +2681,7 @@ async function handleRequest(req: NextRequest, segments: string[]): Promise<Next
       }
 
       if (segments[3] === "excel") {
-        const xlsxBuf = buildWorkingPapersWorkbook(business.name, taxYear, exportData);
+        const xlsxBuf = buildWorkingPapersWorkbook(business.name, taxYear, exportData, wpMeta);
         const filename = `${safeFileSegment(business.name)}-QPD-Working-Papers-${taxYear}.xlsx`;
         return new NextResponse(new Uint8Array(xlsxBuf), {
           status: 200,

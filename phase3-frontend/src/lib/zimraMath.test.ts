@@ -188,7 +188,27 @@ test("Section 13C applies the USD equivalent cap across USD and ZiG expenditure"
 
 test("assessAccuracyDual and getTaxRules handle boundary inputs cleanly", () => {
   assert.throws(() => getTaxRules(1999), /tax year/i);
-  assert.throws(() => getTaxRules(2027), /does not yet support tax year/i);
+  assert.throws(() => getTaxRules(2101), /tax year/i);
+  const rules2027 = getTaxRules(2027);
+  assert.equal(rules2027.taxYear, 2027);
+  assert.equal(rules2027.ruleVersion, "2026.2-cf");
+  assert.equal(rules2027.corporateTaxRate, 0.25);
+  assert.equal(rules2027.aidsLevyRate, 0.03);
+  const rules2024 = getTaxRules(2024);
+  assert.equal(rules2024.taxYear, 2024);
+  assert.equal(rules2024.ruleVersion, "2025.1-cf");
+  const calc2027 = calculateQpd({ ...baseInput(), tax_year: 2027, usd_sales: 40000, zig_sales: 0 });
+  assert.equal(calc2027.rule_version, "2026.2-cf");
+  const fixed2027 = calculateQpd({
+    ...baseInput(),
+    tax_year: 2027,
+    quarter: 1,
+    special_qpd_case: "notice58_unregistered_trade",
+    registered_with_zimra: false,
+    notice58_trade_type: "spare_parts_dealer",
+  });
+  assert.equal(fixed2027.rule_mode, "notice58_fixed_quarterly");
+  assert.equal(fixed2027.net_payable_usd, 9000);
   const comp = assessAccuracyDual(1000, 26800, 850, 26800, true);
   assert.equal(comp.overall_status, "review_required");
   assert.equal(comp.usd.status, "review_required");

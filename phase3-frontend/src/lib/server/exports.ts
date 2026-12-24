@@ -2,6 +2,7 @@ import zlib from "zlib";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { formatExchangeRateProvenance } from "../format";
+import { normalizeWorkingPaperMeta, type WorkingPaperMeta } from "../workingPaperMeta";
 import { StoredCalculation } from "./store";
 import { getTaxRules, resolveWithholdingBreakdown } from "./zimraEngine";
 
@@ -55,8 +56,10 @@ function fmtMoney(val: number | null | undefined, currency: "USD" | "ZIG"): stri
 export function buildWorkingPapersPdf(
   businessName: string,
   taxYear: number,
-  quarters: QuarterExportData[]
+  quarters: QuarterExportData[],
+  workingPaperMeta?: Partial<WorkingPaperMeta>
 ): Uint8Array {
+  const wpMeta = normalizeWorkingPaperMeta(workingPaperMeta);
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const marginX = 40;
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -75,14 +78,18 @@ export function buildWorkingPapersPdf(
   doc.rect(0, 0, pageWidth, 82, "F");
 
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(20);
+  doc.setFontSize(wpMeta.firmName ? 15 : 20);
   doc.setTextColor(255, 255, 255);
-  doc.text("Twelve C", marginX, 34);
+  doc.text(wpMeta.firmName || "Twelve C", marginX, 34);
 
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(216, 207, 192);
-  doc.text(`QPD Working Papers (ITF 12C Sequence) — ${taxYear} · Rule v${activeRuleVersion}`, marginX, 50);
+  doc.text(
+    `${wpMeta.firmName ? "Prepared with Twelve C · " : ""}QPD Working Papers — ${taxYear} · Rule v${activeRuleVersion}`,
+    marginX,
+    50
+  );
   doc.setFontSize(8);
   doc.text("Working paper — not an official ZIMRA ITF12C form", marginX, 64);
 
@@ -91,7 +98,16 @@ export function buildWorkingPapersPdf(
   doc.text(businessName, pageWidth - marginX, 34, { align: "right" });
   doc.setTextColor(216, 207, 192);
   doc.text(`Generated ${generatedIso.slice(0, 19).replace("T", " ")} UTC`, pageWidth - marginX, 48, { align: "right" });
-  doc.text("Not affiliated with ZIMRA or TaRMS — verify before filing", pageWidth - marginX, 62, {
+  const headerRightSub =
+    wpMeta.tinNumber || wpMeta.clientRef
+      ? [
+          wpMeta.tinNumber ? `TIN / BP: ${wpMeta.tinNumber}` : "",
+          wpMeta.clientRef ? `Ref: ${wpMeta.clientRef}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "Not affiliated with ZIMRA or TaRMS — verify before filing";
+  doc.text(headerRightSub, pageWidth - marginX, 62, {
     align: "right",
   });
 
@@ -378,13 +394,39 @@ export function buildWorkingPapersPdf(
   const note =
     "Working paper — not an official ZIMRA ITF12C form. Twelve C is an independent calculation aid and is not affiliated with ZIMRA or TaRMS. " +
     `Rule version: ${activeRuleVersion}. Generated: ${generatedIso}. Verify all figures against ZIMRA's TaRMS portal before filing or making payment.`;
-  doc.text(doc.splitTextToSize(note, pageWidth - marginX * 2), marginX, y + 2);
+  const noteLines = doc.splitTextToSize(note, pageWidth - marginX * 2);
+  doc.text(noteLines, marginX, y + 2);
+  y += noteLines.length * 10 + 16;
+
+  if (y > pageHeight - 72) {
+    doc.addPage();
+    y = 48;
+  }
+  const sigDate = generatedIso.slice(0, 10);
+  autoTable(doc, {
+    startY: y,
+    margin: { left: marginX, right: marginX },
+    head: [["Prepared by", "Date", "Reviewed by", "Date"]],
+    body: [[
+      wpMeta.preparedBy || "______________________",
+      wpMeta.preparedBy ? sigDate : "____________",
+      wpMeta.reviewedBy || "______________________",
+      wpMeta.reviewedBy ? sigDate : "____________",
+    ]],
+    theme: "plain",
+    styles: { fontSize: 8, cellPadding: 4.5, textColor: ink, lineColor: line, lineWidth: { bottom: 0.5 } },
+    headStyles: { fontStyle: "bold", fillColor: paper, textColor: inkSoft, fontSize: 7.5 },
+  });
 
   const pageCount = doc.getNumberOfPages();
   const statutoryFooter =
     taxYear === 2026
       ? "ITA s72 · PN 17/36/58 of 2026 · SI 81/2025"
-      : `ITA s72 · ${taxYear} rules`;
+      : taxYear > 2026
+        ? "ITA s72 · 2026.2 rules carried forward"
+        : taxYear < 2025
+          ? "ITA s72 · 2025.1 baseline carried forward"
+          : `ITA s72 · ${taxYear} rules`;
   for (let p = 1; p <= pageCount; p += 1) {
     doc.setPage(p);
     doc.setFont("helvetica", "normal");
@@ -548,8 +590,10 @@ function buildSheetXml(rows: CellValue[][]): string {
 export function buildWorkingPapersWorkbook(
   businessName: string,
   taxYear: number,
-  quarters: QuarterExportData[]
+  quarters: QuarterExportData[],
+  workingPaperMeta?: Partial<WorkingPaperMeta>
 ): Buffer {
+  const wpMeta = normalizeWorkingPaperMeta(workingPaperMeta);
   const defaultRuleVersion = getTaxRules(taxYear).ruleVersion;
   const activeRuleVersion =
     quarters.find((q) => q.calc?.result_json?.rule_version)?.calc?.result_json?.rule_version ??
@@ -559,15 +603,25 @@ export function buildWorkingPapersWorkbook(
   const statutoryRef =
     taxYear === 2026
       ? "ITA s72 · PN 17/36/58 of 2026 · SI 81/2025"
-      : `ITA s72 · ${taxYear} rule set`;
+      : taxYear > 2026
+        ? "ITA s72 · 2026.2 rules carried forward"
+        : taxYear < 2025
+          ? "ITA s72 · 2025.1 baseline carried forward"
+          : `ITA s72 · ${taxYear} rule set`;
 
   const readMeRows: CellValue[][] = [
-    ["Twelve C - ZIMRA QPD Working Papers"],
+    [wpMeta.firmName ? `${wpMeta.firmName} — Twelve C QPD Working Papers` : "Twelve C - ZIMRA QPD Working Papers"],
+    ...(wpMeta.firmName ? [["Practice / Firm", wpMeta.firmName] as CellValue[]] : []),
     ["Business", businessName],
+    ...(wpMeta.tinNumber ? [["TIN / BP Number", wpMeta.tinNumber] as CellValue[]] : []),
+    ...(wpMeta.clientRef ? [["Client Reference", wpMeta.clientRef] as CellValue[]] : []),
     ["Tax Year", taxYear],
     ["Rule Version", activeRuleVersion],
     ["Statutory Basis", statutoryRef],
     ["Generated (UTC)", generatedIso],
+    ["Prepared By", wpMeta.preparedBy || ""],
+    ["Reviewed By", wpMeta.reviewedBy || ""],
+    ["Sign-Off Date", wpMeta.preparedBy || wpMeta.reviewedBy ? generatedIso.slice(0, 10) : ""],
     [
       "Verification Status",
       "Self-reported & not ZIMRA-verified: recorded payments are not verified against a bank, TaRMS, or ZIMRA; Section 13C claims are not verified against SRC, NSSA, or ZIMRA registries.",

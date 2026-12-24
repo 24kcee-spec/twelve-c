@@ -13,7 +13,7 @@ import { QuarterStrip } from "@/components/QuarterStrip";
 import { ReconciliationPanel } from "@/components/ReconciliationPanel";
 import { EditBusinessModal } from "@/components/EditBusinessModal";
 import { downloadTaxSummaryPdf } from "@/lib/generatePdf";
-import { Badge, Button, Card, ChevronDown, ErrorNote, Eyebrow, TrashIcon } from "@/components/ui";
+import { Button, Card, ChevronDown, ErrorNote, Eyebrow, TrashIcon } from "@/components/ui";
 import { api, extractApiErrorMessage } from "@/lib/api";
 import { extractTaxYears } from "@/lib/bankingWorkspace";
 import { SPECIAL_CASE_SHORT_LABELS, TAXPAYER_CATEGORY_SHORT_LABELS } from "@/lib/businessProfile";
@@ -24,6 +24,13 @@ import {
 } from "@/lib/qpdPreview";
 import { groupCalculationsByYear, latestTaxYear } from "@/lib/qpdStatus";
 import { Business, QpdCalculationOut } from "@/lib/types";
+import {
+  emptyWorkingPaperMeta,
+  hasWorkingPaperMeta,
+  loadWorkingPaperMeta,
+  saveWorkingPaperMeta,
+  type WorkingPaperMeta,
+} from "@/lib/workingPaperMeta";
 
 // This page used to also hold the "New QPD calculation" wizard, with
 // results squeezed into a sticky column beside it. That form now lives at
@@ -73,6 +80,20 @@ function BusinessContent({ businessId }: { businessId: string }) {
   const [editBusinessOpen, setEditBusinessOpen] = useState(false);
   const [syncingOverviewCarryForward, setSyncingOverviewCarryForward] = useState(false);
   const [overviewSyncError, setOverviewSyncError] = useState("");
+  const [wpMeta, setWpMeta] = useState<WorkingPaperMeta>(() => emptyWorkingPaperMeta());
+  const [wpMetaOpen, setWpMetaOpen] = useState(false);
+
+  useEffect(() => {
+    setWpMeta(loadWorkingPaperMeta(businessId));
+  }, [businessId]);
+
+  function updateWpMeta<K extends keyof WorkingPaperMeta>(field: K, value: WorkingPaperMeta[K]) {
+    setWpMeta((prev) => {
+      const next = { ...prev, [field]: value };
+      saveWorkingPaperMeta(businessId, next);
+      return next;
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -312,7 +333,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
     setError("");
     setPdfDownloadMessage("");
     try {
-      downloadTaxSummaryPdf(business, selected);
+      downloadTaxSummaryPdf(business, selected, wpMeta);
       setPdfDownloadMessage("PDF download requested. Check your browser downloads.");
     } catch (err) {
       setError(extractApiErrorMessage(err, "Couldn't generate the QPD summary PDF."));
@@ -324,7 +345,7 @@ function BusinessContent({ businessId }: { businessId: string }) {
     setDownloadingExcel(true);
     setError("");
     try {
-      await api.downloadWorkingPapersExcel(businessId, selected.tax_year);
+      await api.downloadWorkingPapersExcel(businessId, selected.tax_year, wpMeta);
     } catch (err) {
       setError(extractApiErrorMessage(err, "Couldn't download working papers."));
     } finally {
@@ -411,16 +432,28 @@ function BusinessContent({ businessId }: { businessId: string }) {
             Edit defaults
           </Button>
         </div>
-        <p className="mt-2 font-mono text-xs text-ink-faint sm:text-sm">
+        <p className="mt-2 text-xs text-ink-faint sm:text-sm">
           {TAXPAYER_CATEGORY_SHORT_LABELS[business.taxpayer_category ?? "company_or_trust"]}
           {SPECIAL_CASE_SHORT_LABELS[business.special_qpd_case ?? "standard"]
             ? ` · ${SPECIAL_CASE_SHORT_LABELS[business.special_qpd_case ?? "standard"]}`
             : ""}
           {" · "}
-          ZiG {business.default_exchange_rate} / USD
+          <span className="font-mono tabular-nums">ZiG {business.default_exchange_rate} / USD</span>
           {business.special_qpd_case === "notice58_unregistered_trade"
             ? " · Fixed USD per QPD"
             : ` · ${Number((business.default_tax_rate * 100).toFixed(2))}% tax + ${Number((business.default_aids_levy_rate * 100).toFixed(2))}% AIDS levy`}
+          {wpMeta.tinNumber ? (
+            <>
+              {" · TIN "}
+              <span className="font-mono">{wpMeta.tinNumber}</span>
+            </>
+          ) : null}
+          {wpMeta.clientRef ? (
+            <>
+              {" · Ref "}
+              <span className="font-mono">{wpMeta.clientRef}</span>
+            </>
+          ) : null}
         </p>
 
         <EditBusinessModal
@@ -532,8 +565,9 @@ function BusinessContent({ businessId }: { businessId: string }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <Eyebrow>Results · {selected.quarter_label}</Eyebrow>
                     {(selected.status ?? "active") !== "active" && (
-                      <span className="rounded border border-line bg-surface-2 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-ink-faint">
-                        {selected.status}
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-faint">
+                        <span className="h-1.5 w-1.5 rounded-full bg-ink-faint/60" />
+                        {(selected.status ?? "active") === "voided" ? "Voided" : "Superseded"}
                       </span>
                     )}
                   </div>
@@ -563,6 +597,18 @@ function BusinessContent({ businessId }: { businessId: string }) {
                     >
                       {downloadingExcel ? "Preparing\u2026" : "Annual working papers (Excel)"}
                     </Button>
+                    <button
+                      type="button"
+                      onClick={() => setWpMetaOpen((o) => !o)}
+                      aria-expanded={wpMetaOpen}
+                      className="px-2 py-1.5 text-xs font-medium text-ink-faint transition hover:text-ink"
+                    >
+                      {wpMetaOpen
+                        ? "Hide export details"
+                        : hasWorkingPaperMeta(wpMeta)
+                          ? "Edit export details"
+                          : "Letterhead & sign-off"}
+                    </button>
                     {pdfDownloadMessage && (
                       <p role="status" className="basis-full text-xs text-ink-faint">
                         {pdfDownloadMessage}
@@ -630,6 +676,70 @@ function BusinessContent({ businessId }: { businessId: string }) {
                     ) : null}
                   </div>
                 </div>
+                {wpMetaOpen && (
+                  <div className="border-y border-line bg-paper/55 px-4 py-3.5 sm:px-5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <p className="text-xs font-semibold text-ink">
+                        Working paper letterhead &amp; sign-off (optional)
+                      </p>
+                      <p className="text-[11px] text-ink-faint">
+                        Saved in this browser only · added to PDF and Excel exports.
+                      </p>
+                    </div>
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-ink-soft">Practice / firm</span>
+                        <input
+                          type="text"
+                          value={wpMeta.firmName}
+                          onChange={(e) => updateWpMeta("firmName", e.target.value)}
+                          placeholder="e.g. Moyo & Ncube CA"
+                          className="w-full rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint/60 focus:border-seal focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-ink-soft">TIN / BP number</span>
+                        <input
+                          type="text"
+                          value={wpMeta.tinNumber}
+                          onChange={(e) => updateWpMeta("tinNumber", e.target.value)}
+                          placeholder="Optional"
+                          className="w-full rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-faint/60 focus:border-seal focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-ink-soft">Client ref</span>
+                        <input
+                          type="text"
+                          value={wpMeta.clientRef}
+                          onChange={(e) => updateWpMeta("clientRef", e.target.value)}
+                          placeholder="e.g. BYO-042"
+                          className="w-full rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-faint/60 focus:border-seal focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-ink-soft">Prepared by</span>
+                        <input
+                          type="text"
+                          value={wpMeta.preparedBy}
+                          onChange={(e) => updateWpMeta("preparedBy", e.target.value)}
+                          placeholder="Name / initials"
+                          className="w-full rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint/60 focus:border-seal focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-ink-soft">Reviewed by</span>
+                        <input
+                          type="text"
+                          value={wpMeta.reviewedBy}
+                          onChange={(e) => updateWpMeta("reviewedBy", e.target.value)}
+                          placeholder="Name / initials"
+                          className="w-full rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint/60 focus:border-seal focus:outline-none"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
                 {(selected.status ?? "active") === "superseded" && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-surface-2 px-3.5 py-2 text-xs text-ink-soft">
                     <span>
@@ -780,17 +890,17 @@ function BusinessContent({ businessId }: { businessId: string }) {
                             isExpanded ? "bg-usd-soft" : "bg-surface/40 hover:bg-paper/60"
                           }`}
                         >
-                          <span className="flex items-center gap-2">
+                          <span className="flex items-center gap-2.5">
                             <span className="font-display text-base text-ink">{group.year}</span>
-                            <span className="rounded-full bg-ink-faint/15 px-2 py-0.5 font-mono text-[10px] text-ink-faint">
-                              {group.items.length}
+                            <span className="text-xs text-ink-faint">
+                              {group.items.length} {group.items.length === 1 ? "entry" : "entries"}
                             </span>
                           </span>
                           <ChevronDown open={isExpanded} />
                         </button>
 
                         {isExpanded && (
-                          <ul className="space-y-1 border-t border-line p-2">
+                          <ul className="divide-y divide-line border-t border-line">
                             {group.items.map((c) => {
                               const isSelected = selected?.id === c.id;
                               const isLatest = c.id === latestCalculationId;
@@ -834,11 +944,6 @@ function BusinessContent({ businessId }: { businessId: string }) {
                                   : balanceUsd <= 0.01 && balanceZig <= 0.01
                                     ? "Paid"
                                     : "Part paid";
-                              const paymentTone = noTaxDue || paymentState === "Paid"
-                                ? "bg-seal-soft text-seal"
-                                : paymentState === "Part paid"
-                                  ? "bg-zig-soft text-zig"
-                                  : "bg-surface-2 text-ink-faint";
 
                               if (isConfirming) {
                                 return (
@@ -914,56 +1019,85 @@ function BusinessContent({ businessId }: { businessId: string }) {
                                       className="flex min-w-0 flex-1 items-center justify-between gap-3 px-3 py-2 text-left"
                                     >
                                       <span className="flex min-w-0 flex-col items-start">
-                                        <span className="flex flex-wrap items-center gap-2">
-                                          <span className="truncate">{c.quarter_label}</span>
+                                        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                                          <span className="truncate font-medium text-ink">{c.quarter_label}</span>
+                                          <span
+                                            title={
+                                              calcStatus === "voided" && c.voided_at
+                                                ? `Voided on ${c.voided_at.slice(0, 10)}`
+                                                : undefined
+                                            }
+                                            className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                                              calcStatus === "active"
+                                                ? "text-seal"
+                                                : calcStatus === "superseded"
+                                                  ? "text-ink-faint"
+                                                  : "text-danger"
+                                            }`}
+                                          >
                                             <span
-                                              title={
-                                                calcStatus === "voided" && c.voided_at
-                                                  ? `Voided on ${c.voided_at.slice(0, 10)}`
-                                                  : undefined
-                                              }
-                                              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                                              className={`h-1.5 w-1.5 rounded-full ${
                                                 calcStatus === "active"
-                                                  ? "bg-seal-soft text-seal"
+                                                  ? "bg-seal"
                                                   : calcStatus === "superseded"
-                                                    ? "bg-surface-2 text-ink-faint"
-                                                    : "bg-danger-soft text-danger"
+                                                    ? "bg-ink-faint/60"
+                                                    : "bg-danger"
                                               }`}
-                                            >
-                                              {calcStatus === "voided" && c.voided_at
-                                                ? `Voided ${c.voided_at.slice(0, 10)}`
-                                                : calcStatus}
-                                            </span>
-                                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${paymentTone}`}>
-                                              {paymentState}
-                                            </span>
-                                            {hasInferredDate && (
-                                              <span
-                                                title="Contains carried or migrated payment entries whose date was inferred. Verify against bank or TaRMS receipts."
-                                                className="rounded border border-zig/35 bg-zig-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-zig"
-                                              >
-                                                Inferred date
-                                              </span>
-                                            )}
-                                            {hasSection13C && (
-                                              <span
-                                                title="Includes self-reported Section 13C sports credit claims (not verified against SRC, NSSA, or ZIMRA)."
-                                                className="rounded border border-brass/35 bg-paper px-1.5 py-0.5 font-mono text-[10px] font-medium text-brass"
-                                              >
-                                                13C unverified
-                                              </span>
-                                            )}
-                                            {isLatest && <Badge>Latest</Badge>}
-                                            {isSelected && <Badge variant="outline">Viewing</Badge>}
-                                          </span>
-                                          <span className="mt-0.5 font-mono text-[11px] text-ink-faint">
-                                            {formatDateTime(c.created_at)}
-                                            {ruleModeShort ? ` · ${ruleModeShort}` : ""}
-                                            {c.result_json.rule_version ? ` · Rule v${c.result_json.rule_version}` : ""}
+                                            />
                                             {calcStatus === "voided" && c.voided_at
-                                              ? ` · Voided ${formatDateTime(c.voided_at) || c.voided_at.slice(0, 10)}`
-                                              : ""}
+                                              ? `Voided ${c.voided_at.slice(0, 10)}`
+                                              : calcStatus === "active"
+                                                ? "Active"
+                                                : "Superseded"}
                                           </span>
+                                          <span className="text-xs text-ink-faint">·</span>
+                                          <span
+                                            className={`text-xs ${
+                                              noTaxDue || paymentState === "Paid"
+                                                ? "text-seal"
+                                                : paymentState === "Part paid"
+                                                  ? "text-zig"
+                                                  : "text-ink-faint"
+                                            }`}
+                                          >
+                                            {paymentState}
+                                          </span>
+                                          {hasInferredDate && (
+                                            <span
+                                              title="Contains carried or migrated payment entries whose date was inferred. Verify against bank or TaRMS receipts."
+                                              className="text-xs text-zig"
+                                            >
+                                              · Inferred date
+                                            </span>
+                                          )}
+                                          {hasSection13C && (
+                                            <span
+                                              title="Includes self-reported Section 13C sports credit claims (not verified against SRC, NSSA, or ZIMRA)."
+                                              className="text-xs text-brass"
+                                            >
+                                              · 13C unverified
+                                            </span>
+                                          )}
+                                          {isLatest && (
+                                            <span className="text-xs font-medium text-ink-soft">· Latest</span>
+                                          )}
+                                          {isSelected && (
+                                            <span className="text-xs text-usd">· Viewing</span>
+                                          )}
+                                        </span>
+                                        <span className="mt-0.5 text-xs text-ink-faint">
+                                          <span className="font-mono">{formatDateTime(c.created_at)}</span>
+                                          {ruleModeShort ? ` · ${ruleModeShort}` : ""}
+                                          {c.result_json.rule_version ? (
+                                            <>
+                                              {" · Rule "}
+                                              <span className="font-mono">v{c.result_json.rule_version}</span>
+                                            </>
+                                          ) : null}
+                                          {calcStatus === "voided" && c.voided_at
+                                            ? ` · Voided ${formatDateTime(c.voided_at) || c.voided_at.slice(0, 10)}`
+                                            : ""}
+                                        </span>
                                       </span>
                                       <span className="shrink-0 font-mono tabular-nums">
                                         {c.result_json.total_tax_usd <= 0.005 && c.result_json.total_tax_zig > 0.005

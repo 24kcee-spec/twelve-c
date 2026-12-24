@@ -160,28 +160,60 @@ class TaxRuleNotFoundError(ValueError):
     """Raised when Twelve C has no verified rule set for a requested tax year."""
 
 
+MIN_SUPPORTED_TAX_YEAR = 2000
+MAX_SUPPORTED_TAX_YEAR = 2100
+
+
+def _carry_forward_rule_set(base: TaxRuleSet, tax_year: int) -> TaxRuleSet:
+    return TaxRuleSet(
+        tax_year=tax_year,
+        effective_from=date(tax_year, 1, 1),
+        effective_to=date(tax_year, 12, 31),
+        corporate_tax_rate=base.corporate_tax_rate,
+        aids_levy_rate=base.aids_levy_rate,
+        qpd_rules=base.qpd_rules,
+        foreign_currency_threshold=base.foreign_currency_threshold,
+        foreign_currency_rule=base.foreign_currency_rule,
+        exchange_rate_source=(
+            f"Applicable ZIMRA exchange-rate publication for {tax_year}; "
+            "the actual rate must be supplied by the caller."
+        ),
+        source_urls=base.source_urls,
+        verified_at=base.verified_at,
+        verification_basis=(
+            f"Carry-forward of {base.rule_version} baseline rules for {tax_year} "
+            "(not yet replaced with year-specific gazetted notices)."
+        ),
+        rule_version=f"{base.rule_version}-cf",
+        notes=(
+            f"Calculated using {base.rule_version} rules carried forward to {tax_year}. "
+            "Update the rule registry if official rates or dates change."
+        ),
+    )
+
+
 def get_tax_rules(tax_year: int) -> TaxRuleSet:
-    if isinstance(tax_year, bool) or not isinstance(tax_year, int):
-        supported = ", ".join(str(y) for y in sorted(TAX_RULE_REGISTRY))
+    if (
+        isinstance(tax_year, bool)
+        or not isinstance(tax_year, int)
+        or not (MIN_SUPPORTED_TAX_YEAR <= tax_year <= MAX_SUPPORTED_TAX_YEAR)
+    ):
         raise TaxRuleNotFoundError(
-            f"No tax rule set is configured for tax year {tax_year}. "
-            f"Configured tax years: {supported}. Add and verify the year's "
-            f"official ZIMRA rules before calculating."
+            f"Invalid tax year {tax_year}. Enter a whole tax year between "
+            f"{MIN_SUPPORTED_TAX_YEAR} and {MAX_SUPPORTED_TAX_YEAR}."
         )
-    try:
+    if tax_year in TAX_RULE_REGISTRY:
         return TAX_RULE_REGISTRY[tax_year]
-    except KeyError as exc:
-        supported = ", ".join(str(y) for y in sorted(TAX_RULE_REGISTRY))
-        raise TaxRuleNotFoundError(
-            f"No tax rule set is configured for tax year {tax_year}. "
-            f"Configured tax years: {supported}. Add and verify the year's "
-            f"official ZIMRA rules before calculating."
-        ) from exc
+    if tax_year > max(TAX_RULE_REGISTRY):
+        return _carry_forward_rule_set(TAX_RULE_REGISTRY[max(TAX_RULE_REGISTRY)], tax_year)
+    return _carry_forward_rule_set(TAX_RULE_REGISTRY[min(TAX_RULE_REGISTRY)], tax_year)
 
 
 def default_tax_year() -> int:
     current_year = date.today().year
-    return current_year if current_year in TAX_RULE_REGISTRY else max(TAX_RULE_REGISTRY)
+    if MIN_SUPPORTED_TAX_YEAR <= current_year <= MAX_SUPPORTED_TAX_YEAR:
+        return current_year
+    return max(TAX_RULE_REGISTRY)
 
 
 DEFAULT_TAX_RULES = TAX_RULES_2026
@@ -240,8 +272,8 @@ def validate_taxpayer_profile(
     get_tax_rules(tax_year)
 
     if special_qpd_case == "notice58_unregistered_trade":
-        if tax_year != 2026:
-            raise ValueError("Public Notice 58 fixed quarterly amounts are configured for 2026 only.")
+        if tax_year < 2026:
+            raise ValueError("Public Notice 58 fixed quarterly amounts apply from tax year 2026 onwards.")
         if registered_with_zimra:
             raise ValueError(
                 "The Public Notice 58 fixed amount applies only where the trader has not applied "
@@ -260,8 +292,8 @@ def validate_taxpayer_profile(
             "This unregistered taxpayer category has no configured fixed QPD amount. "
             "Register or apply for ZIMRA registration, or obtain tax advice before calculating."
         )
-    if special_qpd_case in {"migrated_transport_operator", "migrated_professional"} and tax_year != 2026:
-        raise ValueError("The migrated self-assessment QPD cases are configured for 2026 only.")
+    if special_qpd_case in {"migrated_transport_operator", "migrated_professional"} and tax_year < 2026:
+        raise ValueError("The migrated self-assessment QPD cases apply from tax year 2026 onwards.")
     if tax_year < 2026 and taxpayer_category not in {
         "company_or_trust", "individual_trade", "mining_company_or_trust",
     }:

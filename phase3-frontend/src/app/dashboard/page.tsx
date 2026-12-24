@@ -504,7 +504,7 @@ function DashboardContent() {
         {businesses && businesses.length > 0 && (
           <section
             aria-label="Portfolio summary"
-            className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line shadow-card lg:grid-cols-4"
+            className="mt-8 grid grid-cols-2 gap-px overflow-hidden border-y border-line bg-line lg:grid-cols-4"
           >
             <div className="bg-surface px-5 py-4">
               <p className="text-xs font-medium text-ink-faint">Portfolio</p>
@@ -632,7 +632,7 @@ function DashboardContent() {
           )}
 
           {businesses === null && (
-            <div className="mt-3 overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+            <div className="mt-3 overflow-hidden border-y border-line bg-surface">
               {[0, 1, 2].map((i) => (
                 <div key={i} className="border-b border-line p-5 last:border-b-0">
                   <div className="h-4 w-40 animate-pulse rounded bg-paper" />
@@ -699,7 +699,7 @@ function DashboardContent() {
           )}
 
           {businesses && businesses.length > 0 && filteredBusinesses.length > 0 && (
-            <div className="mt-3 overflow-hidden rounded-xl border border-line bg-surface shadow-card-raised">
+            <div className="mt-3 overflow-hidden border-y border-line bg-surface">
               <div className="hidden grid-cols-[2.1fr_1.3fr_1.3fr_auto_28px] items-center gap-4 px-6 py-3 text-xs font-medium text-ink-faint md:grid">
                 <span>Business</span>
                 <span>Status</span>

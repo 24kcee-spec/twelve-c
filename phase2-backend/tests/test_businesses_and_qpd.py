@@ -98,23 +98,37 @@ async def test_qpd_requires_a_manual_exchange_rate(client):
     assert response.status_code == 422
 
 
-async def test_backend_rejects_unsupported_tax_year_cleanly(client):
+async def test_backend_rejects_invalid_tax_year_and_carries_forward_future_year(client):
     headers = await _auth_headers(client, "unsupported-year@example.com")
-    business = await client.post("/businesses", headers=headers, json={"name": "Unsupported Year Co"})
+    business = await client.post("/businesses", headers=headers, json={"name": "Multi Year Co"})
     business_id = business.json()["id"]
-    response = await client.post(
+    bad = await client.post(
         f"/businesses/{business_id}/qpd-calculations",
         headers=headers,
         json={
-            "tax_year": 2027,
+            "tax_year": 1999,
             "quarter_label": "Q1",
             "exchange_rate": 26.8,
             "usd_sales": 1000,
             "zig_sales": 0,
         },
     )
-    assert response.status_code == 422
-    assert "Configured tax years: 2025, 2026" in response.json()["detail"]
+    assert bad.status_code == 422
+    assert "2000 and 2100" in bad.json()["detail"]
+
+    ok = await client.post(
+        f"/businesses/{business_id}/qpd-calculations",
+        headers=headers,
+        json={
+            "tax_year": 2027,
+            "quarter_label": "Q1",
+            "exchange_rate": 26.8,
+            "usd_sales": 10000,
+            "zig_sales": 0,
+        },
+    )
+    assert ok.status_code == 201
+    assert ok.json()["result_json"]["rule_version"] == "2026.2-cf"
 
 
 async def test_withholding_credit_requires_a_certificate_reference(client):

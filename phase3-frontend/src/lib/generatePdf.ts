@@ -2,6 +2,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { Business, QpdCalculationOut } from "@/lib/types";
 import { formatExchangeRateProvenance, money, percent } from "@/lib/format";
+import { normalizeWorkingPaperMeta, type WorkingPaperMeta } from "@/lib/workingPaperMeta";
 import { getTaxRules, resolveWithholdingBreakdown } from "@/lib/zimraMath";
 
 const RETURN_DATES = ["20 March", "20 June", "20 September", "15 December"];
@@ -26,7 +27,12 @@ function safeFileSegment(value: string): string {
     .replace(/\s+/g, "-");
 }
 
-export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalculationOut) {
+export function downloadTaxSummaryPdf(
+  business: Business,
+  calculation: QpdCalculationOut,
+  workingPaperMeta?: Partial<WorkingPaperMeta>
+) {
+  const wpMeta = normalizeWorkingPaperMeta(workingPaperMeta);
   const r = calculation.result_json;
   const input = calculation.input_json;
   const exchangeRate = input.exchange_rate;
@@ -46,17 +52,21 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
   doc.rect(0, 0, pageWidth, bandHeight, "F");
 
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(20);
+  doc.setFontSize(wpMeta.firmName ? 15 : 20);
   doc.setTextColor(255, 255, 255);
-  doc.text("Twelve C", marginX, 34);
+  doc.text(wpMeta.firmName || "Twelve C", marginX, 34);
 
   const ruleVersion = r.rule_version ?? getTaxRules(calculation.tax_year).ruleVersion;
   const generatedIso = new Date().toISOString();
 
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setFont("helvetica", "normal");
   doc.setTextColor(...BAND_SUBTEXT);
-  doc.text(`QPD Provisional Tax Summary (ITF 12C Sequence) · Rule v${ruleVersion}`, marginX, 50);
+  doc.text(
+    `${wpMeta.firmName ? "Prepared with Twelve C · " : ""}QPD Provisional Tax Summary · Rule v${ruleVersion}`,
+    marginX,
+    50
+  );
 
   doc.setFontSize(8.5);
   doc.setTextColor(255, 255, 255);
@@ -67,21 +77,31 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
     align: "right",
   });
 
-  y = bandHeight + 34;
+  y = bandHeight + 30;
 
   // --- Business / period ---
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
   doc.setTextColor(...INK_SOFT);
   doc.setFont("helvetica", "normal");
-  doc.text("BUSINESS", marginX, y);
-  doc.text("TAX YEAR / PERIOD", pageWidth / 2, y);
-  doc.setFontSize(13);
+  doc.text("Business", marginX, y);
+  doc.text("Tax year / period", pageWidth / 2, y);
+  doc.setFontSize(12.5);
   doc.setFont("helvetica", "bold");
   doc.setTextColor(...INK);
-  doc.text(business.name, marginX, y + 16);
-  doc.text(`${calculation.tax_year} - ${calculation.quarter_label}`, pageWidth / 2, y + 16);
+  doc.text(business.name, marginX, y + 15);
+  doc.text(`${calculation.tax_year} · ${calculation.quarter_label}`, pageWidth / 2, y + 15);
   doc.setFont("helvetica", "normal");
-  y += 38;
+  const clientMetaParts: string[] = [];
+  if (wpMeta.tinNumber) clientMetaParts.push(`TIN / BP: ${wpMeta.tinNumber}`);
+  if (wpMeta.clientRef) clientMetaParts.push(`Client ref: ${wpMeta.clientRef}`);
+  if (clientMetaParts.length > 0) {
+    doc.setFontSize(8.5);
+    doc.setTextColor(...INK_SOFT);
+    doc.text(clientMetaParts.join("  ·  "), marginX, y + 28);
+    y += 42;
+  } else {
+    y += 32;
+  }
 
   const hasAnySportsClaim =
     (r.sports_credit_opening_usd ?? input.sports_credit_brought_forward_usd ?? 0) > 0 ||
@@ -392,17 +412,43 @@ export function downloadTaxSummaryPdf(business: Business, calculation: QpdCalcul
     "Verify all figures against ZIMRA's TaRMS portal, or with a registered tax practitioner, before filing or making payment.";
   const wrapped = doc.splitTextToSize(disclaimer, pageWidth - marginX * 2);
   const pageHeight = doc.internal.pageSize.getHeight();
-  if (y + wrapped.length * 10 > pageHeight - 36) {
+  if (y + wrapped.length * 10 > pageHeight - 78) {
     doc.addPage();
     y = 48;
   }
   doc.text(wrapped, marginX, y);
+  y += wrapped.length * 10 + 18;
+
+  // --- Sign-off block ---
+  if (y + 38 > pageHeight - 36) {
+    doc.addPage();
+    y = 48;
+  }
+  const sigDate = generatedIso.slice(0, 10);
+  autoTable(doc, {
+    startY: y,
+    margin: { left: marginX, right: marginX },
+    head: [["Prepared by", "Date", "Reviewed by", "Date"]],
+    body: [[
+      wpMeta.preparedBy || "______________________",
+      wpMeta.preparedBy ? sigDate : "____________",
+      wpMeta.reviewedBy || "______________________",
+      wpMeta.reviewedBy ? sigDate : "____________",
+    ]],
+    theme: "plain",
+    styles: { fontSize: 8.5, cellPadding: 5, textColor: INK, lineColor: LINE, lineWidth: { bottom: 0.5 } },
+    headStyles: { fontStyle: "bold", fillColor: PAPER, textColor: INK_SOFT, fontSize: 7.5 },
+  });
 
   const pageCount = doc.getNumberOfPages();
   const statutoryFooter =
     calculation.tax_year === 2026
       ? "ITA s72 · PN 17/36/58 of 2026 · SI 81/2025"
-      : `ITA s72 · ${calculation.tax_year} rules`;
+      : calculation.tax_year > 2026
+        ? "ITA s72 · 2026.2 rules carried forward"
+        : calculation.tax_year < 2025
+          ? "ITA s72 · 2025.1 baseline carried forward"
+          : `ITA s72 · ${calculation.tax_year} rules`;
   for (let p = 1; p <= pageCount; p += 1) {
     doc.setPage(p);
     doc.setFont("helvetica", "normal");

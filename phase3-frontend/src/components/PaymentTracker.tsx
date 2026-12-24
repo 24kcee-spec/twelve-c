@@ -108,13 +108,13 @@ export function PaymentTracker({
       owedUsd - confirmedState.usd <= 0.01 &&
       (isNotice58 || owedZig - confirmedState.zig <= 0.01));
 
-  let statusChip = { text: "Not yet paid", className: "bg-danger-soft text-danger" };
+  let statusChip = { text: "Unpaid", textClass: "text-danger", dotClass: "bg-danger" };
   if (noTaxDue) {
-    statusChip = { text: "Nil · no tax due", className: "bg-seal-soft text-seal" };
+    statusChip = { text: "Nil due", textClass: "text-seal", dotClass: "bg-seal" };
   } else if (paidInFullSaved) {
-    statusChip = { text: "Paid in full", className: "bg-seal-soft text-seal" };
+    statusChip = { text: "Paid in full", textClass: "text-seal", dotClass: "bg-seal" };
   } else if (confirmedState.confirmed) {
-    statusChip = { text: "Partial payment recorded", className: "bg-zig-soft text-zig" };
+    statusChip = { text: "Part paid", textClass: "text-zig", dotClass: "bg-zig" };
   }
 
   function fillFullDue() {
@@ -270,28 +270,30 @@ export function PaymentTracker({
       <form onSubmit={save}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="text-sm font-semibold text-ink">
-                Reconcile total remitted · {calculation.quarter_label || `Q${calculation.quarter}`}
+                Payments remitted · {calculation.quarter_label || `Q${calculation.quarter}`}
               </span>
-              <span className={`rounded px-2 py-0.5 font-mono text-[11px] font-medium ${statusChip.className}`}>
+              <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${statusChip.textClass}`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${statusChip.dotClass}`} />
                 {statusChip.text}
               </span>
               {zigOnlyQuarter && (
-                <span className="rounded border border-zig/30 bg-zig-soft px-2 py-0.5 font-mono text-[10px] font-medium text-zig">
-                  100% ZiG (Par. 1B)
+                <span className="text-xs font-medium text-zig">
+                  · ZiG only (Par. 1B)
                 </span>
               )}
               {!isActive && (
-                <span className="rounded border border-line bg-surface-2 px-2 py-0.5 font-mono text-[10px] font-medium text-ink-faint">
+                <span className="text-xs text-ink-faint">
+                  ·{" "}
                   {calculation.status === "voided"
                     ? `Voided${calculation.voided_at ? ` ${calculation.voided_at.slice(0, 10)}` : ""} · read only`
                     : "Superseded · read only"}
                 </span>
               )}
             </div>
-            <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-ink-faint">
-              Enter the total amount actually remitted to ZIMRA for this quarter (not a new transaction amount). Saving reconciles this total against the ledger by adding or reversing only the difference, so saving the same total again does not create another payment. Use the itemised ledger below to record distinct remittances with their own dates and PRNs. Do not enter the same remittance in both places. These are user-entered records; Twelve C does not verify them with a bank or ZIMRA.
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-faint">
+              Enter the cumulative amount remitted for this quarter — saving posts only the difference against the ledger. Use the ledger below for individual dated PRNs (do not enter the same payment in both places).
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs text-ink-faint">
@@ -401,36 +403,36 @@ export function PaymentTracker({
         {ledgerOpen && (
           <div className="mt-3 space-y-3">
             <p className="text-xs leading-relaxed text-ink-faint">
-              Each row below should represent a distinct remittance or reversal. Do not add a row for a payment already included in the total reconciled above.
+              Record each distinct remittance or reversal separately from the total above.
             </p>
             {payments.length > 0 ? (
-              <div className="divide-y divide-line rounded border border-line bg-surface">
+              <div className="divide-y divide-line border-y border-line">
                 {payments.map((p) => (
                   <div
                     key={p.id}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
                   >
                     <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                         <span className="font-mono text-ink-faint">{p.payment_date}</span>
                         {p.is_date_inferred && (
                           <span
                             title="Date inferred from a carried-forward or prior aggregate payment record. Confirm against bank or TaRMS receipt."
-                            className="rounded border border-zig/35 bg-zig-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-zig"
+                            className="text-xs text-zig"
                           >
                             Inferred date
                           </span>
                         )}
                         <span
-                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                          className={`text-xs font-medium ${
                             p.is_reversal
-                              ? "bg-danger-soft text-danger"
+                              ? "text-danger"
                               : p.currency === "USD"
-                                ? "bg-usd-soft text-usd"
-                                : "bg-zig-soft text-zig"
+                                ? "text-usd"
+                                : "text-zig"
                           }`}
                         >
-                          {p.is_reversal ? `Reversal (${p.currency})` : p.currency}
+                          {p.is_reversal ? `Reversal · ${p.currency}` : p.currency}
                         </span>
                         <span
                           className={`font-mono font-semibold tabular-nums ${
@@ -443,14 +445,22 @@ export function PaymentTracker({
                       </div>
                       {p.is_date_inferred && (
                         <p className="text-[11px] text-zig">
-                          Date inferred from a carried or aggregate entry — verify against your bank or TaRMS receipt.
+                          Inferred date — verify against bank or TaRMS receipt.
                         </p>
                       )}
                       {(p.reference || p.evidence_reference) && (
                         <p className="text-[11px] text-ink-faint">
-                          {p.reference ? `Ref: ${p.reference}` : ""}
+                          {p.reference ? (
+                            <>
+                              Ref <span className="font-mono text-ink-soft">{p.reference}</span>
+                            </>
+                          ) : null}
                           {p.reference && p.evidence_reference ? " · " : ""}
-                          {p.evidence_reference ? `Evidence: ${p.evidence_reference}` : ""}
+                          {p.evidence_reference ? (
+                            <>
+                              Evidence <span className="font-mono text-ink-soft">{p.evidence_reference}</span>
+                            </>
+                          ) : null}
                         </p>
                       )}
                     </div>
@@ -469,12 +479,12 @@ export function PaymentTracker({
               </div>
             ) : (
               <p className="text-xs text-ink-faint">
-                No individual remittances are itemised yet. A total reconciliation entered above will appear here as an adjustment row. Use the form below only for distinct remittances that are not already included in the total above.
+                No individual remittances itemised yet.
               </p>
             )}
 
             {isActive && (
-              <div className="grid grid-cols-1 gap-2 rounded border border-line bg-surface p-3 sm:grid-cols-5 sm:items-end">
+              <div className="grid grid-cols-1 gap-2 border-t border-line pt-3 sm:grid-cols-5 sm:items-end">
                 <Field
                   label="Payment date"
                   type="date"

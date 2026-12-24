@@ -380,5 +380,42 @@ test("Excel formula-injection strings are prefixed with apostrophe and PDF embed
   assert.match(pdfText, /Page 1 of /);
 });
 
+test("Optional firm letterhead, TIN/BP, client ref, and sign-off block render safely on PDF and Excel exports", () => {
+  const q1 = makeStoredCalc(1);
+  const quarterData = buildQuarterExportData(new Map([[1, q1]]), 2026);
+  const meta = {
+    firmName: "=Moyo & Ncube CA",
+    tinNumber: "2001234567",
+    clientRef: "BYO-042",
+    preparedBy: "+T. Dube",
+    reviewedBy: "R. Sibanda",
+  };
+
+  const xlsxBuf = buildWorkingPapersWorkbook("Khami Distributors", 2026, quarterData, meta);
+  const entries = extractZipEntries(xlsxBuf);
+  const readMeXml = entries.get("xl/worksheets/sheet1.xml") ?? "";
+  assert.match(readMeXml, /Practice \/ Firm/);
+  assert.match(readMeXml, /(&apos;|')=Moyo &amp; Ncube CA/);
+  assert.match(readMeXml, /2001234567/);
+  assert.match(readMeXml, /BYO-042/);
+  assert.match(readMeXml, /(&apos;|')\+T\. Dube/);
+  assert.match(readMeXml, /R\. Sibanda/);
+  assert.match(readMeXml, /Sign-Off Date/);
+
+  const pdfBytes = buildWorkingPapersPdf("Khami Distributors", 2026, quarterData, {
+    ...meta,
+    firmName: "Moyo & Ncube CA",
+    preparedBy: "T. Dube",
+  });
+  const pdfText = Buffer.from(pdfBytes).toString("latin1");
+  assert.match(pdfText, /Moyo & Ncube CA/);
+  assert.match(pdfText, /2001234567/);
+  assert.match(pdfText, /BYO-042/);
+  assert.match(pdfText, /Prepared by/);
+  assert.match(pdfText, /Reviewed by/);
+  assert.match(pdfText, /T\. Dube/);
+  assert.match(pdfText, /R\. Sibanda/);
+});
+
 
 

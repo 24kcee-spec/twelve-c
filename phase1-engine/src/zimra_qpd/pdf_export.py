@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from io import BytesIO
+from xml.sax.saxutils import escape as xml_escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -79,23 +80,72 @@ def _rate_provenance(i: dict) -> str:
     return " \u00b7 ".join(parts)
 
 
-def _header(business_name: str, tax_year: int, generated_on: str, rule_version: str):
+def _clean_meta(meta: dict | None) -> dict[str, str]:
+    raw = meta or {}
+    out: dict[str, str] = {}
+    for key, limit in (
+        ("firm_name", 120),
+        ("tin_number", 60),
+        ("client_ref", 60),
+        ("prepared_by", 120),
+        ("reviewed_by", 120),
+    ):
+        val = str(raw.get(key) or "")
+        val = " ".join(ch for ch in val.split() if ch)
+        val = "".join(c for c in val if ord(c) >= 32 and ord(c) != 127)[:limit]
+        out[key] = val
+    return out
+
+
+def _header(
+    business_name: str,
+    tax_year: int,
+    generated_on: str,
+    rule_version: str,
+    meta: dict[str, str] | None = None,
+):
+    m = meta or {}
+    firm_name = m.get("firm_name", "")
+    header_sub = (
+        f"Prepared with Twelve C \u00b7 QPD Working Papers \u2014 {tax_year} \u00b7 Rule v{rule_version}"
+        if firm_name
+        else f"QPD Provisional Tax \u2014 Working Papers \u00b7 Rule v{rule_version}"
+    )
+    meta_right_parts = []
+    if m.get("tin_number"):
+        meta_right_parts.append(f"TIN / BP: {m['tin_number']}")
+    if m.get("client_ref"):
+        meta_right_parts.append(f"Ref: {m['client_ref']}")
+    right_line2 = (
+        "  \u00b7  ".join(meta_right_parts)
+        if meta_right_parts
+        else f"Tax year {tax_year}  \u00b7  Generated {generated_on}"
+    )
+
     def draw(canvas, doc):
         canvas.saveState()
         canvas.setFillColor(colors.HexColor("#2B231D"))
         canvas.rect(0, A4[1] - 30 * mm, A4[0], 30 * mm, fill=1, stroke=0)
         canvas.setFillColor(colors.white)
-        canvas.setFont("Helvetica-Bold", 20)
-        canvas.drawString(18 * mm, A4[1] - 15 * mm, "Twelve C")
-        canvas.setFont("Helvetica", 10)
+        canvas.setFont("Helvetica-Bold", 15 if firm_name else 20)
+        canvas.drawString(18 * mm, A4[1] - 15 * mm, firm_name or "Twelve C")
+        canvas.setFont("Helvetica", 9.5)
         canvas.setFillColor(colors.HexColor("#D8CFC0"))
-        canvas.drawString(18 * mm, A4[1] - 21 * mm, f"QPD Provisional Tax \u2014 Working Papers (ITF 12C Sequence) \u00b7 Rule v{rule_version}")
+        canvas.drawString(18 * mm, A4[1] - 21 * mm, header_sub)
         canvas.setFont("Helvetica", 8.5)
         canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 15 * mm, business_name)
-        canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 21 * mm, f"Tax year {tax_year}  \u00b7  Generated {generated_on}")
+        canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 21 * mm, right_line2)
         canvas.setFillColor(_INK_SOFT)
         canvas.setFont("Helvetica", 7)
-        statutory = "ITA s72 \u00b7 PN 17/36/58 of 2026 \u00b7 SI 81/2025" if tax_year == 2026 else f"ITA s72 \u00b7 {tax_year} rules"
+        statutory = (
+            "ITA s72 \u00b7 PN 17/36/58 of 2026 \u00b7 SI 81/2025"
+            if tax_year == 2026
+            else "ITA s72 \u00b7 2026.2 rules carried forward"
+            if tax_year > 2026
+            else "ITA s72 \u00b7 2025.1 baseline carried forward"
+            if tax_year < 2025
+            else f"ITA s72 \u00b7 {tax_year} rules"
+        )
         canvas.drawString(
             18 * mm,
             12 * mm,
@@ -384,9 +434,11 @@ def build_qpd_pdf(
     tax_year: int,
     quarters: list[QuarterExportData],
     generated_on: str | None = None,
+    meta: dict | None = None,
 ) -> bytes:
     if len(quarters) != 4 or [q.quarter for q in quarters] != [1, 2, 3, 4]:
         raise ValueError("quarters must contain exactly 4 entries, quarter 1..4 in order")
+    clean_meta = _clean_meta(meta)
 
     from .tax_rules import get_tax_rules
 
@@ -492,7 +544,43 @@ def build_qpd_pdf(
             _STYLE_FAINT,
         )
     )
+    story.append(Spacer(1, 5 * mm))
+    sig_date = generated_on[:10]
+    prep_val = xml_escape(clean_meta["prepared_by"]) if clean_meta["prepared_by"] else "______________________"
+    rev_val = xml_escape(clean_meta["reviewed_by"]) if clean_meta["reviewed_by"] else "______________________"
+    prep_date = sig_date if clean_meta["prepared_by"] else "____________"
+    rev_date = sig_date if clean_meta["reviewed_by"] else "____________"
+    signoff_tbl = Table(
+        [
+            [
+                Paragraph("<b>Prepared by</b>", _STYLE_CELL),
+                Paragraph("<b>Date</b>", _STYLE_CELL),
+                Paragraph("<b>Reviewed by</b>", _STYLE_CELL),
+                Paragraph("<b>Date</b>", _STYLE_CELL),
+            ],
+            [
+                Paragraph(prep_val, _STYLE_CELL),
+                Paragraph(prep_date, _STYLE_CELL),
+                Paragraph(rev_val, _STYLE_CELL),
+                Paragraph(rev_date, _STYLE_CELL),
+            ],
+        ],
+        colWidths=[58 * mm, 29 * mm, 58 * mm, 29 * mm],
+    )
+    signoff_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), _PAPER),
+                ("LINEBELOW", (0, 1), (-1, 1), 0.5, _LINE),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(signoff_tbl)
 
-    header_cb = _header(business_name, tax_year, generated_on, rule_version)
+    header_cb = _header(business_name, tax_year, generated_on, rule_version, clean_meta)
     doc.build(story, onFirstPage=header_cb, onLaterPages=header_cb)
     return buf.getvalue()

@@ -87,7 +87,7 @@ export function AssetRegister({
         void refresh();
       } catch {
         setTotals(null);
-        setError("The asset register is only available for supported tax years.");
+        setError("Enter a valid tax year between 2000 and 2100 to load the asset register.");
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

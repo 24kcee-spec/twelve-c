@@ -77,6 +77,7 @@ import {
   writeCache,
 } from "./workspaceCache";
 import { parseJwtExpMs } from "./authSession";
+import { buildWorkingPaperMetaQuery, type WorkingPaperMeta } from "./workingPaperMeta";
 import { defaultTaxYear } from "./zimraMath";
 
 const BASE_URL = "/api";
@@ -842,12 +843,28 @@ export const api = {
     ),
 
   // --- Working Papers exports (live-formula Excel + professional PDF) ---
-  downloadWorkingPapersExcel: async (businessId: string, taxYear: number) => {
-    const { blob, filename } = await downloadFile(`/businesses/${businessId}/export/excel?tax_year=${taxYear}`);
+  downloadWorkingPapersExcel: async (
+    businessId: string,
+    taxYear: number,
+    meta?: Partial<WorkingPaperMeta>
+  ) => {
+    const metaQs = buildWorkingPaperMetaQuery(meta);
+    const suffix = metaQs ? `&${metaQs}` : "";
+    const { blob, filename } = await downloadFile(
+      `/businesses/${businessId}/export/excel?tax_year=${taxYear}${suffix}`
+    );
     triggerBrowserDownload(blob, filename);
   },
-  downloadWorkingPapersPdf: async (businessId: string, taxYear: number) => {
-    const { blob, filename } = await downloadFile(`/businesses/${businessId}/export/pdf?tax_year=${taxYear}`);
+  downloadWorkingPapersPdf: async (
+    businessId: string,
+    taxYear: number,
+    meta?: Partial<WorkingPaperMeta>
+  ) => {
+    const metaQs = buildWorkingPaperMetaQuery(meta);
+    const suffix = metaQs ? `&${metaQs}` : "";
+    const { blob, filename } = await downloadFile(
+      `/businesses/${businessId}/export/pdf?tax_year=${taxYear}${suffix}`
+    );
     triggerBrowserDownload(blob, filename);
   },
 
